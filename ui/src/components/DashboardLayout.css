@@ -1030,19 +1030,22 @@
     right: auto;
   }
 
-  /* Title — full width, no truncation */
+  /* Title — cleanly truncated on very small phones so header buttons never clip */
   .saas-breadcrumbs {
     font-size: 0.85rem;
     white-space: nowrap;
-    overflow: visible;
-    max-width: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
   }
 
   .saas-breadcrumb-item {
     white-space: nowrap;
-    overflow: visible;
-    max-width: none;
-    display: inline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+    display: inline-block;
+    vertical-align: bottom;
   }
 }
 
@@ -1069,9 +1072,27 @@
 
 /* ── Mobile Fixed Bottom Tab Bar & More Drawer CSS ── */
 @media (max-width: 768px) {
+  .saas-dashboard-layout {
+    height: 100dvh;
+    width: 100%;
+    max-width: 100vw;
+  }
+
+  /* Prevent iOS Safari auto-zoom when tapping inputs/selects */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  button {
+    touch-action: manipulation;
+  }
+
   .saas-page-content {
-    padding-bottom: 80px;
-    /* offset for fixed bottom tab bar */
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
   }
 
   .saas-mobile-bottom-nav {
@@ -1079,7 +1100,8 @@
     bottom: 0;
     left: 0;
     right: 0;
-    height: 60px;
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
+    padding: 0 0 env(safe-area-inset-bottom, 0px) 0;
     background: #ffffff;
     border-top: 1px solid #e2e8f0;
     display: flex;
@@ -1087,7 +1109,6 @@
     align-items: center;
     z-index: 10000;
     box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
-    padding: 0;
   }
 
   .mobile-nav-btn {
@@ -1104,6 +1125,7 @@
     cursor: pointer;
     transition: color 0.15s;
     flex: 1;
+    min-height: 48px;
   }
 
   .mobile-nav-btn.active {
@@ -1123,9 +1145,11 @@
   /* More Drawer overlay card style */
   .saas-mobile-more-drawer {
     position: fixed;
-    bottom: 70px;
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
     left: 1rem;
     right: 1rem;
+    max-height: 70dvh;
+    overflow-y: auto;
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 20px;

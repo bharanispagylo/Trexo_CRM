@@ -3,14 +3,53 @@ import { api } from '../../../api/client';
 import './Attendance.css';
 import { useAlert } from '../../../context/AlertContext';
 import ApplyLeaveModal from './ApplyLeaveModal';
+import { exportToXlsx } from '../../../utils/exportExcel';
 
-// Helper to format ISO date YYYY-MM-DD
+// Helper to format ISO date YYYY-MM-DD (timezone-safe for ISO date strings)
 const toDateKey = (dateObj) => {
+  if (typeof dateObj === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateObj)) {
+    return dateObj.slice(0, 10);
+  }
   const d = new Date(dateObj);
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+};
+
+// Normalize names for flexible matching across spacing/initials (e.g. "dhanush kumar" vs "DhanushKumar  R")
+const compactName = (name) => (name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+const matchesUserRecord = (rec, u) => {
+  if (!rec || !u) return false;
+  const recEmpId = (rec.empId || '').trim();
+  if (recEmpId) {
+    if (u.id && recEmpId === u.id) return true;
+    if (u.empId && recEmpId === u.empId) return true;
+  }
+
+  const recCompact = compactName(rec.name);
+  if (!recCompact) return false;
+
+  const candidateNames = [
+    u.fullName,
+    `${u.firstName || ''} ${u.lastName || ''}`.trim(),
+    u.name
+  ].filter(Boolean);
+
+  for (const cand of candidateNames) {
+    const userCompact = compactName(cand);
+    if (!userCompact) continue;
+    if (recCompact === userCompact) return true;
+    // Allow 1-2 char trailing initial mismatch when base full name is >= 6 chars
+    if (userCompact.length >= 6 && recCompact.startsWith(userCompact) && recCompact.length - userCompact.length <= 2) {
+      return true;
+    }
+    if (recCompact.length >= 6 && userCompact.startsWith(recCompact) && userCompact.length - recCompact.length <= 2) {
+      return true;
+    }
+  }
+  return false;
 };
 
 // Helper to calculate total hours between two time strings like "09:30 AM" and "06:15 PM"
@@ -57,33 +96,19 @@ export default function Attendance({ user }) {
   // Live Clock
   const [currentTime, setCurrentTime] = useState(new Date());
 
-  // Location states - defaults to company Karappalayam location
-  const [coords, setCoords] = useState(() => {
-    try {
-      const saved = localStorage.getItem('crm_user_coords');
-      const parsed = saved ? JSON.parse(saved) : null;
-      if (parsed && Math.abs(parsed.lat - 10.900) < 0.05) {
-        return { lat: 10.9597, lng: 77.3726 };
-      }
-      return parsed || { lat: 10.9597, lng: 77.3726 }; // Karappalayam, Madhapur, 641667
-    } catch {
-      return { lat: 10.9597, lng: 77.3726 };
-    }
-  });
-  const [locationAddress, setLocationAddress] = useState(() => {
-    const saved = localStorage.getItem('crm_user_location');
-    if (!saved || saved.includes('Ettimadai')) {
-      return 'W9P6+PPJ, Karappalayam, Madhapur, Tamil Nadu 641667, India';
-    }
-    return saved;
-  });
-  const [isGpsLocating, setIsGpsLocating] = useState(false);
+  // Live Location states (strictly automatic live GPS — never hardcoded or manually selectable)
+  const [coords, setCoords] = useState(null);
+  const [locationAddress, setLocationAddress] = useState('Detecting live location...');
+  const [locationError, setLocationError] = useState(null);
+  const [isGpsLocating, setIsGpsLocating] = useState(true);
+  const lastGeocodedRef = useRef(null);
 
   // Camera & Face Verification states (DigiSME: Red circle until face matches -> Turns Green -> Auto-captures)
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [selfiePhoto, setSelfiePhoto] = useState(null);
   const [cameraError, setCameraError] = useState(null);
   const [isFaceMatched, setIsFaceMatched] = useState(false);
+  const [faceGuideMessage, setFaceGuideMessage] = useState('Center your face inside circle');
   const [isFlashing, setIsFlashing] = useState(false);
 
   const videoRef = useRef(null);
@@ -119,6 +144,7 @@ export default function Attendance({ user }) {
     }
     setIsCameraActive(false);
     setIsFaceMatched(false);
+    setFaceGuideMessage('Center your face inside circle');
     isCapturingRef.current = false;
   }, []);
 
@@ -131,18 +157,24 @@ export default function Attendance({ user }) {
     };
   }, []);
 
-  // Snap selfie & flash
+  // Snap centered square selfie & flash
   const snapSelfie = React.useCallback(() => {
     if (!videoRef.current || !canvasRef.current || isCapturingRef.current) return;
     isCapturingRef.current = true;
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    canvas.width = video.videoWidth || 480;
-    canvas.height = video.videoHeight || 480;
+    const vw = video.videoWidth || 480;
+    const vh = video.videoHeight || 480;
+    const cropSize = Math.min(vw, vh);
+    const sx = (vw - cropSize) / 2;
+    const sy = (vh - cropSize) / 2;
+    canvas.width = 480;
+    canvas.height = 480;
     const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.translate(canvas.width, 0);
     ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(video, sx, sy, cropSize, cropSize, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
 
     setIsFlashing(true);
@@ -159,6 +191,7 @@ export default function Attendance({ user }) {
     setCameraError(null);
     setSelfiePhoto(null);
     setIsFaceMatched(false);
+    setFaceGuideMessage('Center your face inside circle');
     setIsFlashing(false);
     isCapturingRef.current = false;
     setIsCameraActive(true);
@@ -179,7 +212,7 @@ export default function Attendance({ user }) {
   };
 
   // Real-time Face Alignment & Matching Loop:
-  // Starts with RED circle -> when face is centered & detected -> changes to GREEN -> auto-captures!
+  // Starts with RED circle -> ONLY turns GREEN & auto-captures when face is strictly centered!
   useEffect(() => {
     if (!isCameraActive || selfiePhoto) {
       setIsFaceMatched(false);
@@ -188,92 +221,230 @@ export default function Attendance({ user }) {
 
     let intervalId = null;
     let greenStreak = 0;
-    let activeSeconds = 0;
+
+    const evaluateFaceCenteringFromBoxes = (faces, vw, vh) => {
+      if (!faces || faces.length === 0) {
+        return { matched: false, message: 'No face detected — look at camera' };
+      }
+
+      // Compute visible area matching CSS `object-fit: cover` (320x240 => 4:3)
+      const targetAspect = 4 / 3;
+      const videoAspect = vw / vh;
+      const visibleW = videoAspect > targetAspect ? vh * targetAspect : vw;
+      const visibleH = videoAspect > targetAspect ? vh : vw / targetAspect;
+
+      const box = faces[0].boundingBox;
+      // Preview is mirrored via CSS scaleX(-1), so mirror X for visual alignment
+      const cxVisual = vw - (box.x + box.width / 2);
+      const cy = box.y + box.height / 2;
+
+      const dx = (cxVisual - vw / 2) / visibleW;
+      const dy = (cy - vh / 2) / visibleH;
+      const widthRatio = box.width / visibleW;
+
+      if (widthRatio < 0.24) {
+        return { matched: false, message: 'Move closer to camera' };
+      }
+      if (widthRatio > 0.62) {
+        return { matched: false, message: 'Move slightly back' };
+      }
+      if (dx < -0.10) {
+        return { matched: false, message: 'Move slightly right' };
+      }
+      if (dx > 0.10) {
+        return { matched: false, message: 'Move slightly left' };
+      }
+      if (dy < -0.12) {
+        return { matched: false, message: 'Move slightly down' };
+      }
+      if (dy > 0.12) {
+        return { matched: false, message: 'Move slightly up' };
+      }
+
+      return { matched: true, message: '✓ Face Centered! Hold steady...' };
+    };
+
+    const evaluateFaceCenteringCV = (video) => {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const W = 120;
+      const H = 90;
+
+      if (!detectionCanvasRef.current) {
+        detectionCanvasRef.current = document.createElement('canvas');
+        detectionCanvasRef.current.width = W;
+        detectionCanvasRef.current.height = H;
+      }
+      const dCanvas = detectionCanvasRef.current;
+      const dCtx = dCanvas.getContext('2d', { willReadFrequently: true });
+
+      // Crop identically to CSS `object-fit: cover` (4:3) and mirror horizontally
+      const targetAspect = W / H;
+      const videoAspect = vw / vh;
+      let sx = 0, sy = 0, sw = vw, sh = vh;
+      if (videoAspect > targetAspect) {
+        sw = vh * targetAspect;
+        sx = (vw - sw) / 2;
+      } else {
+        sh = vw / targetAspect;
+        sy = (vh - sh) / 2;
+      }
+
+      dCtx.setTransform(1, 0, 0, 1, 0, 0);
+      dCtx.translate(W, 0);
+      dCtx.scale(-1, 1);
+      dCtx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
+
+      const data = dCtx.getImageData(0, 0, W, H).data;
+
+      const isSkinPixel = (r, g, b) => {
+        if (r <= 40 || r <= g || r <= b || (r - Math.min(g, b)) < 12) return false;
+        const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+        const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+        return cb >= 77 && cb <= 135 && cr >= 132 && cr <= 176;
+      };
+
+      const brightnessAt = (x, y) => {
+        const idx = (y * W + x) * 4;
+        return 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      };
+
+      let coreTotal = 0;
+      let coreSkin = 0;
+      let coreEdgeHits = 0;
+      let leftCoreTotal = 0, leftCoreSkin = 0;
+      let rightCoreTotal = 0, rightCoreSkin = 0;
+      let edgeTotal = 0, edgeSkin = 0;
+
+      let skinCount = 0;
+      let sumSkinX = 0;
+      let sumSkinY = 0;
+      const coreBrightness = [];
+
+      // Scan frame (y: 6..74 excludes lower chest/shirt; step 2px for speed)
+      for (let y = 6; y <= 74; y += 2) {
+        for (let x = 6; x <= 114; x += 2) {
+          const idx = (y * W + x) * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+          const skin = isSkinPixel(r, g, b);
+
+          if (skin) {
+            skinCount++;
+            sumSkinX += x;
+            sumSkinY += y;
+          }
+
+          // Inner core ellipse centered at (60, 42) matching the oval guide
+          const normX = (x - 60) / 21;
+          const normY = (y - 42) / 25;
+          if (normX * normX + normY * normY <= 1) {
+            coreTotal++;
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            coreBrightness.push(lum);
+            if (skin) coreSkin++;
+
+            // Local contrast check (facial features: eyes, brows, nose, mouth)
+            if (x + 2 < W && y + 2 < H) {
+              const grad = Math.abs(lum - brightnessAt(x + 2, y)) + Math.abs(lum - brightnessAt(x, y + 2));
+              if (grad >= 14) coreEdgeHits++;
+            }
+
+            if (x < 60) {
+              leftCoreTotal++;
+              if (skin) leftCoreSkin++;
+            } else {
+              rightCoreTotal++;
+              if (skin) rightCoreSkin++;
+            }
+          }
+
+          // Outer side margins outside the oval guide
+          if (x < 24 || x > 96) {
+            edgeTotal++;
+            if (skin) edgeSkin++;
+          }
+        }
+      }
+
+      if (skinCount < 35) {
+        return { matched: false, message: 'No face detected — look at camera' };
+      }
+
+      const meanX = sumSkinX / skinCount;
+      const meanY = sumSkinY / skinCount;
+      const coreSkinRatio = coreTotal > 0 ? coreSkin / coreTotal : 0;
+      const leftRatio = leftCoreTotal > 0 ? leftCoreSkin / leftCoreTotal : 0;
+      const rightRatio = rightCoreTotal > 0 ? rightCoreSkin / rightCoreTotal : 0;
+      const edgeSkinRatio = edgeTotal > 0 ? edgeSkin / edgeTotal : 0;
+      const edgeDetailRatio = coreTotal > 0 ? coreEdgeHits / coreTotal : 0;
+
+      const avgLum = coreBrightness.length > 0
+        ? coreBrightness.reduce((acc, v) => acc + v, 0) / coreBrightness.length
+        : 0;
+      const coreVariance = coreBrightness.length > 0
+        ? coreBrightness.reduce((acc, v) => acc + Math.abs(v - avgLum), 0) / coreBrightness.length
+        : 0;
+
+      if (meanX < 51) {
+        return { matched: false, message: 'Move slightly right' };
+      }
+      if (meanX > 69) {
+        return { matched: false, message: 'Move slightly left' };
+      }
+      if (meanY < 32) {
+        return { matched: false, message: 'Move slightly down' };
+      }
+      if (meanY > 52) {
+        return { matched: false, message: 'Move slightly up' };
+      }
+      if (coreSkinRatio < 0.28 || leftRatio < 0.18 || rightRatio < 0.18) {
+        return { matched: false, message: 'Center your face inside circle' };
+      }
+      if (edgeSkinRatio > 0.30 && edgeSkinRatio >= coreSkinRatio * 0.75) {
+        return { matched: false, message: 'Fit face inside circle only' };
+      }
+      if (coreVariance < 7 || edgeDetailRatio < 0.10) {
+        return { matched: false, message: 'Look directly at the camera' };
+      }
+
+      return { matched: true, message: '✓ Face Centered! Hold steady...' };
+    };
 
     const detectFaceInFeed = async () => {
       if (!videoRef.current || isCapturingRef.current) return;
       const video = videoRef.current;
       if (video.readyState < 2 || !video.videoWidth) return;
 
-      activeSeconds += 0.15;
-      let matched = false;
+      let result = null;
 
-      // 1. Try native Chromium FaceDetector
+      // 1. Try native Chromium FaceDetector first (strictly trust its result if it detects a face)
       if (faceDetectorRef.current) {
         try {
           const faces = await faceDetectorRef.current.detect(video);
           if (faces && faces.length > 0) {
-            const box = faces[0].boundingBox;
-            const cx = box.x + box.width / 2;
-            const cy = box.y + box.height / 2;
-            const vw = video.videoWidth;
-            const vh = video.videoHeight;
-            if (Math.abs(cx - vw / 2) < vw * 0.32 && Math.abs(cy - vh / 2) < vh * 0.35 && box.width > vw * 0.2) {
-              matched = true;
-            }
+            result = evaluateFaceCenteringFromBoxes(faces, video.videoWidth, video.videoHeight);
           }
         } catch (_) {}
       }
 
-      // 2. High-speed Computer Vision skin chrominance + central variance analysis
-      if (!matched) {
+      // 2. Fallback to strict centered spatial + skin CV analysis when native detector is unavailable
+      if (!result) {
         try {
-          if (!detectionCanvasRef.current) {
-            detectionCanvasRef.current = document.createElement('canvas');
-            detectionCanvasRef.current.width = 100;
-            detectionCanvasRef.current.height = 100;
-          }
-          const dCanvas = detectionCanvasRef.current;
-          const dCtx = dCanvas.getContext('2d', { willReadFrequently: true });
-          dCtx.drawImage(video, 0, 0, 100, 100);
-
-          // Center oval sample region
-          const imgData = dCtx.getImageData(25, 15, 50, 70);
-          const data = imgData.data;
-          let skinPixels = 0;
-          let totalSampled = 0;
-          let sumBrightness = 0;
-          const brightnessVals = [];
-
-          for (let i = 0; i < data.length; i += 16) {
-            const r = data[i];
-            const g = data[i + 1];
-            const b = data[i + 2];
-            totalSampled++;
-
-            const brightness = 0.299 * r + 0.587 * g + 0.114 * b;
-            sumBrightness += brightness;
-            brightnessVals.push(brightness);
-
-            // Universal YCbCr skin tone formula
-            const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-            const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-            if (cb >= 77 && cb <= 135 && cr >= 130 && cr <= 175 && r > 35) {
-              skinPixels++;
-            }
-          }
-
-          const skinRatio = totalSampled > 0 ? skinPixels / totalSampled : 0;
-          const avgBrightness = totalSampled > 0 ? sumBrightness / totalSampled : 0;
-
-          let variance = 0;
-          for (const b of brightnessVals) {
-            variance += Math.abs(b - avgBrightness);
-          }
-          variance = totalSampled > 0 ? variance / totalSampled : 0;
-
-          // Matched when skin is detected with facial feature contrast, or user steady for 3s
-          if ((skinRatio >= 0.16 && variance >= 6) || (activeSeconds > 2.8 && skinRatio >= 0.10)) {
-            matched = true;
-          }
-        } catch (_) {}
+          result = evaluateFaceCenteringCV(video);
+        } catch (_) {
+          result = { matched: false, message: 'Center your face inside circle' };
+        }
       }
 
-      if (matched) {
+      setFaceGuideMessage(result.message);
+
+      if (result.matched) {
         setIsFaceMatched(true);
         greenStreak++;
-        // When circle stays green for ~500ms steady hold, automatically snap photo!
-        if (greenStreak >= 3 && !isCapturingRef.current) {
+        // Require ~750ms steady hold (5 * 150ms) at the exact center before auto-capturing
+        if (greenStreak >= 5 && !isCapturingRef.current) {
           clearInterval(intervalId);
           snapSelfie();
         }
@@ -289,40 +460,61 @@ export default function Attendance({ user }) {
     };
   }, [isCameraActive, selfiePhoto, snapSelfie]);
 
-  // GPS Locate Target Button Handler (moves map cursor to current position)
-  const handleLocateGps = () => {
-    setIsGpsLocating(true);
-    if (!navigator.geolocation) {
-      alert('GPS not supported by your browser.', 'info');
-      setIsGpsLocating(false);
-      return;
+  // Reverse-geocode live coordinates (skips redundant API call if moved < ~25m)
+  const resolveAddressFromCoords = React.useCallback(async (latitude, longitude, force = false) => {
+    const last = lastGeocodedRef.current;
+    if (!force && last && Math.abs(last.lat - latitude) < 0.00025 && Math.abs(last.lng - longitude) < 0.00025 && last.address) {
+      return last.address;
     }
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        setCoords({ lat: latitude, lng: longitude });
-        try { localStorage.setItem('crm_user_coords', JSON.stringify({ lat: latitude, lng: longitude })); } catch (_) {}
-        try {
-          const res = await api.get(`/geocode/reverse?lat=${latitude}&lng=${longitude}`);
-          if (res && res.displayName) {
-            setLocationAddress(res.displayName);
-            try { localStorage.setItem('crm_user_location', res.displayName); } catch (_) {}
+    try {
+      const res = await api.get(`/geocode/reverse?lat=${latitude}&lng=${longitude}`);
+      const addr = (res && res.displayName)
+        ? res.displayName
+        : `Location (${latitude.toFixed(5)}°N, ${longitude.toFixed(5)}°E)`;
+      lastGeocodedRef.current = { lat: latitude, lng: longitude, address: addr };
+      return addr;
+    } catch {
+      const fallback = `Location (${latitude.toFixed(5)}°N, ${longitude.toFixed(5)}°E)`;
+      lastGeocodedRef.current = { lat: latitude, lng: longitude, address: fallback };
+      return fallback;
+    }
+  }, []);
+
+  // Fetch exact live GPS location on demand (used at Punch In & Punch Out)
+  const getLiveLocationNow = React.useCallback(() => {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('GPS is not supported by your browser.'));
+        return;
+      }
+      setIsGpsLocating(true);
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+          setCoords({ lat: latitude, lng: longitude, accuracy: Math.round(accuracy || 0) });
+          setLocationError(null);
+          const address = await resolveAddressFromCoords(latitude, longitude, true);
+          setLocationAddress(address);
+          setIsGpsLocating(false);
+          resolve({ lat: latitude, lng: longitude, address });
+        },
+        (err) => {
+          setIsGpsLocating(false);
+          // If watchPosition already resolved live coordinates recently, keep using them
+          if (coords && lastGeocodedRef.current?.address) {
+            resolve({ lat: coords.lat, lng: coords.lng, address: lastGeocodedRef.current.address });
+            return;
           }
-        } catch {
-          const fallback = `Location (${latitude.toFixed(4)}°N, ${longitude.toFixed(4)}°E)`;
-          setLocationAddress(fallback);
-        }
-        setIsGpsLocating(false);
-        alert('Map cursor moved to your GPS location!', 'success', 'Location Updated');
-      },
-      (err) => {
-        console.warn('GPS notice:', err);
-        setIsGpsLocating(false);
-        alert('Could not get precise GPS from browser.', 'info');
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
-  };
+          const msg = err?.code === 1
+            ? 'Location permission denied. Please enable location access in browser settings.'
+            : 'Unable to detect live GPS location. Please check location settings.';
+          setLocationError(msg);
+          reject(new Error(msg));
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    });
+  }, [coords, resolveAddressFromCoords]);
 
   // Selected date ranges for weekly / monthly reports
   const [currentWeekOffset, setCurrentWeekOffset] = useState(0); // 0 = this week, -1 = last week, etc.
@@ -356,7 +548,7 @@ export default function Attendance({ user }) {
 
   useEffect(() => {
     fetchAttendance();
-  }, [fetchAttendance]);
+  }, [fetchAttendance, activeSubTab]);
 
   // Determine current user identity
   const currentUserName = (user?.fullName || user?.firstName || user?.name || '').trim();
@@ -368,15 +560,62 @@ export default function Attendance({ user }) {
   const todayKey = toDateKey(new Date());
   const todayRecord = useMemo(() => {
     return attendance.find(a => {
-      const isUser = (a.empId && a.empId === currentUserEmpId) ||
+      if (!a.date || toDateKey(a.date) !== todayKey) return false;
+      return matchesUserRecord(a, user) ||
+        (a.empId && a.empId === currentUserEmpId) ||
         (a.name && a.name.trim().toLowerCase() === currentUserName.toLowerCase());
-      if (!isUser || !a.date) return false;
-      const recDate = toDateKey(a.date);
-      return recDate === todayKey;
     });
-  }, [attendance, currentUserEmpId, currentUserName, todayKey]);
+  }, [attendance, user, currentUserEmpId, currentUserName, todayKey]);
 
-  // ── PUNCH IN HANDLER (Morning Log In - Requires Face Verification + Location) ──
+  // Automatically track live GPS location whenever user is on Punch tab (for both Punch In & Punch Out)
+  useEffect(() => {
+    try {
+      localStorage.removeItem('crm_user_coords');
+      localStorage.removeItem('crm_user_location');
+    } catch (_) {}
+
+    if (activeSubTab !== 'punch' || (todayRecord && todayRecord.checkOut)) {
+      return;
+    }
+    if (!navigator.geolocation) {
+      setIsGpsLocating(false);
+      setLocationError('GPS is not supported by your browser.');
+      return;
+    }
+
+    setIsGpsLocating(true);
+    let isMounted = true;
+    const watchId = navigator.geolocation.watchPosition(
+      async (pos) => {
+        if (!isMounted) return;
+        const { latitude, longitude, accuracy } = pos.coords;
+        const acc = Math.round(accuracy || 0);
+        setCoords({ lat: latitude, lng: longitude, accuracy: acc });
+        setLocationError(null);
+        const addr = await resolveAddressFromCoords(latitude, longitude);
+        if (isMounted) {
+          setLocationAddress(addr);
+          setIsGpsLocating(false);
+        }
+      },
+      (err) => {
+        if (!isMounted) return;
+        setIsGpsLocating(false);
+        const msg = err?.code === 1
+          ? 'Location permission denied. Please enable location access in browser settings.'
+          : 'Unable to detect live GPS location. Please allow location access.';
+        setLocationError(msg);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+
+    return () => {
+      isMounted = false;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [activeSubTab, todayRecord, resolveAddressFromCoords]);
+
+  // ── PUNCH IN HANDLER (Morning Log In - Requires Face Verification + Live GPS) ──
   const handlePunchIn = async () => {
     if (!selfiePhoto) {
       alert('Please take a selfie to verify your attendance before Punch In.', 'warning', 'Selfie Required');
@@ -385,6 +624,7 @@ export default function Attendance({ user }) {
     }
     setIsSaving(true);
     try {
+      const liveLoc = await getLiveLocationNow();
       const now = new Date();
       const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const payload = {
@@ -395,7 +635,7 @@ export default function Attendance({ user }) {
         date: toDateKey(now),
         checkIn: timeStr,
         status: 'Present',
-        location: locationAddress,
+        location: liveLoc.address,
         photoUrl: selfiePhoto
       };
       await api.post('/attendance', payload);
@@ -409,7 +649,7 @@ export default function Attendance({ user }) {
     }
   };
 
-  // ── PUNCH OUT HANDLER (Evening Log Off - Requires Face Verification) ──
+  // ── PUNCH OUT HANDLER (Evening Log Off - Requires Face Verification + Live GPS) ──
   const handlePunchOut = async () => {
     if (!todayRecord) return;
     if (!selfiePhoto) {
@@ -419,6 +659,7 @@ export default function Attendance({ user }) {
     }
     setIsSaving(true);
     try {
+      const liveLoc = await getLiveLocationNow();
       const now = new Date();
       const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const { formatted } = computeHours(todayRecord.checkIn, timeStr);
@@ -426,7 +667,7 @@ export default function Attendance({ user }) {
         checkOut: timeStr,
         totalWorkingHrs: formatted,
         status: 'Completed',
-        outLocation: locationAddress,
+        outLocation: liveLoc.address,
         outPhotoUrl: selfiePhoto
       });
       alert(`Evening Punch Out successful at ${timeStr}! Shift completed. Total logged: ${formatted}`, 'success', 'Shift Completed');
@@ -439,18 +680,50 @@ export default function Attendance({ user }) {
     }
   };
 
+  // Build complete list of filterable employees (all DB users + any unmatched log entries)
+  const adminFilterOptions = useMemo(() => {
+    const options = usersList.map(u => ({
+      value: u.empId || u.id,
+      label: `${u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim()} (${u.empId || 'No ID'})`,
+      userObj: u
+    }));
+
+    const seenExtra = new Set();
+    for (const rec of attendance) {
+      const matchedExisting = usersList.some(u => matchesUserRecord(rec, u));
+      if (!matchedExisting) {
+        const key = (rec.empId || rec.name || '').trim();
+        if (key && !seenExtra.has(key)) {
+          seenExtra.add(key);
+          options.push({
+            value: key,
+            label: `${rec.name || 'Employee'} (${rec.empId || 'No ID'})`,
+            userObj: { id: rec.empId, empId: rec.empId, name: rec.name, fullName: rec.name }
+          });
+        }
+      }
+    }
+    return options;
+  }, [usersList, attendance]);
+
   // ── FILTERED ATTENDANCE FOR REPORTS & HISTORY ──
   // If not admin, restrict to self only
   const baseUserAttendance = useMemo(() => {
     if (isAdmin) {
       if (selectedUserFilter === 'ALL') return attendance;
-      return attendance.filter(a => a.empId === selectedUserFilter || a.name === selectedUserFilter);
+      const selectedOpt = adminFilterOptions.find(opt => opt.value === selectedUserFilter);
+      const selectedUser = selectedOpt?.userObj;
+      return attendance.filter(a => {
+        if (a.empId === selectedUserFilter || a.name === selectedUserFilter) return true;
+        return selectedUser ? matchesUserRecord(a, selectedUser) : false;
+      });
     }
     return attendance.filter(a => {
-      return (a.empId && a.empId === currentUserEmpId) ||
+      return matchesUserRecord(a, user) ||
+        (a.empId && a.empId === currentUserEmpId) ||
         (a.name && a.name.trim().toLowerCase() === currentUserName.toLowerCase());
     });
-  }, [attendance, isAdmin, selectedUserFilter, currentUserEmpId, currentUserName]);
+  }, [attendance, isAdmin, selectedUserFilter, adminFilterOptions, user, currentUserEmpId, currentUserName]);
 
   // ── WEEKLY REPORT CALCULATIONS ──
   const weeklyData = useMemo(() => {
@@ -489,14 +762,16 @@ export default function Attendance({ user }) {
         dayStatus = first.checkOut ? 'Completed' : (first.checkIn ? 'Present' : (first.status || 'Present'));
         daysPresentCount += 1;
 
-        if (first.totalWorkingHrs && first.totalWorkingHrs !== '--') {
-          dayWorkingHrs = first.totalWorkingHrs;
-          const { decimal } = computeHours(first.checkIn, first.checkOut);
-          totalMinutes += decimal * 60;
-        } else if (first.checkIn && first.checkOut) {
-          const { formatted, decimal } = computeHours(first.checkIn, first.checkOut);
-          dayWorkingHrs = formatted;
-          totalMinutes += decimal * 60;
+        for (const rec of recordsForDay) {
+          if (rec.checkIn && rec.checkOut) {
+            const { formatted, decimal } = computeHours(rec.checkIn, rec.checkOut);
+            if (rec === first) {
+              dayWorkingHrs = (rec.totalWorkingHrs && rec.totalWorkingHrs !== '--') ? rec.totalWorkingHrs : formatted;
+            }
+            totalMinutes += decimal * 60;
+          } else if (rec === first && rec.totalWorkingHrs && rec.totalWorkingHrs !== '--') {
+            dayWorkingHrs = rec.totalWorkingHrs;
+          }
         }
       }
 
@@ -601,7 +876,9 @@ export default function Attendance({ user }) {
         (a.name || '').toLowerCase().includes(q) ||
         (a.empId || '').toLowerCase().includes(q) ||
         (a.status || '').toLowerCase().includes(q) ||
-        (a.destination || '').toLowerCase().includes(q)
+        (a.destination || '').toLowerCase().includes(q) ||
+        (a.location || '').toLowerCase().includes(q) ||
+        (a.outLocation || '').toLowerCase().includes(q)
       );
     }
 
@@ -609,7 +886,7 @@ export default function Attendance({ user }) {
     return list;
   }, [baseUserAttendance, historyDateFilter, historySearchQuery]);
 
-  // ── EXPORT TO CSV ──
+  // ── EXPORT TO EXCEL (.xlsx) ──
   const handleExportCSV = () => {
     const dataToExport = activeSubTab === 'monthly' ? monthlyData.records : historyRecords;
     if (dataToExport.length === 0) {
@@ -617,27 +894,31 @@ export default function Attendance({ user }) {
       return;
     }
 
-    const headers = ['Date', 'Employee Name', 'Employee ID', 'Role', 'Check In', 'Check Out', 'Total Working Hours', 'Status', 'Location'];
-    const rows = dataToExport.map(r => [
-      toDateKey(r.date),
-      `"${(r.name || '').replace(/"/g, '""')}"`,
-      `"${(r.empId || '').replace(/"/g, '""')}"`,
-      `"${(r.role || '').replace(/"/g, '""')}"`,
-      r.checkIn || '--',
-      r.checkOut || '--',
-      r.totalWorkingHrs || '--',
-      r.status || 'Present',
-      `"${(r.destination || r.location || '').replace(/"/g, '""')}"`
-    ]);
+    const headers = [
+      'Date', 'Employee Name', 'Employee ID', 'Role',
+      'Check In', 'Check Out', 'Total Working Hours', 'Status',
+      'Punch In Location', 'Punch Out Location'
+    ];
+    const rows = dataToExport.map(r => {
+      const key = toDateKey(r.date);
+      const formattedDate = key
+        ? new Date(`${key}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-')
+        : '--';
+      return [
+        formattedDate,
+        r.name || '',
+        r.empId || '',
+        r.role || '',
+        r.checkIn || '--',
+        r.checkOut || '--',
+        r.totalWorkingHrs || '--',
+        r.status || 'Present',
+        r.location || r.destination || '',
+        r.outLocation || ''
+      ];
+    });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Attendance_Report_${toDateKey(new Date())}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    exportToXlsx(`Attendance_Report_${toDateKey(new Date())}.xlsx`, 'Attendance Report', headers, rows);
   };
 
   // ── MANUAL ENTRY FORM ──
@@ -698,6 +979,62 @@ export default function Attendance({ user }) {
       setIsSaving(false);
     }
   };
+
+  // Shared read-only Live GPS Location Card (used for both Punch In & Punch Out; no manual selection)
+  const renderLiveLocationCard = (headingLabel) => (
+    <div className="digi-location-card">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', fontWeight: 700, color: '#475569', padding: '0 2px' }}>
+        <span>📍 {headingLabel}</span>
+        <span style={{ color: locationError ? '#dc2626' : (isGpsLocating ? '#d97706' : '#16a34a') }}>
+          {locationError
+            ? 'GPS Required'
+            : isGpsLocating
+              ? 'Locating...'
+              : `● Live GPS${coords?.accuracy ? ` (±${coords.accuracy}m)` : ''}`}
+        </span>
+      </div>
+
+      {/* Address Text Banner (Read-only Live GPS) */}
+      <div className="digi-address-banner" style={locationError ? { borderColor: '#fca5a5', background: '#fef2f2', color: '#b91c1c' } : undefined}>
+        {locationError || locationAddress}
+      </div>
+
+      {/* Non-interactive Live Map Viewport */}
+      <div className="digi-map-card" style={{ pointerEvents: 'none', userSelect: 'none' }}>
+        {coords ? (
+          <>
+            <iframe
+              title={headingLabel}
+              className="digi-map-img"
+              frameBorder="0"
+              scrolling="no"
+              marginHeight="0"
+              marginWidth="0"
+              tabIndex={-1}
+              src={`https://www.google.com/maps/embed?origin=mfe&pb=!1m3!2m1!1s${coords.lat},${coords.lng}!6i16`}
+            />
+            <div className="digi-map-pin"></div>
+          </>
+        ) : (
+          <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: '0.82rem', fontWeight: 600 }}>
+            {locationError ? 'Enable browser location permission to view live map' : 'Detecting live GPS location...'}
+          </div>
+        )}
+      </div>
+
+      {/* DigiSME Metadata Row */}
+      <div className="digi-meta-row">
+        <div className="digi-meta-item">
+          <span>📇</span>
+          <span>{displayEmpId}</span>
+        </div>
+        <div className="digi-meta-item">
+          <span>🏢</span>
+          <span>SPAGYLO</span>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="attendance-module-root">
@@ -765,14 +1102,14 @@ export default function Attendance({ user }) {
             <button
               className="attendance-btn-secondary"
               onClick={handleExportCSV}
-              title="Download CSV report"
+              title="Download Excel report (.xlsx)"
             >
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              Export CSV
+              Export Excel
             </button>
             <button
               className="attendance-btn-secondary"
@@ -807,9 +1144,9 @@ export default function Attendance({ user }) {
               className="attendance-select"
             >
               <option value="ALL">All Employees ({attendance.length} total logs)</option>
-              {usersList.map(u => (
-                <option key={u.id} value={u.empId || u.id}>
-                  {u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim()} ({u.empId || 'No ID'})
+              {adminFilterOptions.map(opt => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>
@@ -848,51 +1185,7 @@ export default function Attendance({ user }) {
               {/* STATE 1: NOT PUNCHED TODAY (Morning Punch In) */}
               {!todayRecord && (
                 <div className="punch-state-box">
-                  {/* EXACT DIGISME MAP & LOCATION SECTION */}
-                  <div className="digi-location-card">
-                    {/* Address Text Banner */}
-                    <div className="digi-address-banner">
-                      {locationAddress}
-                    </div>
-
-                    {/* Google Map Viewport */}
-                    <div className="digi-map-card">
-                      <iframe
-                        title="Google Map Attendance Location"
-                        className="digi-map-img"
-                        frameBorder="0"
-                        scrolling="no"
-                        marginHeight="0"
-                        marginWidth="0"
-                        src={`https://www.google.com/maps/embed?origin=mfe&pb=!1m3!2m1!1s${coords.lat},${coords.lng}!6i16`}
-                      />
-
-                      {/* Map Location Center Cursor Pin */}
-                      <div className="digi-map-pin"></div>
-
-                      {/* GPS Target Button (Top Right of Map) */}
-                      <button
-                        type="button"
-                        className="digi-gps-locate-btn"
-                        onClick={handleLocateGps}
-                        title="Locate my exact position on map"
-                      >
-                        {isGpsLocating ? '⌛' : '⌖'}
-                      </button>
-                    </div>
-
-                    {/* DigiSME Metadata Row */}
-                    <div className="digi-meta-row">
-                      <div className="digi-meta-item">
-                        <span>📇</span>
-                        <span>{displayEmpId}</span>
-                      </div>
-                      <div className="digi-meta-item">
-                        <span>🏢</span>
-                        <span>SPAGYLO</span>
-                      </div>
-                    </div>
-                  </div>
+                  {renderLiveLocationCard('Live Punch In Location')}
 
                   {/* Face Verification & Selfie Section */}
                   <div className="crm-face-verify-card">
@@ -923,7 +1216,7 @@ export default function Attendance({ user }) {
                         {/* Oval/Circle Face Guide Frame: Red when face not set, Green when correctly matched */}
                         <div className={`face-guide-frame ${isFaceMatched ? 'green' : 'red'}`}>
                           <div className={`face-guide-text ${isFaceMatched ? 'green' : 'red'}`}>
-                            {isFaceMatched ? '✓ Face Matched! Capturing...' : 'Align face inside circle'}
+                            {faceGuideMessage}
                           </div>
                         </div>
 
@@ -988,10 +1281,12 @@ export default function Attendance({ user }) {
                     <div>
                       <div className="shift-active-title">Shift Active • Punched In at {todayRecord.checkIn}</div>
                       <div className="shift-in-time">
-                        📍 {todayRecord.location || locationAddress}
+                        📍 Punch In: {todayRecord.location || '--'}
                       </div>
                     </div>
                   </div>
+
+                  {renderLiveLocationCard('Live Punch Out Location')}
 
                   <p className="punch-out-instruction">
                     Ready to conclude your workday? Take a selfie to verify and punch out.
@@ -1026,7 +1321,7 @@ export default function Attendance({ user }) {
                         {/* Oval/Circle Face Guide Frame */}
                         <div className={`face-guide-frame ${isFaceMatched ? 'green' : 'red'}`}>
                           <div className={`face-guide-text ${isFaceMatched ? 'green' : 'red'}`}>
-                            {isFaceMatched ? '✓ Face Matched! Capturing...' : 'Align face inside circle'}
+                            {faceGuideMessage}
                           </div>
                         </div>
 
@@ -1105,6 +1400,13 @@ export default function Attendance({ user }) {
                       <span className="stat-val accent">{todayRecord.totalWorkingHrs || '--'}</span>
                     </div>
                   </div>
+
+                  {(todayRecord.location || todayRecord.outLocation) && (
+                    <div style={{ fontSize: '0.78rem', color: '#475569', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {todayRecord.location && <div><strong>📍 Punch In:</strong> {todayRecord.location}</div>}
+                      {todayRecord.outLocation && <div><strong>📍 Punch Out:</strong> {todayRecord.outLocation}</div>}
+                    </div>
+                  )}
 
                   {(todayRecord.photoUrl || todayRecord.outPhotoUrl) && (
                     <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
@@ -1278,6 +1580,7 @@ export default function Attendance({ user }) {
                 <thead>
                   <tr>
                     <th>Day & Date</th>
+                    {isAdmin && selectedUserFilter === 'ALL' && <th>Employee</th>}
                     <th>Punch In</th>
                     <th>Punch Out</th>
                     <th>Total Working Hours</th>
@@ -1286,9 +1589,66 @@ export default function Attendance({ user }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {weeklyData.days.map(d => {
+                  {weeklyData.days.flatMap(d => {
                     const isToday = d.dateKey === todayKey;
-                    return (
+                    const showAllEmployeesCol = isAdmin && selectedUserFilter === 'ALL';
+
+                    if (showAllEmployeesCol && d.records.length > 0) {
+                      return d.records.map((rec, idx) => {
+                        const recStatus = rec.checkOut ? 'Completed' : (rec.checkIn ? 'Present' : (rec.status || 'Present'));
+                        const recHrs = (rec.totalWorkingHrs && rec.totalWorkingHrs !== '--')
+                          ? rec.totalWorkingHrs
+                          : (rec.checkIn && rec.checkOut ? computeHours(rec.checkIn, rec.checkOut).formatted : '--');
+                        return (
+                          <tr key={`${d.dateKey}-${rec.id || idx}`} className={isToday ? 'today-highlight-row' : ''}>
+                            <td>
+                              <div className="day-cell">
+                                <span className="day-bold">{d.dayName}</span>
+                                <span className="date-sub">{d.formattedDate}</span>
+                                {isToday && <span className="today-badge">TODAY</span>}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="emp-cell">
+                                <strong>{rec.name || 'Employee'}</strong>
+                                <span className="emp-id-sub">{rec.empId || 'No ID'}</span>
+                              </div>
+                            </td>
+                            <td>
+                              <span className={`time-pill ${rec.checkIn ? 'has-time' : ''}`}>
+                                {rec.checkIn || '--'}
+                              </span>
+                            </td>
+                            <td>
+                              <span className={`time-pill ${rec.checkOut ? 'has-time' : ''}`}>
+                                {rec.checkOut || '--'}
+                              </span>
+                            </td>
+                            <td>
+                              <strong className="hours-highlight">{recHrs}</strong>
+                            </td>
+                            <td>
+                              <span className={`status-pill status-${recStatus.toLowerCase().replace(/\s+/g, '-')}`}>
+                                {recStatus}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="location-detail">
+                                <div>{rec.location || rec.destination || 'Office'}</div>
+                                {rec.outLocation && (
+                                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
+                                    Out: {rec.outLocation}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      });
+                    }
+
+                    const firstRec = d.records[0];
+                    return [(
                       <tr key={d.dateKey} className={isToday ? 'today-highlight-row' : ''}>
                         <td>
                           <div className="day-cell">
@@ -1297,6 +1657,9 @@ export default function Attendance({ user }) {
                             {isToday && <span className="today-badge">TODAY</span>}
                           </div>
                         </td>
+                        {showAllEmployeesCol && (
+                          <td><span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>--</span></td>
+                        )}
                         <td>
                           <span className={`time-pill ${d.checkIn !== '--' ? 'has-time' : ''}`}>
                             {d.checkIn}
@@ -1316,12 +1679,17 @@ export default function Attendance({ user }) {
                           </span>
                         </td>
                         <td>
-                          <span className="location-detail">
-                            {d.records[0]?.destination || d.records[0]?.location || (d.checkIn !== '--' ? 'Office' : '--')}
-                          </span>
+                          <div className="location-detail">
+                            <div>{firstRec ? (firstRec.location || firstRec.destination || 'Office') : '--'}</div>
+                            {firstRec?.outLocation && (
+                              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
+                                Out: {firstRec.outLocation}
+                              </div>
+                            )}
+                          </div>
                         </td>
                       </tr>
-                    );
+                    )];
                   })}
                 </tbody>
               </table>
@@ -1449,7 +1817,14 @@ export default function Attendance({ user }) {
                           </span>
                         </td>
                         <td>
-                          <span className="location-detail">{rec.destination || rec.location || 'Office'}</span>
+                          <div className="location-detail">
+                            <div>{rec.location || rec.destination || 'Office'}</div>
+                            {rec.outLocation && (
+                              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
+                                Out: {rec.outLocation}
+                              </div>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1572,7 +1947,14 @@ export default function Attendance({ user }) {
                           </span>
                         </td>
                         <td>
-                          <span className="location-detail">{rec.location || rec.destination || 'Office'}</span>
+                          <div className="location-detail">
+                            <div>{rec.location || rec.destination || 'Office'}</div>
+                            {rec.outLocation && (
+                              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
+                                Out: {rec.outLocation}
+                              </div>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}

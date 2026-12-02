@@ -3,9 +3,10 @@ import { api } from '../../../api/client';
 import './Leaves.css';
 import ApplyLeaveModal from './ApplyLeaveModal';
 import { useAlert } from '../../../context/AlertContext';
+import { exportToXlsx } from '../../../utils/exportExcel';
 
 export default function Leaves({ user }) {
-  const { alert } = useAlert();
+  const { alert, confirm } = useAlert();
   const userRole = (user?.role || '').toLowerCase();
   const isAdmin = userRole === 'admin';
   const isTeamLead = userRole.includes('team lead') || userRole.includes('lead') || userRole.includes('tl');
@@ -31,6 +32,8 @@ export default function Leaves({ user }) {
   const [applyForUserId, setApplyForUserId] = useState(null);
   const [editingBalanceUser, setEditingBalanceUser] = useState(null);
   const [editQuotaForm, setEditQuotaForm] = useState({ clTotal: 12, mlTotal: 12, coTotal: 2 });
+  const [rejectTargetLeave, setRejectTargetLeave] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
   const [actionLoadingId, setActionLoadingId] = useState(null);
 
   // ── FETCH INITIAL DATA ──
@@ -56,10 +59,13 @@ export default function Leaves({ user }) {
     fetchData();
   }, [user]);
 
-  // Current user's balance
+  // Current user's balance (strictly match current user; never fall back to someone else's balance)
   const myBalance = useMemo(() => {
-    if (!balances || balances.length === 0) return null;
-    return balances.find(b => b.userId === user?.id || (b.userEmail && b.userEmail.toLowerCase() === (user?.email || '').toLowerCase())) || balances[0] || null;
+    if (!balances || balances.length === 0 || !user) return null;
+    const userEmail = (user.email || '').toLowerCase();
+    return balances.find(
+      b => (user.id && b.userId === user.id) || (userEmail && b.userEmail && b.userEmail.toLowerCase() === userEmail)
+    ) || null;
   }, [balances, user]);
 
   // Current user's leave requests
@@ -117,19 +123,25 @@ export default function Leaves({ user }) {
     }
   };
 
-  // ── ACTION: REJECT LEAVE ──
-  const handleRejectLeave = async (leave) => {
-    const reasonPrompt = window.prompt(`Please enter the rejection reason for ${leave.userName}'s leave request:`);
-    if (reasonPrompt === null) return; // user cancelled prompt
+  // ── ACTION: REJECT LEAVE (Opens in-app modal) ──
+  const handleRejectLeave = (leave) => {
+    setRejectReason('');
+    setRejectTargetLeave(leave);
+  };
 
-    setActionLoadingId(leave.id);
+  const confirmRejectLeave = async (e) => {
+    e.preventDefault();
+    if (!rejectTargetLeave) return;
+    setActionLoadingId(rejectTargetLeave.id);
     try {
-      await api.put(`/leaves/${leave.id}/status`, {
+      await api.put(`/leaves/${rejectTargetLeave.id}/status`, {
         status: 'Rejected',
-        rejectionReason: reasonPrompt.trim() || 'Not approved by management',
+        rejectionReason: rejectReason.trim() || 'Not approved by management',
         actionBy: user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || 'Admin'
       });
-      alert(`Leave request for ${leave.userName} was rejected.`, 'info', 'Rejected');
+      alert(`Leave request for ${rejectTargetLeave.userName} was rejected.`, 'info', 'Rejected');
+      setRejectTargetLeave(null);
+      setRejectReason('');
       fetchData();
     } catch (err) {
       alert('Failed to reject leave: ' + (err.message || err), 'error', 'Error');
@@ -138,16 +150,21 @@ export default function Leaves({ user }) {
     }
   };
 
-  // ── ACTION: CANCEL LEAVE (Self) ──
-  const handleCancelLeave = async (leaveId) => {
-    if (!window.confirm('Are you sure you want to cancel this leave application?')) return;
-    try {
-      await api.delete(`/leaves/${leaveId}`);
-      alert('Leave application cancelled successfully.', 'success', 'Cancelled');
-      fetchData();
-    } catch (err) {
-      alert('Failed to cancel leave: ' + (err.message || err), 'error', 'Error');
-    }
+  // ── ACTION: CANCEL LEAVE (Self - In-app popup modal) ──
+  const handleCancelLeave = (leaveId) => {
+    confirm(
+      'Are you sure you want to cancel this leave application?',
+      async () => {
+        try {
+          await api.delete(`/leaves/${leaveId}`);
+          alert('Leave application cancelled successfully.', 'success', 'Cancelled');
+          fetchData();
+        } catch (err) {
+          alert('Failed to cancel leave: ' + (err.message || err), 'error', 'Error');
+        }
+      },
+      'Cancel Leave Application'
+    );
   };
 
   // ── ACTION: SAVE QUOTA ADJUSTMENT (Admin) ──
@@ -168,36 +185,39 @@ export default function Leaves({ user }) {
     }
   };
 
-  // ── EXPORT BALANCES TO CSV ──
+  // ── EXPORT BALANCES TO EXCEL (.xlsx) ──
   const handleExportCSV = () => {
-    if (!balances || balances.length === 0) return;
-    const headers = ['Employee Name', 'Email', 'Role', 'Designation', 'Casual Used', 'Casual Left', 'Casual Total', 'Medical Used', 'Medical Left', 'Medical Total', 'Paid Used', 'Paid Left', 'Paid Total', 'Loss of Pay Days', 'Total Available Balance'];
+    if (!balances || balances.length === 0) {
+      alert('No leave balance data available to export.', 'info');
+      return;
+    }
+    const year = new Date().getFullYear();
+    const headers = [
+      'Employee Name', 'Email', 'Role', 'Designation',
+      'Casual Used', 'Casual Left', 'Casual Total',
+      'Medical Used', 'Medical Left', 'Medical Total',
+      'Comp Off Used', 'Comp Off Left', 'Comp Off Total',
+      'Loss of Pay Days', 'Total Available Balance'
+    ];
     const rows = balances.map(b => [
-      `"${b.userName || ''}"`,
-      `"${b.userEmail || ''}"`,
-      `"${b.role || ''}"`,
-      `"${b.designation || ''}"`,
-      b.casualLeave?.used || 0,
-      b.casualLeave?.balance || 0,
-      b.casualLeave?.total || 12,
-      b.medicalLeave?.used || 0,
-      b.medicalLeave?.balance || 0,
-      b.medicalLeave?.total || 12,
-      b.paidLeave?.used || 0,
-      b.paidLeave?.balance || 0,
-      b.paidLeave?.total || 6,
-      b.lossOfPay?.totalDays || 0,
-      (b.casualLeave?.balance || 0) + (b.medicalLeave?.balance || 0) + (b.paidLeave?.balance || 0)
+      b.userName || '',
+      b.userEmail || '',
+      b.role || '',
+      b.designation || '',
+      b.casualLeave?.used ?? 0,
+      b.casualLeave?.balance ?? 12,
+      b.casualLeave?.total ?? 12,
+      b.medicalLeave?.used ?? 0,
+      b.medicalLeave?.balance ?? 12,
+      b.medicalLeave?.total ?? 12,
+      b.compOff?.used ?? 0,
+      b.compOff?.balance ?? 2,
+      b.compOff?.total ?? 2,
+      b.lossOfPay?.totalDays ?? 0,
+      (b.casualLeave?.balance ?? 0) + (b.medicalLeave?.balance ?? 0) + (b.compOff?.balance ?? 2)
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Spagylo_Employee_Leave_Balances_${new Date().getFullYear()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    exportToXlsx(`Spagylo_Employee_Leave_Balances_${year}.xlsx`, `${year} Leave Balances`, headers, rows);
   };
 
   return (
@@ -214,7 +234,7 @@ export default function Leaves({ user }) {
 
         <div className="lv-header-actions">
           <button className="lv-btn lv-btn-secondary" onClick={handleExportCSV}>
-            <span>📥</span> Export CSV
+            <span>📥</span> Export Excel
           </button>
           <button
             className="lv-btn lv-btn-primary"
@@ -966,6 +986,60 @@ export default function Leaves({ user }) {
                 </button>
                 <button type="submit" className="lv-btn lv-btn-primary">
                   Save Quotas
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: REJECT LEAVE REASON POPUP ── */}
+      {rejectTargetLeave && (
+        <div className="lv-modal-overlay" onClick={() => !actionLoadingId && setRejectTargetLeave(null)}>
+          <div className="lv-modal-card" style={{ maxWidth: '460px' }} onClick={e => e.stopPropagation()}>
+            <div className="lv-modal-header">
+              <h3>Reject Leave Request</h3>
+              <button
+                type="button"
+                className="lv-modal-close-btn"
+                disabled={!!actionLoadingId}
+                onClick={() => setRejectTargetLeave(null)}
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={confirmRejectLeave} className="lv-modal-form">
+              <p style={{ margin: 0, fontSize: '0.88rem', color: '#4b5563', lineHeight: 1.5 }}>
+                Provide a rejection reason for <strong>{rejectTargetLeave.userName}</strong> ({rejectTargetLeave.leaveType} • {rejectTargetLeave.totalDays} day{rejectTargetLeave.totalDays === 1 ? '' : 's'}):
+              </p>
+
+              <div className="lv-form-group">
+                <label>Rejection Reason</label>
+                <textarea
+                  rows="3"
+                  className="lv-input"
+                  placeholder="Optional reason (e.g., Project deadline overlap)..."
+                  value={rejectReason}
+                  onChange={e => setRejectReason(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div className="lv-modal-footer">
+                <button
+                  type="button"
+                  className="lv-btn lv-btn-secondary"
+                  disabled={!!actionLoadingId}
+                  onClick={() => setRejectTargetLeave(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="lv-btn lv-btn-danger"
+                  disabled={!!actionLoadingId}
+                >
+                  {actionLoadingId ? 'Rejecting...' : 'Reject Leave'}
                 </button>
               </div>
             </form>

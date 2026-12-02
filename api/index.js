@@ -262,6 +262,8 @@ if (!process.env.VERCEL) {
         const attendanceColumnFixes = [
           'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS photo_url TEXT;',
           'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS location TEXT;',
+          'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS out_photo_url TEXT;',
+          'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS out_location TEXT;',
         ];
 
         for (const sql of attendanceColumnFixes) {
@@ -290,6 +292,8 @@ if (!process.env.VERCEL) {
             status TEXT DEFAULT 'Present',
             photo_url TEXT,
             location TEXT,
+            out_photo_url TEXT,
+            out_location TEXT,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
           );
         `);
@@ -1330,14 +1334,25 @@ app.get('/api/geocode/reverse', (req, res) => {
       try {
         const json = JSON.parse(data);
         const a = json.address || {};
-        const road = a.road || a.pedestrian || a.suburb || a.neighbourhood || '';
+        const place = json.name || a.amenity || a.building || a.office || a.shop || '';
+        const houseRoad = [a.house_number, a.road || a.pedestrian || a.footway].filter(Boolean).join(' ');
+        const locality = a.neighbourhood || a.quarter || a.residential || a.hamlet || '';
+        const suburb = a.suburb || a.city_district || '';
         const city = a.city || a.town || a.village || a.county || '';
-        const state = a.state || '';
-        const postcode = a.postcode || '';
+        const statePin = `${a.state || ''} ${a.postcode || ''}`.trim();
         const country = a.country || 'India';
 
-        const parts = [road, city, `${state} ${postcode}`.trim(), country].filter(Boolean);
-        const formatted = parts.length > 1 ? parts.join(', ') : (json.display_name || '');
+        const rawParts = [place, houseRoad, locality, suburb, city, statePin, country].filter(Boolean);
+        const deduped = [];
+        const seen = new Set();
+        for (const p of rawParts) {
+          const norm = p.trim().toLowerCase();
+          if (norm && !seen.has(norm)) {
+            seen.add(norm);
+            deduped.push(p.trim());
+          }
+        }
+        const formatted = deduped.length > 1 ? deduped.join(', ') : (json.display_name || '');
 
         return res.json({
           displayName: formatted || json.display_name || '',
@@ -1446,6 +1461,23 @@ app.get('/api/attendance', async (req, res) => {
   }
 });
 
+const ATTENDANCE_DB_FIELDS = [
+  'name', 'empId', 'role', 'destination', 'date',
+  'checkIn', 'checkOut', 'breakTime', 'totalWorkingHrs',
+  'outTimeHrs', 'status', 'photoUrl', 'location',
+  'outPhotoUrl', 'outLocation'
+];
+
+function pickAttendanceDbData(raw) {
+  const clean = {};
+  for (const key of ATTENDANCE_DB_FIELDS) {
+    if (raw[key] !== undefined) {
+      clean[key] = raw[key];
+    }
+  }
+  return clean;
+}
+
 app.post('/api/attendance', async (req, res) => {
   try {
     const data = { ...req.body };
@@ -1455,11 +1487,10 @@ app.post('/api/attendance', async (req, res) => {
 
     try {
       if (prisma.attendance) {
+        const dbData = pickAttendanceDbData(data);
+        dbData.date = new Date(data.date || new Date());
         const record = await prisma.attendance.create({
-          data: {
-            ...data,
-            date: new Date(data.date || new Date())
-          }
+          data: dbData
         });
         clearApiCache('attendance');
         return res.json(record);
@@ -1485,6 +1516,8 @@ app.post('/api/attendance', async (req, res) => {
       status: data.status || 'Present',
       photoUrl: data.photoUrl || null,
       location: data.location || null,
+      outPhotoUrl: data.outPhotoUrl || null,
+      outLocation: data.outLocation || null,
       createdAt: new Date().toISOString()
     };
     list.unshift(newRecord);
@@ -1506,17 +1539,18 @@ app.put('/api/attendance/:id', async (req, res) => {
 
     try {
       if (prisma.attendance) {
+        const dbUpdateData = pickAttendanceDbData(updateData);
         // Auto-calculate working hours if checkOut is set and totalWorkingHrs is missing
-        if (updateData.checkOut && !updateData.totalWorkingHrs) {
+        if (dbUpdateData.checkOut && !dbUpdateData.totalWorkingHrs) {
           const existing = await prisma.attendance.findUnique({ where: { id } }).catch(() => null);
           if (existing && existing.checkIn) {
-            updateData.totalWorkingHrs = calculateWorkingHours(existing.checkIn, updateData.checkOut);
+            dbUpdateData.totalWorkingHrs = calculateWorkingHours(existing.checkIn, dbUpdateData.checkOut);
           }
         }
 
         const attendance = await prisma.attendance.update({
           where: { id },
-          data: updateData
+          data: dbUpdateData
         });
         clearApiCache('attendance');
         return res.json(attendance);
@@ -1573,32 +1607,12 @@ app.delete('/api/attendance/:id', async (req, res) => {
   }
 });
 
-// 4b. Company Calendar & Custom Holidays
-const LOCAL_HOLIDAYS_FILE = path.join(__dirname, 'holidays_local.json');
-
-function getLocalHolidays() {
-  try {
-    if (fs.existsSync(LOCAL_HOLIDAYS_FILE)) {
-      const raw = fs.readFileSync(LOCAL_HOLIDAYS_FILE, 'utf8');
-      return JSON.parse(raw);
-    }
-  } catch (e) {
-    console.error('[Holidays] Error reading local holidays file:', e.message);
-  }
-  return [];
-}
-
-function saveLocalHolidays(list) {
-  try {
-    fs.writeFileSync(LOCAL_HOLIDAYS_FILE, JSON.stringify(list, null, 2), 'utf8');
-  } catch (e) {
-    console.error('[Holidays] Error writing local holidays file:', e.message);
-  }
-}
-
+// 4b. Company Calendar & Custom Holidays (Supabase PostgreSQL via Prisma)
 app.get('/api/holidays', async (req, res) => {
   try {
-    const list = getLocalHolidays();
+    const list = await prisma.holiday.findMany({
+      orderBy: { date: 'asc' }
+    });
     res.json(list);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1611,21 +1625,45 @@ app.post('/api/holidays', async (req, res) => {
     if (!data.date || !data.name) {
       return res.status(400).json({ error: 'Date and Name are required.' });
     }
-    const list = getLocalHolidays();
-    const newHoliday = {
-      id: 'hol_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
-      date: data.date,
-      name: data.name,
-      category: data.category || 'Company Holiday',
-      icon: data.icon || '🏢',
-      description: data.description || '',
-      isLeave: data.isLeave !== false,
-      createdAt: new Date().toISOString()
-    };
-    list.push(newHoliday);
-    list.sort((a, b) => new Date(a.date) - new Date(b.date));
-    saveLocalHolidays(list);
+    const newHoliday = await prisma.holiday.create({
+      data: {
+        id: 'hol_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+        date: String(data.date),
+        name: String(data.name),
+        category: data.category || 'Company Holiday',
+        icon: data.icon || '🏢',
+        description: data.description || '',
+        isLeave: data.isLeave !== false,
+        isWorkingDay: !!data.isWorkingDay,
+        isOverride: !!data.isOverride
+      }
+    });
     res.json(newHoliday);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/holidays/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const data = req.body;
+    const existing = await prisma.holiday.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Holiday not found.' });
+    }
+    const updated = await prisma.holiday.update({
+      where: { id },
+      data: {
+        date: data.date || existing.date,
+        name: data.name !== undefined ? data.name : existing.name,
+        category: data.category || existing.category,
+        icon: data.icon || existing.icon,
+        description: data.description !== undefined ? data.description : existing.description,
+        isLeave: data.isLeave !== undefined ? !!data.isLeave : existing.isLeave
+      }
+    });
+    res.json(updated);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1633,10 +1671,7 @@ app.post('/api/holidays', async (req, res) => {
 
 app.delete('/api/holidays/:id', async (req, res) => {
   try {
-    const id = req.params.id;
-    const list = getLocalHolidays();
-    const filtered = list.filter(h => h.id !== id);
-    saveLocalHolidays(filtered);
+    await prisma.holiday.deleteMany({ where: { id: req.params.id } });
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1648,153 +1683,211 @@ app.post('/api/holidays/override', async (req, res) => {
   try {
     const { date, name, category, isWorkingDay } = req.body;
     if (!date) return res.status(400).json({ error: 'Date is required.' });
-    const list = getLocalHolidays();
-    const existingIndex = list.findIndex(h => h.date === date);
+    const existing = await prisma.holiday.findFirst({ where: { date: String(date) } });
 
-    if (existingIndex >= 0) {
-      list[existingIndex] = {
-        ...list[existingIndex],
-        name: name || list[existingIndex].name,
-        category: category || list[existingIndex].category,
-        isWorkingDay: !!isWorkingDay,
-        isLeave: !isWorkingDay,
-        isOverride: true,
-        updatedAt: new Date().toISOString()
-      };
-      saveLocalHolidays(list);
-      return res.json(list[existingIndex]);
-    } else {
-      const newOverride = {
+    if (existing) {
+      const updated = await prisma.holiday.update({
+        where: { id: existing.id },
+        data: {
+          name: name || existing.name,
+          category: category || existing.category,
+          isWorkingDay: !!isWorkingDay,
+          isLeave: !isWorkingDay,
+          isOverride: true
+        }
+      });
+      return res.json(updated);
+    }
+
+    const newOverride = await prisma.holiday.create({
+      data: {
         id: 'hol_ovr_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
-        date,
+        date: String(date),
         name: name || 'Public Holiday',
         category: category || 'Public Holiday',
         icon: isWorkingDay ? '🏢' : '🎉',
         isWorkingDay: !!isWorkingDay,
         isLeave: !isWorkingDay,
         isOverride: true,
-        description: isWorkingDay ? 'Marked as Company Working Day by Admin' : 'Company Holiday',
-        createdAt: new Date().toISOString()
-      };
-      list.push(newOverride);
-      list.sort((a, b) => new Date(a.date) - new Date(b.date));
-      saveLocalHolidays(list);
-      return res.json(newOverride);
-    }
+        description: isWorkingDay ? 'Marked as Company Working Day by Admin' : 'Company Holiday'
+      }
+    });
+    return res.json(newOverride);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// 4c. Leave Management & Employee Leave Balances
-const LOCAL_LEAVES_FILE = path.join(__dirname, 'leaves_local.json');
-const LOCAL_LEAVE_BALANCES_FILE = path.join(__dirname, 'leave_balances_local.json');
+// 4c. Leave Management & Employee Leave Balances (Supabase PostgreSQL via Prisma)
+function formatLeaveBalanceRow(row) {
+  const casualTotal = row.casualTotal ?? 12;
+  const casualUsed = row.casualUsed ?? 0;
+  const medicalTotal = row.medicalTotal ?? 12;
+  const medicalUsed = row.medicalUsed ?? 0;
+  const compOffTotal = row.compOffTotal ?? 2;
+  const compOffUsed = row.compOffUsed ?? 0;
+  const paidTotal = row.paidTotal ?? 6;
+  const paidUsed = row.paidUsed ?? 0;
+  return {
+    userId: row.userId,
+    userName: row.userName,
+    userEmail: row.userEmail || '',
+    role: row.role || 'Employee',
+    designation: row.designation || '',
+    year: row.year,
+    casualLeave: { total: casualTotal, used: casualUsed, balance: Math.max(0, casualTotal - casualUsed) },
+    medicalLeave: { total: medicalTotal, used: medicalUsed, balance: Math.max(0, medicalTotal - medicalUsed) },
+    compOff: { total: compOffTotal, used: compOffUsed, balance: Math.max(0, compOffTotal - compOffUsed) },
+    paidLeave: { total: paidTotal, used: paidUsed, balance: Math.max(0, paidTotal - paidUsed) },
+    lossOfPay: { totalDays: row.lopDays ?? 0 },
+    updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : new Date().toISOString()
+  };
+}
 
-function getLocalLeaves() {
-  try {
-    if (fs.existsSync(LOCAL_LEAVES_FILE)) {
-      const raw = fs.readFileSync(LOCAL_LEAVES_FILE, 'utf8');
-      return JSON.parse(raw);
+// Recalculate all employee leave balances directly from real DB users and Approved leaves
+async function syncLeaveBalancesWithUsersAndLeaves() {
+  const currentYear = new Date().getFullYear();
+  let users = apiMemoryCache.users.data;
+  if (!users || users.length === 0) {
+    try {
+      users = await prisma.user.findMany({ orderBy: { createdAt: 'desc' } });
+      apiMemoryCache.users.data = users;
+      apiMemoryCache.users.time = Date.now();
+    } catch (_) {
+      users = [];
     }
-  } catch (e) {
-    console.error('[Leaves] Error reading local leaves file:', e.message);
   }
-  return [];
-}
 
-function saveLocalLeaves(list) {
-  try {
-    fs.writeFileSync(LOCAL_LEAVES_FILE, JSON.stringify(list, null, 2), 'utf8');
-  } catch (e) {
-    console.error('[Leaves] Error writing local leaves file:', e.message);
-  }
-}
+  const [existingRows, leaves] = await Promise.all([
+    prisma.leaveBalance.findMany({ where: { year: currentYear } }),
+    prisma.leaveRequest.findMany()
+  ]);
 
-function getLocalLeaveBalances() {
-  try {
-    if (fs.existsSync(LOCAL_LEAVE_BALANCES_FILE)) {
-      const raw = fs.readFileSync(LOCAL_LEAVE_BALANCES_FILE, 'utf8');
-      return JSON.parse(raw);
+  let draftRows = [];
+  if (users && users.length > 0) {
+    for (const u of users) {
+      const uEmail = (u.email || '').toLowerCase();
+      const prev = existingRows.find(
+        b => b.userId === u.id || (uEmail && (b.userEmail || '').toLowerCase() === uEmail)
+      );
+      draftRows.push({
+        id: prev?.id || `lb_${u.id}_${currentYear}`,
+        userId: u.id,
+        userName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'Employee',
+        userEmail: u.email || '',
+        role: u.role || 'Employee',
+        designation: u.designation || '',
+        year: currentYear,
+        casualTotal: prev?.casualTotal ?? 12,
+        casualUsed: 0,
+        medicalTotal: prev?.medicalTotal ?? 12,
+        medicalUsed: 0,
+        compOffTotal: prev?.compOffTotal ?? 2,
+        compOffUsed: 0,
+        paidTotal: prev?.paidTotal ?? 6,
+        paidUsed: 0,
+        lopDays: 0,
+        updatedAt: prev?.updatedAt || new Date(),
+        _prev: prev
+      });
     }
-  } catch (e) {
-    console.error('[LeaveBalances] Error reading local balances file:', e.message);
+  } else {
+    draftRows = existingRows.map(b => ({
+      ...b,
+      casualUsed: 0,
+      medicalUsed: 0,
+      compOffUsed: 0,
+      paidUsed: 0,
+      lopDays: 0,
+      _prev: b
+    }));
   }
-  return [];
-}
 
-function saveLocalLeaveBalances(list) {
-  try {
-    fs.writeFileSync(LOCAL_LEAVE_BALANCES_FILE, JSON.stringify(list, null, 2), 'utf8');
-  } catch (e) {
-    console.error('[LeaveBalances] Error writing local balances file:', e.message);
+  // Sum all Approved leaves per employee (for current year or undated records)
+  for (const lv of leaves) {
+    if ((lv.status || '').toLowerCase() !== 'approved') continue;
+    const lvEmail = (lv.userEmail || '').toLowerCase();
+    const target = draftRows.find(
+      b => b.userId === lv.userId || (lvEmail && (b.userEmail || '').toLowerCase() === lvEmail)
+    );
+    if (!target) continue;
+
+    const days = parseFloat(lv.totalDays) || 0;
+    const typeLower = (lv.leaveType || '').toLowerCase();
+    if (typeLower.includes('casual')) {
+      target.casualUsed += days;
+    } else if (typeLower.includes('medical') || typeLower.includes('sick')) {
+      target.medicalUsed += days;
+    } else if (typeLower.includes('comp') || typeLower.includes('compensatory')) {
+      target.compOffUsed += days;
+    } else if (typeLower.includes('paid') || typeLower.includes('privilege')) {
+      target.paidUsed += days;
+    } else if (typeLower.includes('loss of pay') || typeLower.includes('unpaid') || typeLower.includes('lop')) {
+      target.lopDays += days;
+    }
   }
-}
 
-// Adjust an employee's leave balance when a request is approved or unapproved
-function adjustEmployeeBalance(userId, leaveType, daysDelta) {
-  const balances = getLocalLeaveBalances();
-  const target = balances.find(b => b.userId === userId);
-  if (!target) return;
+  // Persist only missing or changed rows to keep reads fast on serverless
+  const pendingWrites = [];
+  for (const row of draftRows) {
+    const prev = row._prev;
+    const changed = !prev ||
+      prev.userName !== row.userName ||
+      (prev.userEmail || '') !== row.userEmail ||
+      (prev.role || 'Employee') !== row.role ||
+      (prev.designation || '') !== row.designation ||
+      prev.casualUsed !== row.casualUsed ||
+      prev.medicalUsed !== row.medicalUsed ||
+      prev.compOffUsed !== row.compOffUsed ||
+      prev.paidUsed !== row.paidUsed ||
+      prev.lopDays !== row.lopDays;
 
-  const typeLower = (leaveType || '').toLowerCase();
-  if (typeLower.includes('casual')) {
-    target.casualLeave.used = Math.max(0, (target.casualLeave.used || 0) + daysDelta);
-    target.casualLeave.balance = Math.max(0, target.casualLeave.total - target.casualLeave.used);
-  } else if (typeLower.includes('medical') || typeLower.includes('sick')) {
-    target.medicalLeave.used = Math.max(0, (target.medicalLeave.used || 0) + daysDelta);
-    target.medicalLeave.balance = Math.max(0, target.medicalLeave.total - target.medicalLeave.used);
-  } else if (typeLower.includes('comp') || typeLower.includes('compensatory')) {
-    target.compOff = target.compOff || { total: 0, used: 0, balance: 0 };
-    target.compOff.used = Math.max(0, (target.compOff.used || 0) + daysDelta);
-    target.compOff.balance = Math.max(0, target.compOff.total - target.compOff.used);
-  } else if (typeLower.includes('paid') || typeLower.includes('privilege')) {
-    target.paidLeave = target.paidLeave || { total: 6, used: 0, balance: 6 };
-    target.paidLeave.used = Math.max(0, (target.paidLeave.used || 0) + daysDelta);
-    target.paidLeave.balance = Math.max(0, target.paidLeave.total - target.paidLeave.used);
-  } else if (typeLower.includes('loss of pay') || typeLower.includes('unpaid') || typeLower.includes('lop')) {
-    target.lossOfPay = target.lossOfPay || { totalDays: 0 };
-    target.lossOfPay.totalDays = Math.max(0, (target.lossOfPay.totalDays || 0) + daysDelta);
+    if (changed) {
+      const payload = {
+        userName: row.userName,
+        userEmail: row.userEmail,
+        role: row.role,
+        designation: row.designation,
+        casualTotal: row.casualTotal,
+        casualUsed: row.casualUsed,
+        medicalTotal: row.medicalTotal,
+        medicalUsed: row.medicalUsed,
+        compOffTotal: row.compOffTotal,
+        compOffUsed: row.compOffUsed,
+        paidTotal: row.paidTotal,
+        paidUsed: row.paidUsed,
+        lopDays: row.lopDays
+      };
+      pendingWrites.push(
+        prisma.leaveBalance.upsert({
+          where: { userId_year: { userId: row.userId, year: row.year } },
+          create: { id: row.id, userId: row.userId, year: row.year, ...payload },
+          update: payload
+        })
+      );
+    }
   }
-  target.updatedAt = new Date().toISOString();
-  saveLocalLeaveBalances(balances);
+
+  if (pendingWrites.length > 0) {
+    const saved = await Promise.all(pendingWrites);
+    const savedByUser = new Map(saved.map(s => [s.userId, s]));
+    return draftRows.map(r => formatLeaveBalanceRow(savedByUser.get(r.userId) || r));
+  }
+
+  return draftRows.map(formatLeaveBalanceRow);
 }
 
 // GET /api/leaves/balances
 app.get('/api/leaves/balances', async (req, res) => {
   try {
-    const { userId } = req.query;
-    let balances = getLocalLeaveBalances();
+    const { userId, email } = req.query;
+    const balances = await syncLeaveBalancesWithUsersAndLeaves();
 
-    // Ensure all users have a balance entry
-    const users = apiMemoryCache.users.data || [];
-    let updated = false;
-
-    users.forEach(u => {
-      const exists = balances.some(b => b.userId === u.id || (b.userEmail && b.userEmail.toLowerCase() === (u.email || '').toLowerCase()));
-      if (!exists && u.id) {
-        balances.push({
-          userId: u.id,
-          userName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email,
-          userEmail: u.email,
-          role: u.role || 'Employee',
-          designation: u.designation || '',
-          year: new Date().getFullYear(),
-          casualLeave: { total: 12, used: 0, balance: 12 },
-          medicalLeave: { total: 12, used: 0, balance: 12 },
-          paidLeave: { total: 6, used: 0, balance: 6 },
-          lossOfPay: { totalDays: 0 },
-          updatedAt: new Date().toISOString()
-        });
-        updated = true;
-      }
-    });
-
-    if (updated) {
-      saveLocalLeaveBalances(balances);
-    }
-
-    if (userId) {
-      const match = balances.find(b => b.userId === userId);
+    if (userId || email) {
+      const emailLower = (email || '').toLowerCase();
+      const match = balances.find(
+        b => (userId && b.userId === userId) || (emailLower && (b.userEmail || '').toLowerCase() === emailLower)
+      );
       return res.json(match || null);
     }
     res.json(balances);
@@ -1808,28 +1901,41 @@ app.put('/api/leaves/balances/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
     const body = req.body;
-    const balances = getLocalLeaveBalances();
-    const idx = balances.findIndex(b => b.userId === userId);
+    const currentYear = new Date().getFullYear();
 
-    if (idx === -1) {
-      return res.status(404).json({ error: 'Employee balance record not found' });
+    let existing = await prisma.leaveBalance.findUnique({
+      where: { userId_year: { userId, year: currentYear } }
+    });
+
+    if (!existing) {
+      const dbUser = await prisma.user.findUnique({ where: { id: userId } });
+      if (!dbUser) {
+        return res.status(404).json({ error: 'Employee balance record not found' });
+      }
+      existing = await prisma.leaveBalance.create({
+        data: {
+          id: `lb_${userId}_${currentYear}`,
+          userId,
+          userName: dbUser.fullName || `${dbUser.firstName || ''} ${dbUser.lastName || ''}`.trim() || dbUser.email || 'Employee',
+          userEmail: dbUser.email || '',
+          role: dbUser.role || 'Employee',
+          designation: dbUser.designation || '',
+          year: currentYear
+        }
+      });
     }
 
-    balances[idx] = {
-      ...balances[idx],
-      ...body,
-      updatedAt: new Date().toISOString()
-    };
-
-    // Recompute balances
-    ['casualLeave', 'medicalLeave', 'paidLeave', 'compOff'].forEach(k => {
-      if (balances[idx][k]) {
-        balances[idx][k].balance = Math.max(0, balances[idx][k].total - (balances[idx][k].used || 0));
+    const updated = await prisma.leaveBalance.update({
+      where: { userId_year: { userId, year: currentYear } },
+      data: {
+        ...(body.casualLeave?.total !== undefined && { casualTotal: Number(body.casualLeave.total) }),
+        ...(body.medicalLeave?.total !== undefined && { medicalTotal: Number(body.medicalLeave.total) }),
+        ...(body.compOff?.total !== undefined && { compOffTotal: Number(body.compOff.total) }),
+        ...(body.paidLeave?.total !== undefined && { paidTotal: Number(body.paidLeave.total) })
       }
     });
 
-    saveLocalLeaveBalances(balances);
-    res.json(balances[idx]);
+    res.json(formatLeaveBalanceRow(updated));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1839,19 +1945,17 @@ app.put('/api/leaves/balances/:userId', async (req, res) => {
 app.get('/api/leaves', async (req, res) => {
   try {
     const { userId, status, year } = req.query;
-    let list = getLocalLeaves();
+    let list = await prisma.leaveRequest.findMany({
+      where: {
+        ...(userId && { userId: String(userId) }),
+        ...(year && { startDate: { startsWith: String(year) } })
+      }
+    });
 
-    if (userId) {
-      list = list.filter(l => l.userId === userId);
-    }
     if (status && status !== 'ALL') {
       list = list.filter(l => (l.status || '').toLowerCase() === status.toLowerCase());
     }
-    if (year) {
-      list = list.filter(l => (l.startDate || '').startsWith(String(year)));
-    }
 
-    // Sort newest first
     list.sort((a, b) => new Date(b.appliedOn || b.startDate) - new Date(a.appliedOn || a.startDate));
     res.json(list);
   } catch (error) {
@@ -1867,33 +1971,31 @@ app.post('/api/leaves', async (req, res) => {
       return res.status(400).json({ error: 'User, Start Date, End Date, and Leave Type are required.' });
     }
 
-    const list = getLocalLeaves();
     const totalDays = parseFloat(data.totalDays) || 1;
+    const isApproved = data.status === 'Approved';
 
-    const newLeave = {
-      id: 'LV-' + Date.now(),
-      userId: data.userId,
-      userName: data.userName || 'Employee',
-      userEmail: data.userEmail || '',
-      leaveType: data.leaveType, // 'Casual Leave' | 'Medical Leave' | 'Paid Leave' | 'Loss of Pay'
-      startDate: data.startDate,
-      endDate: data.endDate,
-      dayType: data.dayType || 'Full Day', // 'Full Day' | 'First Half' | 'Second Half'
-      totalDays: totalDays,
-      reason: data.reason || '',
-      status: data.status || 'Pending', // 'Pending' | 'Approved' | 'Rejected'
-      appliedOn: new Date().toISOString(),
-      actionBy: data.status === 'Approved' ? (data.actionBy || 'Admin') : null,
-      actionDate: data.status === 'Approved' ? new Date().toISOString() : null,
-      rejectionReason: null
-    };
+    const newLeave = await prisma.leaveRequest.create({
+      data: {
+        id: 'LV-' + Date.now(),
+        userId: String(data.userId),
+        userName: data.userName || 'Employee',
+        userEmail: data.userEmail || '',
+        leaveType: String(data.leaveType),
+        startDate: String(data.startDate),
+        endDate: String(data.endDate),
+        dayType: data.dayType || 'Full Day',
+        totalDays,
+        reason: data.reason || '',
+        status: data.status || 'Pending',
+        appliedOn: new Date(),
+        actionBy: isApproved ? (data.actionBy || 'Admin') : null,
+        actionDate: isApproved ? new Date() : null,
+        rejectionReason: null
+      }
+    });
 
-    list.unshift(newLeave);
-    saveLocalLeaves(list);
-
-    // If already approved on creation, adjust balance immediately
     if (newLeave.status === 'Approved') {
-      adjustEmployeeBalance(newLeave.userId, newLeave.leaveType, newLeave.totalDays);
+      await syncLeaveBalancesWithUsersAndLeaves();
     }
 
     res.json(newLeave);
@@ -1908,28 +2010,26 @@ app.put('/api/leaves/:id/status', async (req, res) => {
     const { id } = req.params;
     const { status, rejectionReason, actionBy } = req.body;
 
-    const list = getLocalLeaves();
-    const leave = list.find(l => l.id === id);
-
-    if (!leave) {
+    const existing = await prisma.leaveRequest.findUnique({ where: { id } });
+    if (!existing) {
       return res.status(404).json({ error: 'Leave request not found' });
     }
 
-    const prevStatus = leave.status;
-    leave.status = status;
-    leave.rejectionReason = rejectionReason || null;
-    leave.actionBy = actionBy || 'Admin';
-    leave.actionDate = new Date().toISOString();
+    const updated = await prisma.leaveRequest.update({
+      where: { id },
+      data: {
+        status,
+        rejectionReason: rejectionReason || null,
+        actionBy: actionBy || 'Admin',
+        actionDate: new Date()
+      }
+    });
 
-    // Adjust balances based on status transition
-    if (prevStatus !== 'Approved' && status === 'Approved') {
-      adjustEmployeeBalance(leave.userId, leave.leaveType, leave.totalDays);
-    } else if (prevStatus === 'Approved' && status !== 'Approved') {
-      adjustEmployeeBalance(leave.userId, leave.leaveType, -leave.totalDays);
+    if (existing.status !== status && (existing.status === 'Approved' || status === 'Approved')) {
+      await syncLeaveBalancesWithUsersAndLeaves();
     }
 
-    saveLocalLeaves(list);
-    res.json(leave);
+    res.json(updated);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1939,20 +2039,17 @@ app.put('/api/leaves/:id/status', async (req, res) => {
 app.delete('/api/leaves/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const list = getLocalLeaves();
-    const idx = list.findIndex(l => l.id === id);
-
-    if (idx === -1) {
+    const existing = await prisma.leaveRequest.findUnique({ where: { id } });
+    if (!existing) {
       return res.status(404).json({ error: 'Leave request not found' });
     }
 
-    const leave = list[idx];
-    if (leave.status === 'Approved') {
-      adjustEmployeeBalance(leave.userId, leave.leaveType, -leave.totalDays);
+    await prisma.leaveRequest.delete({ where: { id } });
+
+    if (existing.status === 'Approved') {
+      await syncLeaveBalancesWithUsersAndLeaves();
     }
 
-    list.splice(idx, 1);
-    saveLocalLeaves(list);
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.message });

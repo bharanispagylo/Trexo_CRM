@@ -300,12 +300,16 @@
 
 .lv-search-box {
   position: relative;
-  min-width: 240px;
+  flex: 1 1 260px;
+  min-width: 220px;
+  max-width: 340px;
+  box-sizing: border-box;
 }
 
 .lv-search-box input {
   width: 100%;
-  padding: 0.5rem 0.75rem 0.5rem 2rem;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem 0.5rem 2.1rem;
   border: 1px solid #d1d5db;
   border-radius: 6px;
   font-size: 0.875rem;
@@ -313,14 +317,17 @@
 
 .lv-search-icon {
   position: absolute;
-  left: 0.6rem;
+  left: 0.65rem;
   top: 50%;
   transform: translateY(-50%);
   color: #9ca3af;
   font-size: 0.85rem;
+  pointer-events: none;
 }
 
 .lv-select {
+  box-sizing: border-box;
+  flex-shrink: 0;
   padding: 0.5rem 0.75rem;
   border: 1px solid #d1d5db;
   border-radius: 6px;
@@ -719,15 +726,51 @@
 /* ── RESPONSIVE ── */
 @media (max-width: 768px) {
   .lv-container {
-    padding: 1rem;
+    padding: 0.85rem;
   }
   .lv-header {
     flex-direction: column;
     align-items: flex-start;
+    gap: 0.85rem;
   }
   .lv-header-actions {
     width: 100%;
-    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .lv-header-actions .lv-btn {
+    flex: 1 1 130px;
+    justify-content: center;
+    min-height: 42px;
+  }
+  .lv-nav-tabs {
+    scrollbar-width: none;
+  }
+  .lv-nav-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .lv-section-card {
+    padding: 1rem;
+  }
+  .lv-section-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .lv-filters-bar {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .lv-search-box {
+    width: 100%;
+    max-width: 100%;
+    flex: none;
+  }
+  .lv-select {
+    width: 100%;
+  }
+  .lv-table-wrapper {
+    -webkit-overflow-scrolling: touch;
   }
   .lv-form-row {
     grid-template-columns: 1fr;
@@ -735,6 +778,18 @@
   .lv-leave-type-options {
     grid-template-columns: 1fr;
   }
+  .lv-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .lv-modal-card {
+    width: 95%;
+    max-height: 90dvh;
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 420px) {
   .lv-stats-grid {
     grid-template-columns: 1fr;
   }

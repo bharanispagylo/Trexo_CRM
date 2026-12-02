@@ -1087,24 +1087,108 @@
   .attendance-nav-pills {
     width: 100%;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .attendance-nav-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .attendance-tab-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .attendance-action-buttons {
     width: 100%;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 
   .attendance-btn-primary,
   .attendance-btn-secondary {
-    flex: 1;
+    flex: 1 1 120px;
     justify-content: center;
+    min-height: 40px;
+  }
+
+  .attendance-filter-bar,
+  .period-navigator-bar,
+  .history-search-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem;
+  }
+
+  .filter-item,
+  .month-picker-group,
+  .search-input-box {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .attendance-select {
+    width: 100%;
+    flex: 1;
+  }
+
+  .period-nav-left {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .history-filter-pills {
+    width: 100%;
+    display: flex;
+  }
+
+  .history-filter-pills .filter-btn {
+    flex: 1;
+    text-align: center;
+  }
+
+  .report-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
   }
 
   .clock-banner {
-    padding: 1.5rem 1rem;
+    padding: 1.35rem 1rem;
   }
 
   .clock-time-display {
-    font-size: 2.2rem;
+    font-size: 2.15rem;
+  }
+
+  .punch-action-body {
+    padding: 1rem;
+  }
+
+  .digi-camera-viewfinder-box {
+    padding: 0.65rem;
+  }
+
+  .digi-video-element {
+    max-width: 100%;
+    height: 220px;
+  }
+
+  .face-guide-frame {
+    width: 155px;
+    height: 185px;
+  }
+
+  .btn-huge-punch-in,
+  .btn-huge-punch-out {
+    min-height: 50px;
+    font-size: 1rem;
+  }
+
+  .attendance-table-wrap {
+    -webkit-overflow-scrolling: touch;
   }
 }
 

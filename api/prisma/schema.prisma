@@ -26,6 +26,8 @@ model Attendance {
   status          String?  @default("Present")
   photoUrl        String?  @map("photo_url")
   location        String?
+  outPhotoUrl     String?  @map("out_photo_url")
+  outLocation     String?  @map("out_location")
   createdAt       DateTime @default(now()) @map("created_at")
 
   @@map("attendance")
@@ -302,4 +304,64 @@ model Report {
 
   @@map("reports")
 }
+
+model Holiday {
+  id           String   @id @default(uuid())
+  date         String
+  name         String
+  category     String?  @default("Company Holiday")
+  icon         String?  @default("🏢")
+  description  String?  @default("")
+  isLeave      Boolean  @default(true) @map("is_leave")
+  isWorkingDay Boolean  @default(false) @map("is_working_day")
+  isOverride   Boolean  @default(false) @map("is_override")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("holidays")
+}
+
+model LeaveRequest {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  userName        String    @default("Employee") @map("user_name")
+  userEmail       String?   @default("") @map("user_email")
+  leaveType       String    @map("leave_type")
+  startDate       String    @map("start_date")
+  endDate         String    @map("end_date")
+  dayType         String?   @default("Full Day") @map("day_type")
+  totalDays       Float     @default(1) @map("total_days")
+  reason          String?   @default("")
+  status          String    @default("Pending")
+  appliedOn       DateTime  @default(now()) @map("applied_on")
+  actionBy        String?   @map("action_by")
+  actionDate      DateTime? @map("action_date")
+  rejectionReason String?   @map("rejection_reason")
+
+  @@map("leaves")
+}
+
+model LeaveBalance {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  userName     String   @default("Employee") @map("user_name")
+  userEmail    String?  @default("") @map("user_email")
+  role         String?  @default("Employee")
+  designation  String?  @default("")
+  year         Int      @default(2026)
+  casualTotal  Float    @default(12) @map("casual_total")
+  casualUsed   Float    @default(0) @map("casual_used")
+  medicalTotal Float    @default(12) @map("medical_total")
+  medicalUsed  Float    @default(0) @map("medical_used")
+  compOffTotal Float    @default(2) @map("comp_off_total")
+  compOffUsed  Float    @default(0) @map("comp_off_used")
+  paidTotal    Float    @default(6) @map("paid_total")
+  paidUsed     Float    @default(0) @map("paid_used")
+  lopDays      Float    @default(0) @map("lop_days")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, year])
+  @@map("leave_balances")
+}
+
 

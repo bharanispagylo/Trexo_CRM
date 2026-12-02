@@ -9,6 +9,7 @@ import {
   getHolidayForDate,
   getLongWeekendInfo
 } from '../../../utils/holidaysData';
+import { exportToXlsx } from '../../../utils/exportExcel';
 
 // Helper to format ISO date YYYY-MM-DD
 const toDateKey = (year, month, day) => {
@@ -33,14 +34,17 @@ export default function Calendar({ user, onNavigateToTask }) {
   // Selected date for day details drawer
   const [selectedDateKey, setSelectedDateKey] = useState(toDateKey(today.getFullYear(), today.getMonth(), today.getDate()));
 
-  // Custom company holidays from backend
+  // Company holidays from backend (managed by HR / Admin)
   const [customHolidays, setCustomHolidays] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [filterCategory, setFilterCategory] = useState('ALL'); // 'ALL' | 'NATIONAL' | 'TAMIL_NADU' | 'WEEKENDS'
+  const [filterCategory, setFilterCategory] = useState('ALL');
+  const [holidaySearch, setHolidaySearch] = useState('');
 
-  // Modal to add custom holiday
+  // Modal to add / edit / delete company holiday
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingHolidayId, setEditingHolidayId] = useState(null);
+  const [deleteTargetHoliday, setDeleteTargetHoliday] = useState(null);
   const [showApplyLeaveModal, setShowApplyLeaveModal] = useState(false);
   const [newHolidayForm, setNewHolidayForm] = useState({
     date: toDateKey(today.getFullYear(), today.getMonth(), today.getDate()),
@@ -53,9 +57,10 @@ export default function Calendar({ user, onNavigateToTask }) {
   const [isSaving, setIsSaving] = useState(false);
 
   const { alert } = useAlert();
-  const isAdmin = user?.role?.toLowerCase() === 'admin';
+  const userRole = (user?.role || '').toLowerCase();
+  const canManageHolidays = userRole.includes('admin') || userRole.includes('hr');
 
-  // ── FETCH CUSTOM HOLIDAYS & TASKS ──
+  // ── FETCH COMPANY HOLIDAYS & TASKS ──
   const fetchCalendarData = async () => {
     setLoading(true);
     try {
@@ -76,12 +81,10 @@ export default function Calendar({ user, onNavigateToTask }) {
     fetchCalendarData();
   }, []);
 
-  // ── COMBINE OFFICIAL + CUSTOM HOLIDAYS ──
+  // ── ALL COMPANY HOLIDAYS (HR / ADMIN MANAGED) ──
   const allHolidays = useMemo(() => {
     const map = new Map();
-    // Add official holidays
     HOLIDAYS_DATABASE.forEach(h => map.set(h.date, h));
-    // Overlay custom company holidays
     customHolidays.forEach(h => map.set(h.date, h));
     return Array.from(map.values()).sort((a, b) => new Date(a.date) - new Date(b.date));
   }, [customHolidays]);
@@ -254,8 +257,34 @@ export default function Calendar({ user, onNavigateToTask }) {
     setSelectedDateKey(toDateKey(now.getFullYear(), now.getMonth(), now.getDate()));
   };
 
-  // ── ADD CUSTOM HOLIDAY HANDLER ──
-  const handleAddCustomHoliday = async (e) => {
+  const openAddHolidayModal = (defaultDateKey) => {
+    setEditingHolidayId(null);
+    setNewHolidayForm({
+      date: defaultDateKey || toDateKey(today.getFullYear(), today.getMonth(), today.getDate()),
+      name: '',
+      category: 'Company Holiday',
+      icon: '🏢',
+      description: '',
+      isLeave: true
+    });
+    setShowAddModal(true);
+  };
+
+  const openEditHolidayModal = (holiday) => {
+    setEditingHolidayId(holiday.id || null);
+    setNewHolidayForm({
+      date: holiday.date,
+      name: holiday.name || '',
+      category: holiday.category || 'Company Holiday',
+      icon: holiday.icon || '🏢',
+      description: holiday.description || '',
+      isLeave: holiday.isLeave !== false
+    });
+    setShowAddModal(true);
+  };
+
+  // ── ADD / UPDATE COMPANY HOLIDAY HANDLER (HR / ADMIN) ──
+  const handleSaveHoliday = async (e) => {
     e.preventDefault();
     if (!newHolidayForm.date || !newHolidayForm.name.trim()) {
       alert('Please enter date and holiday title.');
@@ -263,64 +292,45 @@ export default function Calendar({ user, onNavigateToTask }) {
     }
     setIsSaving(true);
     try {
-      await api.post('/holidays', newHolidayForm);
-      alert(`Company holiday "${newHolidayForm.name}" added successfully!`, 'success');
+      if (editingHolidayId) {
+        await api.put(`/holidays/${editingHolidayId}`, newHolidayForm);
+        alert(`Holiday "${newHolidayForm.name}" updated successfully!`, 'success');
+      } else {
+        await api.post('/holidays', newHolidayForm);
+        alert(`Company holiday "${newHolidayForm.name}" added successfully!`, 'success');
+      }
       setShowAddModal(false);
-      setNewHolidayForm({
-        date: toDateKey(today.getFullYear(), today.getMonth(), today.getDate()),
-        name: '',
-        category: 'Company Holiday',
-        icon: '🏢',
-        description: '',
-        isLeave: true
-      });
+      setEditingHolidayId(null);
       fetchCalendarData();
     } catch (err) {
-      alert('Failed to add holiday: ' + err.message, 'error');
+      alert('Failed to save holiday: ' + err.message, 'error');
     } finally {
       setIsSaving(false);
     }
   };
 
-  // ── DELETE CUSTOM HOLIDAY ──
-  const handleDeleteCustomHoliday = async (holidayId) => {
-    if (!window.confirm('Are you sure you want to delete this custom company holiday?')) return;
+  // ── DELETE COMPANY HOLIDAY (HR / ADMIN) ──
+  const handleDeleteHoliday = (holidayId, holidayName) => {
+    if (!holidayId) return;
+    setDeleteTargetHoliday({ id: holidayId, name: holidayName || 'this holiday' });
+  };
+
+  const confirmDeleteHoliday = async () => {
+    if (!deleteTargetHoliday?.id) return;
+    setIsSaving(true);
     try {
-      await api.delete(`/holidays/${holidayId}`);
-      alert('Custom holiday deleted.', 'info');
+      await api.delete(`/holidays/${deleteTargetHoliday.id}`);
+      setDeleteTargetHoliday(null);
+      alert('Holiday deleted.', 'info');
       fetchCalendarData();
     } catch (err) {
       alert('Failed to delete holiday: ' + err.message, 'error');
-    }
-  };
-
-  // ── ADMIN TOGGLE HOLIDAY WORKING DAY (Moharram / Holiday Override) ──
-  const handleToggleHolidayWorkingDay = async (holiday, dateKey) => {
-    const isCurrentlyWorking = !!holiday?.isWorkingDay;
-    const targetWorkingDay = !isCurrentlyWorking;
-    setIsSaving(true);
-    try {
-      await api.post('/holidays/override', {
-        date: dateKey,
-        name: holiday?.name || 'Public Holiday',
-        category: holiday?.category || 'Public Holiday',
-        isWorkingDay: targetWorkingDay
-      });
-      alert(
-        targetWorkingDay
-          ? `Marked "${holiday?.name}" on ${dateKey} as Company Working Day!`
-          : `Reverted "${holiday?.name}" on ${dateKey} to Public Holiday Leave!`,
-        'success'
-      );
-      fetchCalendarData();
-    } catch (err) {
-      alert('Failed to update holiday status: ' + err.message, 'error');
     } finally {
       setIsSaving(false);
     }
   };
 
-  // ── EXPORT HOLIDAYS CSV ──
+  // ── EXPORT HOLIDAYS TO EXCEL (.xlsx) ──
   const handleExportHolidaysCSV = () => {
     const list = yearHolidays;
     if (list.length === 0) {
@@ -331,23 +341,17 @@ export default function Calendar({ user, onNavigateToTask }) {
     const rows = list.map(h => {
       const d = new Date(h.date + 'T00:00:00');
       const dayName = d.toLocaleDateString('en-US', { weekday: 'long' });
+      const formattedDate = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-');
       return [
-        h.date,
+        formattedDate,
         dayName,
-        `"${h.name.replace(/"/g, '""')}"`,
-        `"${h.category || 'Public Holiday'}"`,
-        `"${(h.description || '').replace(/"/g, '""')}"`
+        h.name || '',
+        h.category || 'Company Holiday',
+        h.description || ''
       ];
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Company_Holidays_${currentYear}_TamilNadu.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    exportToXlsx(`Company_Holidays_${currentYear}.xlsx`, `${currentYear} Holidays`, headers, rows);
   };
 
   // Helper for category badge styling
@@ -377,7 +381,7 @@ export default function Calendar({ user, onNavigateToTask }) {
           <div>
             <h2 className="calendar-title">Company Calendar & Holidays</h2>
             <p className="calendar-subtitle">
-              Tamil Nadu & Indian National Holidays • Every Sat & Sun are Weekly Leaves {loading ? '• Syncing...' : ''}
+              HR & Admin managed holidays • Sat & Sun weekly off {loading ? '• Syncing...' : ''}
             </p>
           </div>
         </div>
@@ -406,7 +410,7 @@ export default function Calendar({ user, onNavigateToTask }) {
                 <line x1="3" y1="12" x2="3.01" y2="12"></line>
                 <line x1="3" y1="18" x2="3.01" y2="18"></line>
               </svg>
-              {currentYear} Holidays List ({yearHolidays.length})
+              Holidays ({yearHolidays.length})
             </button>
             <button
               className={`calendar-tab-pill ${viewMode === 'policy' ? 'active' : ''}`}
@@ -425,7 +429,7 @@ export default function Calendar({ user, onNavigateToTask }) {
             <button
               className="calendar-btn-secondary"
               onClick={handleExportHolidaysCSV}
-              title="Download holidays as CSV"
+              title="Download holidays as Excel (.xlsx)"
             >
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -442,16 +446,16 @@ export default function Calendar({ user, onNavigateToTask }) {
             >
               🌴 Apply Leave
             </button>
-            {isAdmin && (
+            {canManageHolidays && (
               <button
                 className="calendar-btn-primary"
-                onClick={() => setShowAddModal(true)}
+                onClick={() => openAddHolidayModal(selectedDateKey)}
               >
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5">
                   <line x1="12" y1="5" x2="12" y2="19"></line>
                   <line x1="5" y1="12" x2="19" y2="12"></line>
                 </svg>
-                + Add Holiday / Event
+                Add Holiday
               </button>
             )}
           </div>
@@ -472,10 +476,10 @@ export default function Calendar({ user, onNavigateToTask }) {
         <div className="cal-kpi-card">
           <div className="cal-kpi-header">
             <span className="cal-kpi-title">Holidays in {currentYear}</span>
-            <span className="cal-kpi-icon" style={{ background: '#fef3c7', color: '#d97706' }}>🪔</span>
+            <span className="cal-kpi-icon" style={{ background: '#fef3c7', color: '#d97706' }}>🗓️</span>
           </div>
           <div className="cal-kpi-val">{yearHolidays.length} <span className="kpi-unit">Days</span></div>
-          <div className="cal-kpi-meta">Tamil Nadu & Indian Gazetted Leaves</div>
+          <div className="cal-kpi-meta">Managed by HR & Admin</div>
         </div>
 
         <div className="cal-kpi-card">
@@ -484,7 +488,7 @@ export default function Calendar({ user, onNavigateToTask }) {
             <span className="cal-kpi-icon" style={{ background: '#dcfce7', color: '#16a34a' }}>🏖️</span>
           </div>
           <div className="cal-kpi-val">Sat & Sun</div>
-          <div className="cal-kpi-meta">104 Weekend leaves per year</div>
+          <div className="cal-kpi-meta">Standard weekend offs</div>
         </div>
 
         <div className="cal-kpi-card">
@@ -492,11 +496,11 @@ export default function Calendar({ user, onNavigateToTask }) {
             <span className="cal-kpi-title">Next Upcoming Holiday</span>
             <span className="cal-kpi-icon" style={{ background: '#f3e8ff', color: '#7c3aed' }}>✨</span>
           </div>
-          <div className="cal-kpi-val" style={{ fontSize: '1.2rem', marginTop: '4px' }}>
-            {upcomingHolidays[0] ? `${upcomingHolidays[0].icon} ${upcomingHolidays[0].name}` : 'None this year'}
+          <div className="cal-kpi-val" style={{ fontSize: '1.15rem', marginTop: '2px' }}>
+            {upcomingHolidays[0] ? `${upcomingHolidays[0].icon || '🎉'} ${upcomingHolidays[0].name}` : 'None scheduled'}
           </div>
           <div className="cal-kpi-meta">
-            {upcomingHolidays[0] ? new Date(upcomingHolidays[0].date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: 'short' }) : '--'}
+            {upcomingHolidays[0] ? new Date(upcomingHolidays[0].date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: 'short' }) : 'Add holidays in Holidays tab'}
           </div>
         </div>
       </div>
@@ -588,24 +592,18 @@ export default function Calendar({ user, onNavigateToTask }) {
                       <span className={`day-number ${isToday ? 'today-circle' : ''}`}>
                         {dayObj.dayNumber}
                       </span>
-                      {isToday && <span className="today-chip">TODAY</span>}
-                      {dayObj.isWeekend && !hasHoliday && (
-                        <span className="weekend-mini-tag">OFF</span>
-                      )}
+                      {isToday && <span className="today-chip">Today</span>}
                     </div>
 
                     <div className="cell-content-area">
                       {/* HOLIDAY BADGE */}
                       {hasHoliday && (
                         <div
-                          className={`cal-holiday-chip ${dayObj.holiday.isWorkingDay ? 'cat-company' : getCategoryClass(dayObj.holiday.category)}`}
-                          title={`${dayObj.holiday.name} (${dayObj.holiday.isWorkingDay ? 'Working Day - Override' : dayObj.holiday.category})`}
-                          style={dayObj.holiday.isWorkingDay ? { background: '#fef3c7', borderColor: '#f59e0b', color: '#92400e' } : {}}
+                          className={`cal-holiday-chip ${getCategoryClass(dayObj.holiday.category)}`}
+                          title={`${dayObj.holiday.name} (${dayObj.holiday.category || 'Company Holiday'})`}
                         >
-                          <span className="chip-icon">{dayObj.holiday.isWorkingDay ? '🏢' : (dayObj.holiday.icon || '🪔')}</span>
-                          <span className="chip-text">
-                            {dayObj.holiday.isWorkingDay ? `[Work] ${dayObj.holiday.name}` : dayObj.holiday.name}
-                          </span>
+                          <span className="chip-icon">{dayObj.holiday.icon || '🎉'}</span>
+                          <span className="chip-text">{dayObj.holiday.name}</span>
                         </div>
                       )}
 
@@ -625,12 +623,12 @@ export default function Calendar({ user, onNavigateToTask }) {
             {/* CALENDAR LEGEND FOOTER */}
             <div className="calendar-legend-bar">
               <div className="legend-item">
-                <span className="legend-color-box leg-national"></span>
-                <span>Indian National Holiday</span>
+                <span className="legend-color-box leg-company"></span>
+                <span>Company Holiday</span>
               </div>
               <div className="legend-item">
-                <span className="legend-color-box leg-tamil"></span>
-                <span>Tamil Nadu Festival Holiday</span>
+                <span className="legend-color-box leg-festival"></span>
+                <span>Festival Holiday</span>
               </div>
               <div className="legend-item">
                 <span className="legend-color-box leg-weekend"></span>
@@ -664,72 +662,45 @@ export default function Calendar({ user, onNavigateToTask }) {
                   )}
                 </div>
 
-                {/* DAY STATUS STATUS CARD */}
+                {/* DAY STATUS CARD */}
                 <div className="inspector-status-box">
                   {selectedDayInfo.holiday ? (
                     <div className="holiday-info-card">
                       <div className="holiday-card-top">
-                        <span className="holiday-large-icon">{selectedDayInfo.holiday.icon || '🪔'}</span>
+                        <span className="holiday-large-icon">{selectedDayInfo.holiday.icon || '🎉'}</span>
                         <div>
                           <h4 className="holiday-name">{selectedDayInfo.holiday.name}</h4>
                           <span className={`holiday-category-badge ${getCategoryClass(selectedDayInfo.holiday.category)}`}>
-                            {selectedDayInfo.holiday.category || 'Public Holiday'}
+                            {selectedDayInfo.holiday.category || 'Company Holiday'}
                           </span>
                         </div>
                       </div>
                       <p className="holiday-desc">
-                        {selectedDayInfo.holiday.isWorkingDay
-                          ? 'Notice: This government/public holiday has been marked as a Company Working Day by Admin. Normal office operations apply.'
-                          : (selectedDayInfo.holiday.description || 'Official company leave observed for this holiday.')}
+                        {selectedDayInfo.holiday.description || 'Declared company holiday.'}
                       </p>
-                      {selectedDayInfo.longWeekendNote && !selectedDayInfo.holiday.isWorkingDay && (
+                      {selectedDayInfo.longWeekendNote && (
                         <div className="long-weekend-banner">
                           {selectedDayInfo.longWeekendNote}
                         </div>
                       )}
 
-                      {/* ADMIN HOLIDAY OVERRIDE TOGGLE (Moharram / School Govt Holiday override) */}
-                      {isAdmin && (
-                        <div style={{ marginTop: '0.85rem', paddingTop: '0.75rem', borderTop: '1px solid #e2e8f0' }}>
+                      {canManageHolidays && selectedDayInfo.holiday.id && (
+                        <div className="inspector-hol-actions">
                           <button
                             type="button"
-                            onClick={() => handleToggleHolidayWorkingDay(selectedDayInfo.holiday, selectedDayInfo.dateKey)}
-                            disabled={isSaving}
-                            style={{
-                              width: '100%',
-                              padding: '8px 12px',
-                              borderRadius: '8px',
-                              border: selectedDayInfo.holiday.isWorkingDay ? '1px solid #cbd5e1' : '1px solid #f59e0b',
-                              background: selectedDayInfo.holiday.isWorkingDay ? '#f8fafc' : '#fffbeb',
-                              color: selectedDayInfo.holiday.isWorkingDay ? '#334155' : '#b45309',
-                              fontWeight: 700,
-                              fontSize: '0.8rem',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '6px'
-                            }}
+                            className="btn-edit-hol"
+                            onClick={() => openEditHolidayModal(selectedDayInfo.holiday)}
                           >
-                            {selectedDayInfo.holiday.isWorkingDay
-                              ? '🌴 Revert to Public Holiday (Leave Day)'
-                              : '🏢 Mark as Company Working Day'}
+                            Edit
                           </button>
-                          <p style={{ margin: '0.35rem 0 0 0', fontSize: '0.73rem', color: '#64748b', textAlign: 'center' }}>
-                            {selectedDayInfo.holiday.isWorkingDay
-                              ? 'Currently set as an office working day'
-                              : 'Change govt holiday to office working day (e.g. Moharram)'}
-                          </p>
+                          <button
+                            type="button"
+                            className="btn-delete-custom-hol"
+                            onClick={() => handleDeleteHoliday(selectedDayInfo.holiday.id, selectedDayInfo.holiday.name)}
+                          >
+                            Delete Holiday
+                          </button>
                         </div>
-                      )}
-
-                      {selectedDayInfo.holiday.id && !selectedDayInfo.holiday.isOverride && isAdmin && (
-                        <button
-                          className="btn-delete-custom-hol"
-                          onClick={() => handleDeleteCustomHoliday(selectedDayInfo.holiday.id)}
-                        >
-                          Delete Custom Holiday
-                        </button>
                       )}
                     </div>
                   ) : selectedDayInfo.isWeekend ? (
@@ -745,9 +716,19 @@ export default function Calendar({ user, onNavigateToTask }) {
                       <span className="work-icon">💼</span>
                       <div>
                         <h4>Regular Working Day</h4>
-                        <p>Standard working hours: 09:00 AM - 06:00 PM</p>
+                        <p>Office hours: <span style={{ whiteSpace: 'nowrap' }}>9:00 AM – 6:00 PM</span></p>
                       </div>
                     </div>
+                  )}
+
+                  {canManageHolidays && !selectedDayInfo.holiday && (
+                    <button
+                      type="button"
+                      className="btn-add-date-holiday"
+                      onClick={() => openAddHolidayModal(selectedDayInfo.dateKey)}
+                    >
+                      + Declare Holiday on This Date
+                    </button>
                   )}
                 </div>
 
@@ -818,106 +799,188 @@ export default function Calendar({ user, onNavigateToTask }) {
       )}
 
       {/* ═══════════════════════════════════════════════════
-          VIEW 2: FULL YEAR HOLIDAYS DIRECTORY
+          VIEW 2: HOLIDAYS MANAGEMENT TABLE (SINGLE PLACE FOR HR / ADMIN)
           ═══════════════════════════════════════════════════ */}
-      {viewMode === 'list' && (
-        <div className="holidays-list-container">
-          <div className="holidays-list-toolbar">
-            <div className="list-toolbar-left">
-              <span className="year-title">{currentYear} Official Holidays Directory</span>
-              <span className="count-pill">{yearHolidays.length} Holidays Total</span>
-            </div>
+      {viewMode === 'list' && (() => {
+        const filteredList = yearHolidays.filter(h => {
+          const catMatch = filterCategory === 'ALL' || (h.category || '').toLowerCase() === filterCategory.toLowerCase();
+          const q = holidaySearch.trim().toLowerCase();
+          const searchMatch = !q ||
+            (h.name || '').toLowerCase().includes(q) ||
+            (h.description || '').toLowerCase().includes(q) ||
+            (h.category || '').toLowerCase().includes(q);
+          return catMatch && searchMatch;
+        });
 
-            <div className="list-toolbar-right">
-              <div className="filter-pills-group">
-                <button
-                  className={`filter-pill ${filterCategory === 'ALL' ? 'active' : ''}`}
-                  onClick={() => setFilterCategory('ALL')}
-                >
-                  All ({yearHolidays.length})
-                </button>
-                <button
-                  className={`filter-pill ${filterCategory === 'NATIONAL' ? 'active' : ''}`}
-                  onClick={() => setFilterCategory('NATIONAL')}
-                >
-                  National Holidays
-                </button>
-                <button
-                  className={`filter-pill ${filterCategory === 'TAMIL_NADU' ? 'active' : ''}`}
-                  onClick={() => setFilterCategory('TAMIL_NADU')}
-                >
-                  Tamil Nadu Festivals
-                </button>
+        return (
+          <div className="holidays-list-container">
+            <div className="holidays-list-toolbar">
+              <div className="list-toolbar-left">
+                <span className="year-title">{currentYear} Company Holidays</span>
+                <span className="count-pill">{filteredList.length} Holiday{filteredList.length === 1 ? '' : 's'}</span>
               </div>
 
-              <select
-                value={currentYear}
-                onChange={e => setCurrentYear(parseInt(e.target.value, 10))}
-                className="cal-year-select"
-              >
-                {[2024, 2025, 2026, 2027, 2028].map(y => (
-                  <option key={y} value={y}>{y}</option>
-                ))}
-              </select>
+              <div className="list-toolbar-right">
+                <div className="cal-search-wrap">
+                  <span className="cal-search-icon">🔍</span>
+                  <input
+                    type="text"
+                    className="cal-search-input"
+                    placeholder="Search holiday..."
+                    value={holidaySearch}
+                    onChange={e => setHolidaySearch(e.target.value)}
+                  />
+                </div>
+
+                <select
+                  value={filterCategory}
+                  onChange={e => setFilterCategory(e.target.value)}
+                  className="cal-year-select"
+                >
+                  <option value="ALL">All Categories</option>
+                  <option value="Company Holiday">Company Holiday</option>
+                  <option value="Festival Holiday">Festival Holiday</option>
+                  <option value="Public Holiday">Public Holiday</option>
+                  <option value="Team Event">Team Event</option>
+                </select>
+
+                <select
+                  value={currentYear}
+                  onChange={e => setCurrentYear(parseInt(e.target.value, 10))}
+                  className="cal-year-select"
+                >
+                  {[2024, 2025, 2026, 2027, 2028].map(y => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
+                </select>
+
+                {canManageHolidays && (
+                  <button
+                    type="button"
+                    className="calendar-btn-primary"
+                    onClick={() => openAddHolidayModal(`${currentYear}-01-01`)}
+                  >
+                    + Add Holiday
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="holidays-table-card">
+              {filteredList.length === 0 ? (
+                <div className="holidays-empty-state">
+                  <div style={{ fontSize: '2.2rem', marginBottom: '0.5rem' }}>🗓️</div>
+                  <h4>No holidays scheduled for {currentYear}</h4>
+                  <p>
+                    {canManageHolidays
+                      ? 'Click "+ Add Holiday" above to add company holidays for your team.'
+                      : 'No company holidays have been published by HR / Admin yet.'}
+                  </p>
+                  {canManageHolidays && (
+                    <button
+                      type="button"
+                      className="calendar-btn-primary"
+                      style={{ margin: '0.85rem auto 0 auto' }}
+                      onClick={() => openAddHolidayModal()}
+                    >
+                      + Add First Holiday
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="holidays-table-wrap">
+                  <table className="cal-holidays-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Day</th>
+                        <th>Holiday Name</th>
+                        <th>Category</th>
+                        <th>Description</th>
+                        {canManageHolidays && <th style={{ textAlign: 'right' }}>Actions</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredList.map(h => {
+                        const dateObj = new Date(h.date + 'T00:00:00');
+                        const isPast = h.date < toDateKey(today.getFullYear(), today.getMonth(), today.getDate());
+                        const longWeekendNote = getLongWeekendInfo(h.date);
+
+                        return (
+                          <tr
+                            key={h.id || h.date}
+                            className={isPast ? 'is-past-row' : ''}
+                          >
+                            <td className="col-date">
+                              <span
+                                className="hol-date-link"
+                                onClick={() => {
+                                  const parts = h.date.split('-');
+                                  setCurrentYear(parseInt(parts[0], 10));
+                                  setCurrentMonth(parseInt(parts[1], 10) - 1);
+                                  setSelectedDateKey(h.date);
+                                  setViewMode('month');
+                                }}
+                                title="View on calendar"
+                              >
+                                {dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                              </span>
+                            </td>
+                            <td className="col-day">
+                              {dateObj.toLocaleDateString('en-US', { weekday: 'long' })}
+                            </td>
+                            <td className="col-name">
+                              <div className="hol-name-cell">
+                                <span className="hol-emoji">{h.icon || '🎉'}</span>
+                                <div>
+                                  <div className="hol-title-text">{h.name}</div>
+                                  {longWeekendNote && (
+                                    <div className="hol-lw-hint">{longWeekendNote}</div>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <span className={`card-category-tag ${getCategoryClass(h.category)}`}>
+                                {h.category || 'Company Holiday'}
+                              </span>
+                            </td>
+                            <td className="col-desc">
+                              {h.description || '--'}
+                            </td>
+                            {canManageHolidays && (
+                              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                <div className="hol-row-actions">
+                                  <button
+                                    type="button"
+                                    className="hol-btn-edit"
+                                    onClick={() => openEditHolidayModal(h)}
+                                    title="Edit holiday"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="hol-btn-delete"
+                                    onClick={() => handleDeleteHoliday(h.id, h.name)}
+                                    title="Delete holiday"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
-
-          <div className="holidays-cards-grid">
-            {yearHolidays
-              .filter(h => {
-                if (filterCategory === 'NATIONAL') return (h.category || '').toLowerCase().includes('national');
-                if (filterCategory === 'TAMIL_NADU') return (h.category || '').toLowerCase().includes('tamil');
-                return true;
-              })
-              .map(h => {
-                const dateObj = new Date(h.date + 'T00:00:00');
-                const longWeekendNote = getLongWeekendInfo(h.date);
-                const isPast = h.date < toDateKey(today.getFullYear(), today.getMonth(), today.getDate());
-
-                return (
-                  <div
-                    key={h.date}
-                    className={`holiday-directory-card ${isPast ? 'is-past-holiday' : ''}`}
-                    onClick={() => {
-                      const parts = h.date.split('-');
-                      setCurrentYear(parseInt(parts[0], 10));
-                      setCurrentMonth(parseInt(parts[1], 10) - 1);
-                      setSelectedDateKey(h.date);
-                      setViewMode('month');
-                    }}
-                  >
-                    <div className="card-date-badge">
-                      <span className="card-month">{MONTH_NAMES[dateObj.getMonth()].slice(0, 3)}</span>
-                      <span className="card-day">{dateObj.getDate()}</span>
-                      <span className="card-weekday">{dateObj.toLocaleDateString('en-US', { weekday: 'short' })}</span>
-                    </div>
-
-                    <div className="card-content-wrap">
-                      <div className="card-header-line">
-                        <span className="card-emoji">{h.icon || '🪔'}</span>
-                        <h4 className="card-title">{h.name}</h4>
-                      </div>
-
-                      <span className={`card-category-tag ${getCategoryClass(h.category)}`}>
-                        {h.category}
-                      </span>
-
-                      <p className="card-desc">
-                        {h.description || 'Official company holiday in Tamil Nadu.'}
-                      </p>
-
-                      {longWeekendNote && (
-                        <div className="card-long-weekend-pill">
-                          {longWeekendNote}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ═══════════════════════════════════════════════════
           VIEW 3: COMPANY LEAVE POLICY
@@ -926,9 +989,9 @@ export default function Calendar({ user, onNavigateToTask }) {
         <div className="leave-policy-container">
           <div className="policy-hero-card">
             <div className="policy-hero-badge">🏢 Spagylo Company Leave & Holiday Policy</div>
-            <h3>Workweek & Official Holiday Guidelines</h3>
+            <h3>Workweek & Company Holiday Guidelines</h3>
             <p>
-              Our company operates on a 5-day work week in Tamil Nadu, India. Below are the key policy details for all employees and contractors.
+              Our company operates on a 5-day work week (Monday to Friday). All company holidays are declared and maintained by HR & Admin in the Holidays directory.
             </p>
           </div>
 
@@ -937,39 +1000,23 @@ export default function Calendar({ user, onNavigateToTask }) {
               <div className="policy-icon-circle" style={{ background: '#dcfce7', color: '#16a34a' }}>🏖️</div>
               <h4>Weekend Policy (Saturday & Sunday Off)</h4>
               <p>
-                Every <strong>Saturday and Sunday</strong> is a designated weekly leave for all team members. No work or attendance punches are required on weekends unless approved for emergency on-call support.
+                Every <strong>Saturday and Sunday</strong> is a designated weekly leave for all team members. No work or attendance punches are required on weekends unless approved for emergency support.
               </p>
               <ul className="policy-bullets">
-                <li>52 Saturdays + 52 Sundays = 104 regular weekly off days per year.</li>
-                <li>Work performed on weekends is eligible for compensatory off (Comp-Off).</li>
+                <li>Regular weekly off every Saturday and Sunday.</li>
+                <li>Approved weekend work is eligible for compensatory off (Comp-Off).</li>
               </ul>
             </div>
 
             <div className="policy-card">
-              <div className="policy-icon-circle" style={{ background: '#eff6ff', color: '#2563eb' }}>🌾</div>
-              <h4>Tamil Nadu State & Cultural Festivals</h4>
+              <div className="policy-icon-circle" style={{ background: '#eff6ff', color: '#2563eb' }}>🗓️</div>
+              <h4>Company Declared Holidays</h4>
               <p>
-                All prominent Tamil Nadu cultural and harvest festivals are full company holidays:
+                Company holidays, festival leaves, and special team events are published directly by HR & Admin:
               </p>
               <ul className="policy-bullets">
-                <li><strong>Pongal Festival:</strong> Bhogi, Thai Pongal, Thiruvalluvar Day & Uzhavar Thirunal (4 continuous festive days).</li>
-                <li><strong>Tamil New Year (Puthandu):</strong> April 14th.</li>
-                <li><strong>Ayudha Pooja & Saraswathi Pooja:</strong> Vehicle, machinery and workspace blessings.</li>
-                <li><strong>Deepavali (Diwali):</strong> Grand festival of lights.</li>
-              </ul>
-            </div>
-
-            <div className="policy-card">
-              <div className="policy-icon-circle" style={{ background: '#fef3c7', color: '#d97706' }}>🇮🇳</div>
-              <h4>Indian National Gazetted Holidays</h4>
-              <p>
-                Mandatory national holidays celebrated nationwide:
-              </p>
-              <ul className="policy-bullets">
-                <li><strong>Republic Day:</strong> January 26th</li>
-                <li><strong>Independence Day:</strong> August 15th</li>
-                <li><strong>Mahatma Gandhi Jayanti:</strong> October 2nd</li>
-                <li><strong>May Day (International Workers Day):</strong> May 1st</li>
+                <li>View the complete list for any year in the <strong>Holidays</strong> tab.</li>
+                <li>HR / Admin can add, update, or remove holidays at any time from one place.</li>
               </ul>
             </div>
 
@@ -980,7 +1027,7 @@ export default function Calendar({ user, onNavigateToTask }) {
                 On regular working days (Monday to Friday):
               </p>
               <ul className="policy-bullets">
-                <li><strong>Daily Hours:</strong> 09:00 AM to 06:00 PM (8 working hours + 1 hr lunch/break).</li>
+                <li><strong>Daily Hours:</strong> 09:00 AM to 06:00 PM (8 working hours + 1 hr break).</li>
                 <li><strong>Attendance:</strong> Log in via the Attendance module in the morning and punch out in the evening.</li>
               </ul>
             </div>
@@ -989,20 +1036,28 @@ export default function Calendar({ user, onNavigateToTask }) {
       )}
 
       {/* ═══════════════════════════════════════════════════
-          MODAL: ADD CUSTOM COMPANY HOLIDAY (ADMIN ONLY)
+          MODAL: ADD / EDIT COMPANY HOLIDAY (HR / ADMIN)
           ═══════════════════════════════════════════════════ */}
       {showAddModal && (
         <div className="modal-overlay">
           <div className="modal-card">
             <div className="modal-header">
               <div>
-                <h3>Add Company Holiday / Event</h3>
-                <p>Create a custom holiday, team event, or declared company leave</p>
+                <h3>{editingHolidayId ? 'Edit Company Holiday' : 'Add Company Holiday'}</h3>
+                <p>{editingHolidayId ? 'Update holiday details on the company calendar' : 'Declare a company holiday, festival leave, or team event'}</p>
               </div>
-              <button className="btn-modal-close" onClick={() => setShowAddModal(false)}>✕</button>
+              <button
+                className="btn-modal-close"
+                onClick={() => {
+                  setShowAddModal(false);
+                  setEditingHolidayId(null);
+                }}
+              >
+                ✕
+              </button>
             </div>
 
-            <form onSubmit={handleAddCustomHoliday} className="modal-form">
+            <form onSubmit={handleSaveHoliday} className="modal-form">
               <div className="form-field">
                 <label>Date *</label>
                 <input
@@ -1076,13 +1131,71 @@ export default function Calendar({ user, onNavigateToTask }) {
                   className="btn-modal-submit"
                   disabled={isSaving}
                 >
-                  {isSaving ? 'Saving...' : 'Add Holiday to Calendar'}
+                  {isSaving ? 'Saving...' : (editingHolidayId ? 'Save Changes' : 'Add Holiday')}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+      {/* ═══════════════════════════════════════════════════
+          MODAL: DELETE HOLIDAY CONFIRMATION POPUP
+          ═══════════════════════════════════════════════════ */}
+      {deleteTargetHoliday && (
+        <div className="modal-overlay" onClick={() => !isSaving && setDeleteTargetHoliday(null)}>
+          <div className="modal-card" style={{ maxWidth: '420px' }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h3>Delete Holiday</h3>
+                <p>This action cannot be undone</p>
+              </div>
+              <button
+                type="button"
+                className="btn-modal-close"
+                disabled={isSaving}
+                onClick={() => setDeleteTargetHoliday(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="modal-form" style={{ gap: '0.75rem' }}>
+              <p style={{ margin: 0, fontSize: '0.9rem', color: '#334155', lineHeight: 1.5 }}>
+                Are you sure you want to remove <strong>{deleteTargetHoliday.name}</strong> from the company holiday calendar?
+              </p>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-modal-cancel"
+                  disabled={isSaving}
+                  onClick={() => setDeleteTargetHoliday(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={confirmDeleteHoliday}
+                  style={{
+                    background: '#dc2626',
+                    border: 'none',
+                    color: '#ffffff',
+                    borderRadius: '10px',
+                    padding: '8px 18px',
+                    fontSize: '0.85rem',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {isSaving ? 'Deleting...' : 'Delete Holiday'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── APPLY LEAVE MODAL ── */}
       <ApplyLeaveModal
         isOpen={showApplyLeaveModal}

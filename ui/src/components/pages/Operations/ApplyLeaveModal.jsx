@@ -35,7 +35,7 @@ export default function ApplyLeaveModal({
   onLeaveApplied,
   initialUserId
 }) {
-  const { alert } = useAlert();
+  const { alert, confirm } = useAlert();
   const isAdmin = currentUser?.role?.toLowerCase() === 'admin';
 
   // Target employee (Admin can apply on behalf of any employee)
@@ -76,43 +76,7 @@ export default function ApplyLeaveModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!startDate || !endDate) {
-      alert('Please select both Start Date and End Date.', 'warning', 'Missing Dates');
-      return;
-    }
-
-    if (new Date(startDate) > new Date(endDate)) {
-      alert('Start date cannot be after end date.', 'error', 'Invalid Date Range');
-      return;
-    }
-
-    if (totalDays <= 0) {
-      alert('The selected range falls entirely on weekends (Saturday / Sunday). No leave days required!', 'info', 'Weekend Dates');
-      return;
-    }
-
-    if (!reason.trim()) {
-      alert('Please provide a reason for the leave.', 'warning', 'Reason Required');
-      return;
-    }
-
-    // Check balance warning
-    if (userBalance) {
-      let balanceLeft = 0;
-      if (leaveType === 'Casual Leave') balanceLeft = userBalance.casualLeave?.balance || 0;
-      else if (leaveType === 'Medical Leave') balanceLeft = userBalance.medicalLeave?.balance || 0;
-      else if (leaveType === 'Comp Off') balanceLeft = userBalance.compOff?.balance || 0;
-
-      if (leaveType !== 'Loss of Pay' && totalDays > balanceLeft) {
-        const proceed = window.confirm(
-          `Notice: Requested days (${totalDays}) exceed available ${leaveType} balance (${balanceLeft} remaining). Excess days will be counted under Loss of Pay (LOP). Do you wish to proceed?`
-        );
-        if (!proceed) return;
-      }
-    }
-
+  const submitLeaveRequest = async () => {
     setIsSubmitting(true);
     try {
       const payload = {
@@ -151,6 +115,48 @@ export default function ApplyLeaveModal({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!startDate || !endDate) {
+      alert('Please select both Start Date and End Date.', 'warning', 'Missing Dates');
+      return;
+    }
+
+    if (new Date(startDate) > new Date(endDate)) {
+      alert('Start date cannot be after end date.', 'error', 'Invalid Date Range');
+      return;
+    }
+
+    if (totalDays <= 0) {
+      alert('The selected range falls entirely on weekends (Saturday / Sunday). No leave days required!', 'info', 'Weekend Dates');
+      return;
+    }
+
+    if (!reason.trim()) {
+      alert('Please provide a reason for the leave.', 'warning', 'Reason Required');
+      return;
+    }
+
+    // Check balance warning via in-app popup modal
+    if (userBalance) {
+      let balanceLeft = 0;
+      if (leaveType === 'Casual Leave') balanceLeft = userBalance.casualLeave?.balance || 0;
+      else if (leaveType === 'Medical Leave') balanceLeft = userBalance.medicalLeave?.balance || 0;
+      else if (leaveType === 'Comp Off') balanceLeft = userBalance.compOff?.balance || 0;
+
+      if (leaveType !== 'Loss of Pay' && totalDays > balanceLeft) {
+        confirm(
+          `Requested days (${totalDays}) exceed your available ${leaveType} balance (${balanceLeft} remaining). Excess days will be counted under Loss of Pay (LOP). Do you wish to proceed?`,
+          () => { submitLeaveRequest(); },
+          'Exceeds Available Leave Balance'
+        );
+        return;
+      }
+    }
+
+    await submitLeaveRequest();
   };
 
   return (
