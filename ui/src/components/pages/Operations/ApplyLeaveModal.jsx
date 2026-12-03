@@ -2,26 +2,43 @@ import React, { useState, useMemo } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 
-// Helper to count working days excluding Saturdays and Sundays
-export function calculateWorkingDays(startDateStr, endDateStr, dayType = 'Full Day') {
-  if (!startDateStr || !endDateStr) return 0;
-  const start = new Date(startDateStr);
-  const end = new Date(endDateStr);
+// Helper to count working days excluding Saturdays, Sundays (unless marked working day), and company holidays
+export function calculateWorkingDays(startDateStr, endDateStr, dayType = 'Full Day', holidays = []) {
+  if (!startDateStr) return 0;
+  const effectiveEndStr = (dayType === 'First Half' || dayType === 'Second Half') ? startDateStr : endDateStr;
+  if (!effectiveEndStr) return 0;
+
+  const start = new Date(`${startDateStr}T00:00:00`);
+  const end = new Date(`${effectiveEndStr}T00:00:00`);
   if (isNaN(start.getTime()) || isNaN(end.getTime()) || start > end) return 0;
 
-  if (dayType === 'First Half' || dayType === 'Second Half') {
-    return 0.5;
-  }
+  const holidayMap = new Map();
+  (holidays || []).forEach(h => {
+    if (h?.date) holidayMap.set(h.date, h);
+  });
 
   let count = 0;
   const cur = new Date(start);
   while (cur <= end) {
+    const y = cur.getFullYear();
+    const m = String(cur.getMonth() + 1).padStart(2, '0');
+    const d = String(cur.getDate()).padStart(2, '0');
+    const dateKey = `${y}-${m}-${d}`;
+    const hol = holidayMap.get(dateKey);
     const day = cur.getDay();
-    // 0 = Sunday, 6 = Saturday
-    if (day !== 0 && day !== 6) {
+
+    if (hol && hol.isWorkingDay) {
+      count++;
+    } else if (hol && hol.isLeave !== false) {
+      // Declared holiday -> not counted
+    } else if (day !== 0 && day !== 6) {
       count++;
     }
     cur.setDate(cur.getDate() + 1);
+  }
+
+  if (dayType === 'First Half' || dayType === 'Second Half') {
+    return count > 0 ? 0.5 : 0;
   }
   return count;
 }
@@ -32,10 +49,12 @@ export default function ApplyLeaveModal({
   currentUser,
   usersList = [],
   balances = [],
+  leaves = [],
+  holidays = [],
   onLeaveApplied,
   initialUserId
 }) {
-  const { alert, confirm } = useAlert();
+  const { alert } = useAlert();
   const isAdmin = currentUser?.role?.toLowerCase() === 'admin';
 
   // Target employee (Admin can apply on behalf of any employee)
@@ -63,18 +82,48 @@ export default function ApplyLeaveModal({
     return currentUser;
   }, [usersList, selectedUserId, currentUser]);
 
-  // Find balance for target user
+  // Find balance for target user + deduct any Pending leaves of same category
   const userBalance = useMemo(() => {
     if (!balances || balances.length === 0) return null;
     return balances.find(b => b.userId === selectedUserId) || null;
   }, [balances, selectedUserId]);
 
+  const availableByCategory = useMemo(() => {
+    const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+    const currentYear = String(startDate ? startDate.slice(0, 4) : new Date().getFullYear());
+    const userPending = (leaves || []).filter(l =>
+      (l.userId === selectedUserId) &&
+      (l.status || '').toLowerCase() === 'pending' &&
+      (!l.startDate || l.startDate.startsWith(currentYear))
+    );
+
+    const pendingCasual = userPending.reduce((s, l) => {
+      const tl = (l.leaveType || '').toLowerCase();
+      return tl.includes('casual') ? s + (parseFloat(l.totalDays) || 0) : s;
+    }, 0);
+
+    const pendingSick = userPending.reduce((s, l) => {
+      const tl = (l.leaveType || '').toLowerCase();
+      return (tl.includes('medical') || tl.includes('sick')) ? s + (parseFloat(l.totalDays) || 0) : s;
+    }, 0);
+
+    const rawCL = userBalance?.casualLeave?.balance ?? 0;
+    const rawSL = userBalance?.medicalLeave?.balance ?? 0;
+    return {
+      casual: Math.max(0, round2(rawCL - pendingCasual)),
+      sick: Math.max(0, round2(rawSL - pendingSick))
+    };
+  }, [userBalance, leaves, selectedUserId, startDate]);
+
   // Computed total working days
   const totalDays = useMemo(() => {
-    return calculateWorkingDays(startDate, endDate, dayType);
-  }, [startDate, endDate, dayType]);
+    return calculateWorkingDays(startDate, endDate, dayType, holidays);
+  }, [startDate, endDate, dayType, holidays]);
 
   if (!isOpen) return null;
+
+  const isHalfDay = dayType === 'First Half' || dayType === 'Second Half';
+  const effectiveEndDate = isHalfDay ? startDate : endDate;
 
   const submitLeaveRequest = async () => {
     setIsSubmitting(true);
@@ -85,7 +134,7 @@ export default function ApplyLeaveModal({
         userEmail: targetUser?.email || '',
         leaveType,
         startDate,
-        endDate,
+        endDate: effectiveEndDate,
         dayType,
         totalDays,
         reason: contactNo ? `${reason.trim()} (Contact: ${contactNo.trim()})` : reason.trim(),
@@ -119,18 +168,18 @@ export default function ApplyLeaveModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!startDate || !endDate) {
+    if (!startDate || !effectiveEndDate) {
       alert('Please select both Start Date and End Date.', 'warning', 'Missing Dates');
       return;
     }
 
-    if (new Date(startDate) > new Date(endDate)) {
+    if (new Date(startDate) > new Date(effectiveEndDate)) {
       alert('Start date cannot be after end date.', 'error', 'Invalid Date Range');
       return;
     }
 
     if (totalDays <= 0) {
-      alert('The selected range falls entirely on weekends (Saturday / Sunday). No leave days required!', 'info', 'Weekend Dates');
+      alert('The selected range falls entirely on non-working days / holidays. No leave days required!', 'info', 'Non-Working Dates');
       return;
     }
 
@@ -139,18 +188,14 @@ export default function ApplyLeaveModal({
       return;
     }
 
-    // Check balance warning via in-app popup modal
-    if (userBalance) {
-      let balanceLeft = 0;
-      if (leaveType === 'Casual Leave') balanceLeft = userBalance.casualLeave?.balance || 0;
-      else if (leaveType === 'Medical Leave') balanceLeft = userBalance.medicalLeave?.balance || 0;
-      else if (leaveType === 'Comp Off') balanceLeft = userBalance.compOff?.balance || 0;
-
-      if (leaveType !== 'Loss of Pay' && totalDays > balanceLeft) {
-        confirm(
-          `Requested days (${totalDays}) exceed your available ${leaveType} balance (${balanceLeft} remaining). Excess days will be counted under Loss of Pay (LOP). Do you wish to proceed?`,
-          () => { submitLeaveRequest(); },
-          'Exceeds Available Leave Balance'
+    const typeLower = leaveType.toLowerCase();
+    if (typeLower.includes('casual') || typeLower.includes('sick') || typeLower.includes('medical')) {
+      const available = typeLower.includes('casual') ? availableByCategory.casual : availableByCategory.sick;
+      if (totalDays > available) {
+        alert(
+          `Insufficient ${leaveType} balance. Available: ${available} day(s), Requested: ${totalDays} day(s). Please reduce days or apply under Loss of Pay (LOP).`,
+          'error',
+          'Insufficient Leave Balance'
         );
         return;
       }
@@ -199,13 +244,10 @@ export default function ApplyLeaveModal({
               </div>
               <div className="lv-balance-pills">
                 <span className={`lv-pill ${leaveType === 'Casual Leave' ? 'active' : ''}`}>
-                  Casual: <strong>{userBalance.casualLeave?.balance ?? 12}</strong> / {userBalance.casualLeave?.total ?? 12} left
+                  Casual: <strong>{availableByCategory.casual}</strong> / {userBalance.casualLeave?.total ?? 0} left
                 </span>
-                <span className={`lv-pill ${leaveType === 'Medical Leave' ? 'active' : ''}`}>
-                  Medical: <strong>{userBalance.medicalLeave?.balance ?? 12}</strong> / {userBalance.medicalLeave?.total ?? 12} left
-                </span>
-                <span className={`lv-pill ${leaveType === 'Comp Off' ? 'active' : ''}`}>
-                  Comp Off: <strong>{userBalance.compOff?.balance ?? userBalance.compOff?.total ?? 0}</strong> left
+                <span className={`lv-pill ${(leaveType === 'Sick Leave' || leaveType === 'Medical Leave') ? 'active' : ''}`}>
+                  Sick: <strong>{availableByCategory.sick}</strong> / {userBalance.medicalLeave?.total ?? 0} left
                 </span>
               </div>
             </div>
@@ -221,8 +263,7 @@ export default function ApplyLeaveModal({
               required
             >
               <option value="Casual Leave">🌴 Casual Leave (CL)</option>
-              <option value="Medical Leave">🏥 Medical Leave (ML)</option>
-              <option value="Comp Off">⭐ Comp Off (Compensatory Off)</option>
+              <option value="Sick Leave">🏥 Sick Leave (SL)</option>
               <option value="Loss of Pay">⏳ Loss of Pay (LOP)</option>
             </select>
           </div>
@@ -236,9 +277,10 @@ export default function ApplyLeaveModal({
                 className="lv-input"
                 value={startDate}
                 onChange={e => {
-                  setStartDate(e.target.value);
-                  if (!endDate || e.target.value > endDate) {
-                    setEndDate(e.target.value);
+                  const val = e.target.value;
+                  setStartDate(val);
+                  if (isHalfDay || !endDate || val > endDate) {
+                    setEndDate(val);
                   }
                 }}
                 required
@@ -250,7 +292,8 @@ export default function ApplyLeaveModal({
                 type="date"
                 className="lv-input"
                 min={startDate || undefined}
-                value={endDate}
+                value={effectiveEndDate}
+                disabled={isHalfDay}
                 onChange={e => setEndDate(e.target.value)}
                 required
               />
@@ -263,7 +306,13 @@ export default function ApplyLeaveModal({
               <select
                 className="lv-input"
                 value={dayType}
-                onChange={e => setDayType(e.target.value)}
+                onChange={e => {
+                  const nextType = e.target.value;
+                  setDayType(nextType);
+                  if ((nextType === 'First Half' || nextType === 'Second Half') && startDate) {
+                    setEndDate(startDate);
+                  }
+                }}
               >
                 <option value="Full Day">Full Day</option>
                 <option value="First Half">First Half (Morning 09:30 AM - 01:30 PM)</option>

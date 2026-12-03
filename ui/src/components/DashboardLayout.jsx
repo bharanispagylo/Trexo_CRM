@@ -1209,18 +1209,16 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
                   style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
                   Monthly Report
                 </button>
-                <button onClick={() => openAttendanceFromMobile('history')}
-                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
-                  All Logs
-                </button>
                 <button onClick={() => openAttendanceFromMobile('manual')}
-                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: user?.role?.toLowerCase() === 'admin' ? '1px solid #f1f5f9' : 'none', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
                   Manual Entry
                 </button>
-                <button onClick={() => openAttendanceFromMobile('history', 'export')}
-                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
-                  Export Excel
-                </button>
+                {user?.role?.toLowerCase() === 'admin' && (
+                  <button onClick={() => openAttendanceFromMobile('monthly', 'export')}
+                    style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                    Export Excel
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -1300,87 +1298,89 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
               <h1 className="saas-header-title">{header.title}</h1>
               <button className="saas-star-btn">☆</button>
             </div></div>
-          <div className="saas-header-center-search" ref={searchContainerRef} style={{ position: 'relative' }}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-            <input
-              value={searchQuery}
-              onChange={e => { setSearchQuery(e.target.value); setShowSearchResults(true); }}
-              onFocus={handleSearchFocus}
-              placeholder="Search here..."
-            />
+          {!['leaves', 'attendance', 'calendar'].includes(activeTab) && (
+            <div className="saas-header-center-search" ref={searchContainerRef} style={{ position: 'relative' }}>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <input
+                value={searchQuery}
+                onChange={e => { setSearchQuery(e.target.value); setShowSearchResults(true); }}
+                onFocus={handleSearchFocus}
+                placeholder="Search here..."
+              />
 
-            {showSearchResults && searchQuery.trim() && (
-              <div className="saas-search-results-overlay">
-                {filteredTasks.length === 0 && filteredProjects.length === 0 && filteredUsers.length === 0 && filteredTaskGroups.length === 0 && (
-                  <div className="no-comments-placeholder" style={{ padding: '1rem', fontSize: '0.85rem' }}>No results found for "{searchQuery}"</div>
-                )}                {filteredTasks.length > 0 && (
-                  <div className="saas-search-category">
-                    <div className="saas-search-category-title">Tasks</div>
-                    {filteredTasks.map(t => (
-                      <div key={t.id} className="saas-search-item" onClick={() => handleItemClick('task', t)}>
-                        <div className="saas-search-item-icon">#</div>
-                        <div className="saas-search-item-content">
-                          <div className="saas-search-item-title">{t.title}</div>
-                          <div className="saas-search-item-subtitle">{getDisplayId(t)} • {t.status} • {t.priority}{t.projectName ? ` • ${t.projectName}` : ''}</div>
+              {showSearchResults && searchQuery.trim() && (
+                <div className="saas-search-results-overlay">
+                  {filteredTasks.length === 0 && filteredProjects.length === 0 && filteredUsers.length === 0 && filteredTaskGroups.length === 0 && (
+                    <div className="no-comments-placeholder" style={{ padding: '1rem', fontSize: '0.85rem' }}>No results found for "{searchQuery}"</div>
+                  )}                {filteredTasks.length > 0 && (
+                    <div className="saas-search-category">
+                      <div className="saas-search-category-title">Tasks</div>
+                      {filteredTasks.map(t => (
+                        <div key={t.id} className="saas-search-item" onClick={() => handleItemClick('task', t)}>
+                          <div className="saas-search-item-icon">#</div>
+                          <div className="saas-search-item-content">
+                            <div className="saas-search-item-title">{t.title}</div>
+                            <div className="saas-search-item-subtitle">{getDisplayId(t)} • {t.status} • {t.priority}{t.projectName ? ` • ${t.projectName}` : ''}</div>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
 
-                {filteredProjects.length > 0 && (
-                  <div className="saas-search-category">
-                    <div className="saas-search-category-title">Projects</div>
-                    {filteredProjects.map(p => (
-                      <div key={p.id} className="saas-search-item" onClick={() => handleItemClick('project', p)}>
-                        <div className="saas-search-item-icon project-icon">
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                  {filteredProjects.length > 0 && (
+                    <div className="saas-search-category">
+                      <div className="saas-search-category-title">Projects</div>
+                      {filteredProjects.map(p => (
+                        <div key={p.id} className="saas-search-item" onClick={() => handleItemClick('project', p)}>
+                          <div className="saas-search-item-icon project-icon">
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                          </div>
+                          <div className="saas-search-item-content">
+                            <div className="saas-search-item-title">{p.name}</div>
+                            <div className="saas-search-item-subtitle">{p.status}</div>
+                          </div>
                         </div>
-                        <div className="saas-search-item-content">
-                          <div className="saas-search-item-title">{p.name}</div>
-                          <div className="saas-search-item-subtitle">{p.status}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
 
-                {filteredUsers.length > 0 && (
-                  <div className="saas-search-category">
-                    <div className="saas-search-category-title">Users & Employees</div>
-                    {filteredUsers.map(u => (
-                      <div key={u.id} className="saas-search-item" onClick={() => handleItemClick('user', u)}>
-                        <div className="saas-search-item-icon user-icon">
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                  {filteredUsers.length > 0 && (
+                    <div className="saas-search-category">
+                      <div className="saas-search-category-title">Users & Employees</div>
+                      {filteredUsers.map(u => (
+                        <div key={u.id} className="saas-search-item" onClick={() => handleItemClick('user', u)}>
+                          <div className="saas-search-item-icon user-icon">
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                          </div>
+                          <div className="saas-search-item-content">
+                            <div className="saas-search-item-title">{u.fullName || `${u.firstName || ''} ${u.lastName || ''}`}</div>
+                            <div className="saas-search-item-subtitle">{u.role || 'Member'}</div>
+                          </div>
                         </div>
-                        <div className="saas-search-item-content">
-                          <div className="saas-search-item-title">{u.fullName || `${u.firstName || ''} ${u.lastName || ''}`}</div>
-                          <div className="saas-search-item-subtitle">{u.role || 'Member'}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
 
-                {filteredTaskGroups.length > 0 && (
-                  <div className="saas-search-category">
-                    <div className="saas-search-category-title">Task Groups</div>
-                    {filteredTaskGroups.map(tg => (
-                      <div key={tg.id} className="saas-search-item" onClick={() => handleItemClick('task-group', tg)}>
-                        <div className="saas-search-item-icon project-icon" style={{ background: '#f1f5f9', color: '#64748b' }}>
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+                  {filteredTaskGroups.length > 0 && (
+                    <div className="saas-search-category">
+                      <div className="saas-search-category-title">Task Groups</div>
+                      {filteredTaskGroups.map(tg => (
+                        <div key={tg.id} className="saas-search-item" onClick={() => handleItemClick('task-group', tg)}>
+                          <div className="saas-search-item-icon project-icon" style={{ background: '#f1f5f9', color: '#64748b' }}>
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+                          </div>
+                          <div className="saas-search-item-content">
+                            <div className="saas-search-item-title">{tg.name}</div>
+                            <div className="saas-search-item-subtitle">{tg.project?.name ? `Project: ${tg.project.name}` : ''}</div>
+                          </div>
                         </div>
-                        <div className="saas-search-item-content">
-                          <div className="saas-search-item-title">{tg.name}</div>
-                          <div className="saas-search-item-subtitle">{tg.project?.name ? `Project: ${tg.project.name}` : ''}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="saas-header-right">
             {/* Action Icons Group */}

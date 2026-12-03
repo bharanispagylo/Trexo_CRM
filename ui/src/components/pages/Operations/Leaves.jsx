@@ -6,6 +6,13 @@ import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { exportToXlsx } from '../../../utils/exportExcel';
 
+const formatLeaveNum = (val) => (Number(val) || 0).toFixed(2).padStart(5, '0');
+const formatJoinDate = (isoStr) => {
+  if (!isoStr || !/^\d{4}-\d{2}-\d{2}/.test(isoStr)) return '--';
+  const [y, m, d] = isoStr.slice(0, 10).split('-');
+  return `${d}-${m}-${y}`;
+};
+
 export default function Leaves({ user, isActive = true }) {
   const { alert, confirm } = useAlert();
   const userRole = (user?.role || '').toLowerCase();
@@ -17,9 +24,12 @@ export default function Leaves({ user, isActive = true }) {
   const [activeTab, setActiveTab] = useState('my-balance');
 
   // Data states
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [balances, setBalances] = useState([]);
   const [leaves, setLeaves] = useState([]);
   const [usersList, setUsersList] = useState([]);
+  const [holidays, setHolidays] = useState([]);
+  const [leaveSettings, setLeaveSettings] = useState({ casualPerMonth: 0.5, sickPerMonth: 0.5 });
 
   // Filters & Search
   const [directorySearch, setDirectorySearch] = useState('');
@@ -31,7 +41,9 @@ export default function Leaves({ user, isActive = true }) {
   const [isApplyModalOpen, setIsApplyModalOpen] = useState(false);
   const [applyForUserId, setApplyForUserId] = useState(null);
   const [editingBalanceUser, setEditingBalanceUser] = useState(null);
-  const [editQuotaForm, setEditQuotaForm] = useState({ clTotal: 12, mlTotal: 12, coTotal: 2 });
+  const [editQuotaForm, setEditQuotaForm] = useState({ joinDate: '', casualBf: 0, medicalBf: 0 });
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [settingsForm, setSettingsForm] = useState({ casualPerMonth: '0.5', sickPerMonth: '0.5' });
   const [rejectTargetLeave, setRejectTargetLeave] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [actionLoadingId, setActionLoadingId] = useState(null);
@@ -47,16 +59,25 @@ export default function Leaves({ user, isActive = true }) {
   // ── FETCH INITIAL DATA ──
   const fetchData = useCallback(async () => {
     try {
-      const [balancesRes, leavesRes] = await Promise.all([
-        api.get('/leaves/balances').catch(() => []),
-        api.get('/leaves').catch(() => [])
+      const [balancesRes, leavesRes, holidaysRes, settingsRes] = await Promise.all([
+        api.get(`/leaves/balances?year=${selectedYear}`).catch(() => []),
+        api.get('/leaves').catch(() => []),
+        api.get('/holidays').catch(() => []),
+        api.get('/leaves/settings').catch(() => ({ casualPerMonth: 0.5, sickPerMonth: 0.5 }))
       ]);
       setBalances(balancesRes || []);
       setLeaves(leavesRes || []);
+      setHolidays(holidaysRes || []);
+      if (settingsRes) {
+        setLeaveSettings({
+          casualPerMonth: settingsRes.casualPerMonth ?? 0.5,
+          sickPerMonth: settingsRes.sickPerMonth ?? 0.5
+        });
+      }
     } catch (err) {
       console.error('Failed to fetch leaves data:', err);
     }
-  }, []);
+  }, [selectedYear]);
 
   useEffect(() => {
     fetchData();
@@ -68,7 +89,7 @@ export default function Leaves({ user, isActive = true }) {
     }
   }, [isApplyModalOpen, ensureUsersLoaded]);
 
-  useAutoRefresh(fetchData, isActive, ['/leaves', '/users']);
+  useAutoRefresh(fetchData, isActive, ['/leaves', '/users', '/holidays']);
 
   // Current user's balance (strictly match current user; never fall back to someone else's balance)
   const myBalance = useMemo(() => {
@@ -178,21 +199,48 @@ export default function Leaves({ user, isActive = true }) {
     );
   };
 
-  // ── ACTION: SAVE QUOTA ADJUSTMENT (Admin) ──
+  // ── ACTION: SAVE EMPLOYEE JOIN DATE & BF ADJUSTMENT (Admin) ──
   const handleSaveQuota = async (e) => {
     e.preventDefault();
     if (!editingBalanceUser) return;
     try {
       await api.put(`/leaves/balances/${editingBalanceUser.userId}`, {
-        casualLeave: { ...editingBalanceUser.casualLeave, total: parseInt(editQuotaForm.clTotal, 10) },
-        medicalLeave: { ...editingBalanceUser.medicalLeave, total: parseInt(editQuotaForm.mlTotal, 10) },
-        compOff: { ...(editingBalanceUser.compOff || { used: 0, balance: 2 }), total: parseInt(editQuotaForm.coTotal, 10) }
+        year: selectedYear,
+        joinDate: editQuotaForm.joinDate || undefined,
+        casualLeave: { bf: Number(editQuotaForm.casualBf) || 0, bfManual: true },
+        medicalLeave: { bf: Number(editQuotaForm.medicalBf) || 0, bfManual: true }
       });
-      alert(`Leave quota updated for ${editingBalanceUser.userName}!`, 'success', 'Quota Saved');
+      alert(`Leave details updated for ${editingBalanceUser.userName}!`, 'success', 'Updated');
       setEditingBalanceUser(null);
       fetchData();
     } catch (err) {
-      alert('Failed to update quota: ' + (err.message || err), 'error', 'Error');
+      alert('Failed to update leave details: ' + (err.message || err), 'error', 'Error');
+    }
+  };
+
+  // ── ACTION: SAVE GLOBAL MONTHLY LEAVE ACCRUAL SETTINGS (Admin) ──
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    try {
+      const clRate = Number(settingsForm.casualPerMonth);
+      const slRate = Number(settingsForm.sickPerMonth);
+      if (!Number.isFinite(clRate) || clRate < 0 || !Number.isFinite(slRate) || slRate < 0) {
+        alert('Please enter valid non-negative leave rates.', 'warning');
+        return;
+      }
+      const saved = await api.put('/leaves/settings', {
+        casualPerMonth: clRate,
+        sickPerMonth: slRate
+      });
+      setLeaveSettings({
+        casualPerMonth: saved.casualPerMonth ?? clRate,
+        sickPerMonth: saved.sickPerMonth ?? slRate
+      });
+      alert(`Monthly accrual updated (${clRate} CL / ${slRate} SL per month).`, 'success', 'Settings Saved');
+      setIsSettingsModalOpen(false);
+      fetchData();
+    } catch (err) {
+      alert('Failed to update leave settings: ' + (err.message || err), 'error', 'Error');
     }
   };
 
@@ -202,33 +250,32 @@ export default function Leaves({ user, isActive = true }) {
       alert('No leave balance data available to export.', 'info');
       return;
     }
-    const year = new Date().getFullYear();
     const headers = [
-      'Employee Name', 'Email', 'Role', 'Designation',
-      'Casual Used', 'Casual Left', 'Casual Total',
-      'Medical Used', 'Medical Left', 'Medical Total',
-      'Comp Off Used', 'Comp Off Left', 'Comp Off Total',
-      'Loss of Pay Days', 'Total Available Balance'
+      'Employee Code', 'Employee Name', 'Join Date',
+      'CL Entitlement', 'CL BF', 'CL Earn', 'CL Taken', 'CL Total', 'CL Balance',
+      'SL Entitlement', 'SL BF', 'SL Earn', 'SL Taken', 'SL Total', 'SL Balance',
+      'Loss of Pay Days'
     ];
     const rows = balances.map(b => [
+      b.empId || '--',
       b.userName || '',
-      b.userEmail || '',
-      b.role || '',
-      b.designation || '',
-      b.casualLeave?.used ?? 0,
-      b.casualLeave?.balance ?? 12,
-      b.casualLeave?.total ?? 12,
-      b.medicalLeave?.used ?? 0,
-      b.medicalLeave?.balance ?? 12,
-      b.medicalLeave?.total ?? 12,
-      b.compOff?.used ?? 0,
-      b.compOff?.balance ?? 2,
-      b.compOff?.total ?? 2,
-      b.lossOfPay?.totalDays ?? 0,
-      (b.casualLeave?.balance ?? 0) + (b.medicalLeave?.balance ?? 0) + (b.compOff?.balance ?? 2)
+      formatJoinDate(b.joinDate),
+      b.casualLeave?.entitlement ?? 6,
+      b.casualLeave?.bf ?? 0,
+      b.casualLeave?.earn ?? 0,
+      b.casualLeave?.taken ?? 0,
+      b.casualLeave?.total ?? 0,
+      b.casualLeave?.balance ?? 0,
+      b.medicalLeave?.entitlement ?? 6,
+      b.medicalLeave?.bf ?? 0,
+      b.medicalLeave?.earn ?? 0,
+      b.medicalLeave?.taken ?? 0,
+      b.medicalLeave?.total ?? 0,
+      b.medicalLeave?.balance ?? 0,
+      b.lossOfPay?.totalDays ?? 0
     ]);
 
-    exportToXlsx(`Spagylo_Employee_Leave_Balances_${year}.xlsx`, `${year} Leave Balances`, headers, rows);
+    exportToXlsx(`Spagylo_Employee_Leave_Balances_${selectedYear}.xlsx`, `${selectedYear} Leave Balances`, headers, rows);
   };
 
   return (
@@ -293,72 +340,51 @@ export default function Leaves({ user, isActive = true }) {
       </div>
 
       {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 1: LEAVE BALANCE */}
+      {/* TAB 1: LEAVE BALANCE                                                   */}
       {/* ══════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'my-balance' && (
-          /* STATS CARDS */
           <div className="lv-stats-grid">
             {/* Casual Leave */}
             <div className="lv-stat-card card-cl">
               <div className="lv-stat-header">
                 <span className="lv-stat-title">Casual Leave (CL)</span>
+                <span className="lv-rate-chip">{leaveSettings.casualPerMonth} / mo</span>
               </div>
               <div className="lv-stat-numbers">
-                <span className="lv-stat-balance">{myBalance?.casualLeave?.balance ?? 12}</span>
+                <span className="lv-stat-balance">{myBalance?.casualLeave?.balance ?? 0}</span>
                 <span className="lv-stat-subtext">days remaining</span>
               </div>
               <div className="lv-stat-subtext" style={{ marginBottom: '0.5rem' }}>
-                Used: <strong>{myBalance?.casualLeave?.used ?? 0}</strong> of {myBalance?.casualLeave?.total ?? 12} days
+                BF: <strong>{myBalance?.casualLeave?.bf ?? 0}</strong> • Earn: <strong>{myBalance?.casualLeave?.earn ?? 0}</strong> • Taken: <strong>{myBalance?.casualLeave?.taken ?? 0}</strong> • Total: <strong>{myBalance?.casualLeave?.total ?? 0}</strong>
               </div>
               <div className="lv-progress-bar-bg">
                 <div
                   className="lv-progress-bar-fill"
                   style={{
-                    width: `${Math.min(100, (((myBalance?.casualLeave?.used || 0) / (myBalance?.casualLeave?.total || 12)) * 100))}%`
+                    width: `${Math.min(100, (((myBalance?.casualLeave?.used || 0) / Math.max(0.5, myBalance?.casualLeave?.total || 0.5)) * 100))}%`
                   }}
                 />
               </div>
             </div>
 
-            {/* Medical Leave */}
+            {/* Sick Leave */}
             <div className="lv-stat-card card-ml">
               <div className="lv-stat-header">
-                <span className="lv-stat-title">Medical / Sick Leave (ML)</span>
+                <span className="lv-stat-title">Sick Leave (SL)</span>
+                <span className="lv-rate-chip">{leaveSettings.sickPerMonth} / mo</span>
               </div>
               <div className="lv-stat-numbers">
-                <span className="lv-stat-balance">{myBalance?.medicalLeave?.balance ?? 12}</span>
+                <span className="lv-stat-balance">{myBalance?.medicalLeave?.balance ?? 0}</span>
                 <span className="lv-stat-subtext">days remaining</span>
               </div>
               <div className="lv-stat-subtext" style={{ marginBottom: '0.5rem' }}>
-                Used: <strong>{myBalance?.medicalLeave?.used ?? 0}</strong> of {myBalance?.medicalLeave?.total ?? 12} days
+                BF: <strong>{myBalance?.medicalLeave?.bf ?? 0}</strong> • Earn: <strong>{myBalance?.medicalLeave?.earn ?? 0}</strong> • Taken: <strong>{myBalance?.medicalLeave?.taken ?? 0}</strong> • Total: <strong>{myBalance?.medicalLeave?.total ?? 0}</strong>
               </div>
               <div className="lv-progress-bar-bg">
                 <div
                   className="lv-progress-bar-fill"
                   style={{
-                    width: `${Math.min(100, (((myBalance?.medicalLeave?.used || 0) / (myBalance?.medicalLeave?.total || 12)) * 100))}%`
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Comp Off */}
-            <div className="lv-stat-card card-pl">
-              <div className="lv-stat-header">
-                <span className="lv-stat-title">Comp Off (CO)</span>
-              </div>
-              <div className="lv-stat-numbers">
-                <span className="lv-stat-balance">{myBalance?.compOff?.balance ?? 2}</span>
-                <span className="lv-stat-subtext">days remaining</span>
-              </div>
-              <div className="lv-stat-subtext" style={{ marginBottom: '0.5rem' }}>
-                Used: <strong>{myBalance?.compOff?.used ?? 0}</strong> of {myBalance?.compOff?.total ?? 2} days
-              </div>
-              <div className="lv-progress-bar-bg">
-                <div
-                  className="lv-progress-bar-fill"
-                  style={{
-                    width: `${Math.min(100, (((myBalance?.compOff?.used || 0) / (myBalance?.compOff?.total || 2)) * 100))}%`
+                    width: `${Math.min(100, (((myBalance?.medicalLeave?.used || 0) / Math.max(0.5, myBalance?.medicalLeave?.total || 0.5)) * 100))}%`
                   }}
                 />
               </div>
@@ -374,7 +400,7 @@ export default function Leaves({ user, isActive = true }) {
                 <span className="lv-stat-subtext">days taken</span>
               </div>
               <div className="lv-stat-subtext" style={{ marginBottom: '0.5rem' }}>
-                Unpaid leaves beyond annual allowance
+                Annual Entitlement: {formatLeaveNum(myBalance?.casualLeave?.entitlement ?? leaveSettings.casualPerMonth * 12)} CL • {formatLeaveNum(myBalance?.medicalLeave?.entitlement ?? leaveSettings.sickPerMonth * 12)} SL
               </div>
               <div className="lv-progress-bar-bg">
                 <div
@@ -383,38 +409,17 @@ export default function Leaves({ user, isActive = true }) {
                 />
               </div>
             </div>
-
-            {/* Total Balance */}
-            <div className="lv-stat-card card-total">
-              <div className="lv-stat-header">
-                <span className="lv-stat-title">Total Available</span>
-              </div>
-              <div className="lv-stat-numbers">
-                <span className="lv-stat-balance">
-                  {(myBalance?.casualLeave?.balance || 0) + (myBalance?.medicalLeave?.balance || 0) + (myBalance?.compOff?.balance ?? 2)}
-                </span>
-                <span className="lv-stat-subtext">days left</span>
-              </div>
-              <div className="lv-stat-subtext" style={{ marginBottom: '0.5rem' }}>
-                Out of {(myBalance?.casualLeave?.total || 12) + (myBalance?.medicalLeave?.total || 12) + (myBalance?.compOff?.total ?? 2)} total entitlement
-              </div>
-              <div className="lv-progress-bar-bg">
-                <div
-                  className="lv-progress-bar-fill"
-                  style={{
-                    width: `${Math.min(100, ((((myBalance?.casualLeave?.balance || 0) + (myBalance?.medicalLeave?.balance || 0) + (myBalance?.compOff?.balance ?? 2)) / 26) * 100))}%`
-                  }}
-                />
-              </div>
-            </div>
           </div>
       )}
 
       {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 2: LEAVE HISTORY */}
+      {/* TAB 2: LEAVE HISTORY                                                   */}
       {/* ══════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'my-history' && (
           <div className="lv-section-card">
+            <div className="lv-section-header">
+              <h3>My Leave History ({myLeaves.length})</h3>
+            </div>
             {myLeaves.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#6b7280' }}>
                 <h4 style={{ margin: '0 0 0.25rem 0', color: '#374151' }}>No leave applications yet</h4>
@@ -489,7 +494,7 @@ export default function Leaves({ user, isActive = true }) {
       )}
 
       {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 3: EMPLOYEE BALANCES DIRECTORY */}
+      {/* TAB 2: EMPLOYEE BALANCES DIRECTORY (CL & SL MONTHLY ACCRUAL + BF)      */}
       {/* ══════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'directory' && (
         <div className="lv-section-card">
@@ -517,6 +522,34 @@ export default function Leaves({ user, isActive = true }) {
                 <option value="Employee">Employee</option>
               </select>
 
+              <select
+                className="lv-select"
+                value={selectedYear}
+                onChange={e => setSelectedYear(parseInt(e.target.value, 10))}
+                title="Leave Calendar Year"
+              >
+                {[2025, 2026, 2027, 2028].map(yr => (
+                  <option key={yr} value={yr}>{yr}</option>
+                ))}
+              </select>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="lv-btn lv-btn-secondary"
+                  title="Edit Monthly Casual & Sick Leave Accrual Rate"
+                  onClick={() => {
+                    setSettingsForm({
+                      casualPerMonth: String(leaveSettings.casualPerMonth ?? 0.5),
+                      sickPerMonth: String(leaveSettings.sickPerMonth ?? 0.5)
+                    });
+                    setIsSettingsModalOpen(true);
+                  }}
+                >
+                  Leave Settings ({leaveSettings.casualPerMonth} / {leaveSettings.sickPerMonth})
+                </button>
+              )}
+
               <button className="lv-btn lv-btn-secondary lv-export-btn" onClick={handleExportCSV}>
                 Export Excel
               </button>
@@ -524,164 +557,108 @@ export default function Leaves({ user, isActive = true }) {
           </div>
 
           <div className="lv-table-wrapper">
-            <table className="lv-table">
+            <table className="lv-table lv-accrual-table">
               <thead>
-                <tr>
-                  <th>Employee</th>
-                  <th>Casual Leave</th>
-                  <th>Medical Leave</th>
-                  <th>Comp Off</th>
-                  <th>Loss of Pay</th>
-                  <th>Total Balance</th>
-                  {isAdmin && <th>Actions</th>}
+                <tr className="lv-accrual-group-row">
+                  <th colSpan={3}></th>
+                  <th colSpan={6} className="lv-group-cl">CASUAL LEAVE</th>
+                  <th colSpan={6} className="lv-group-sl">SICK LEAVE</th>
+                  <th rowSpan={2}>LOP</th>
+                  {isAdmin && <th rowSpan={2}>Actions</th>}
+                </tr>
+                <tr className="lv-accrual-sub-row">
+                  <th>Employee Code</th>
+                  <th>Employee Name</th>
+                  <th>Join Date</th>
+                  <th className="lv-col-cl">Entitlement</th>
+                  <th className="lv-col-cl" title="Bring Forward from previous year">BF</th>
+                  <th className="lv-col-cl">Earn</th>
+                  <th className="lv-col-cl">Taken</th>
+                  <th className="lv-col-cl">Total</th>
+                  <th className="lv-col-cl">Balance</th>
+                  <th className="lv-col-sl">Entitlement</th>
+                  <th className="lv-col-sl" title="Bring Forward from previous year">BF</th>
+                  <th className="lv-col-sl">Earn</th>
+                  <th className="lv-col-sl">Taken</th>
+                  <th className="lv-col-sl">Total</th>
+                  <th className="lv-col-sl">Balance</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredBalances.length === 0 ? (
                   <tr>
-                    <td colSpan={isAdmin ? 7 : 6} style={{ textAlign: 'center', padding: '2rem', color: '#6b7280' }}>
+                    <td colSpan={isAdmin ? 17 : 16} style={{ textAlign: 'center', padding: '2rem', color: '#6b7280' }}>
                       No matching employee records found.
                     </td>
                   </tr>
                 ) : (
-                  filteredBalances.map(emp => {
-                    const totalRemaining = (emp.casualLeave?.balance || 0) + (emp.medicalLeave?.balance || 0) + (emp.compOff?.balance ?? 2);
-                    const totalAllocated = (emp.casualLeave?.total || 12) + (emp.medicalLeave?.total || 12) + (emp.compOff?.total ?? 2);
-                    const initials = (emp.userName || emp.userEmail || 'U')
-                      .split(' ')
-                      .map(p => p[0])
-                      .slice(0, 2)
-                      .join('')
-                      .toUpperCase();
-
-                    return (
-                      <tr key={emp.userId || emp.userEmail}>
-                        {/* User Cell */}
-                        <td>
-                          <div className="lv-user-cell">
-                            <div className="lv-user-avatar">{initials}</div>
-                            <div>
-                              <div className="lv-user-name">
-                                {emp.userName}
-                                {emp.role === 'Admin' && (
-                                  <span style={{ fontSize: '0.7rem', background: '#fee2e2', color: '#ef4444', padding: '0.1rem 0.4rem', borderRadius: '4px', marginLeft: '0.4rem', fontWeight: 700 }}>
-                                    ADMIN
-                                  </span>
-                                )}
-                              </div>
-                              <div className="lv-user-sub">{emp.designation || emp.userEmail}</div>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Casual Leave */}
-                        <td>
-                          <div className="lv-table-metric">
-                            <div className="lv-table-metric-text">
-                              <span style={{ color: '#1d4ed8', fontWeight: 700 }}>{emp.casualLeave?.balance ?? 12} left</span>
-                              <span style={{ color: '#6b7280' }}>{emp.casualLeave?.used ?? 0} used</span>
-                            </div>
-                            <div className="lv-table-metric-bar">
-                              <div
-                                className="lv-table-metric-fill"
-                                style={{
-                                  background: '#3b82f6',
-                                  width: `${Math.min(100, (((emp.casualLeave?.used || 0) / (emp.casualLeave?.total || 12)) * 100))}%`
-                                }}
-                              />
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Medical Leave */}
-                        <td>
-                          <div className="lv-table-metric">
-                            <div className="lv-table-metric-text">
-                              <span style={{ color: '#047857', fontWeight: 700 }}>{emp.medicalLeave?.balance ?? 12} left</span>
-                              <span style={{ color: '#6b7280' }}>{emp.medicalLeave?.used ?? 0} used</span>
-                            </div>
-                            <div className="lv-table-metric-bar">
-                              <div
-                                className="lv-table-metric-fill"
-                                style={{
-                                  background: '#10b981',
-                                  width: `${Math.min(100, (((emp.medicalLeave?.used || 0) / (emp.medicalLeave?.total || 12)) * 100))}%`
-                                }}
-                              />
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Comp Off */}
-                        <td>
-                          <div className="lv-table-metric">
-                            <div className="lv-table-metric-text">
-                              <span style={{ color: '#6d28d9', fontWeight: 700 }}>{emp.compOff?.balance ?? 2} left</span>
-                              <span style={{ color: '#6b7280' }}>{emp.compOff?.used ?? 0} used</span>
-                            </div>
-                            <div className="lv-table-metric-bar">
-                              <div
-                                className="lv-table-metric-fill"
-                                style={{
-                                  background: '#8b5cf6',
-                                  width: `${Math.min(100, (((emp.compOff?.used || 0) / (emp.compOff?.total || 2)) * 100))}%`
-                                }}
-                              />
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Loss of Pay */}
-                        <td>
-                          <span style={{ fontWeight: 600, color: (emp.lossOfPay?.totalDays || 0) > 0 ? '#b45309' : '#6b7280' }}>
-                            {emp.lossOfPay?.totalDays || 0} {emp.lossOfPay?.totalDays === 1 ? 'day' : 'days'}
-                          </span>
-                        </td>
-
-                        {/* Total Available Balance */}
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                            <span style={{ fontWeight: 800, fontSize: '1rem', color: totalRemaining > 10 ? '#059669' : '#d97706' }}>
-                              {totalRemaining}
+                  filteredBalances.map(emp => (
+                    <tr key={emp.userId || emp.userEmail}>
+                      <td className="lv-code-cell">{emp.empId || '--'}</td>
+                      <td>
+                        <div className="lv-user-name" style={{ whiteSpace: 'nowrap' }}>
+                          {emp.userName}
+                          {emp.role === 'Admin' && (
+                            <span style={{ fontSize: '0.68rem', background: '#fee2e2', color: '#ef4444', padding: '0.1rem 0.35rem', borderRadius: '4px', marginLeft: '0.4rem', fontWeight: 700 }}>
+                              ADMIN
                             </span>
-                            <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>/ {totalAllocated} days</span>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap', color: '#475569' }}>{formatJoinDate(emp.joinDate)}</td>
+
+                      {/* CASUAL LEAVE COLUMNS */}
+                      <td className="lv-col-cl lv-num-cell"><span className="lv-num-pill">{formatLeaveNum(emp.casualLeave?.entitlement)}</span></td>
+                      <td className="lv-col-cl lv-num-cell"><span className="lv-num-pill">{formatLeaveNum(emp.casualLeave?.bf)}</span></td>
+                      <td className="lv-col-cl lv-num-cell">{formatLeaveNum(emp.casualLeave?.earn)}</td>
+                      <td className="lv-col-cl lv-num-cell">{formatLeaveNum(emp.casualLeave?.taken)}</td>
+                      <td className="lv-col-cl lv-num-cell">{formatLeaveNum(emp.casualLeave?.total)}</td>
+                      <td className="lv-col-cl lv-num-cell lv-bal-strong">{formatLeaveNum(emp.casualLeave?.balance)}</td>
+
+                      {/* SICK LEAVE COLUMNS */}
+                      <td className="lv-col-sl lv-num-cell"><span className="lv-num-pill">{formatLeaveNum(emp.medicalLeave?.entitlement)}</span></td>
+                      <td className="lv-col-sl lv-num-cell"><span className="lv-num-pill">{formatLeaveNum(emp.medicalLeave?.bf)}</span></td>
+                      <td className="lv-col-sl lv-num-cell">{formatLeaveNum(emp.medicalLeave?.earn)}</td>
+                      <td className="lv-col-sl lv-num-cell">{formatLeaveNum(emp.medicalLeave?.taken)}</td>
+                      <td className="lv-col-sl lv-num-cell">{formatLeaveNum(emp.medicalLeave?.total)}</td>
+                      <td className="lv-col-sl lv-num-cell lv-bal-strong">{formatLeaveNum(emp.medicalLeave?.balance)}</td>
+
+                      {/* LOP */}
+                      <td className="lv-num-cell">{formatLeaveNum(emp.lossOfPay?.totalDays)}</td>
+
+                      {/* Admin Action: Apply on behalf or Edit BF / Join Date */}
+                      {isAdmin && (
+                        <td>
+                          <div style={{ display: 'flex', gap: '0.35rem' }}>
+                            <button
+                              className="lv-btn lv-btn-secondary lv-btn-sm"
+                              title="Apply leave on behalf of employee"
+                              onClick={() => {
+                                setApplyForUserId(emp.userId);
+                                setIsApplyModalOpen(true);
+                              }}
+                            >
+                              Apply
+                            </button>
+                            <button
+                              className="lv-btn lv-btn-secondary lv-btn-sm"
+                              title="Edit Join Date & Bring Forward (BF)"
+                              onClick={() => {
+                                setEditingBalanceUser(emp);
+                                setEditQuotaForm({
+                                  joinDate: emp.joinDate || '',
+                                  casualBf: emp.casualLeave?.bf ?? 0,
+                                  medicalBf: emp.medicalLeave?.bf ?? 0
+                                });
+                              }}
+                            >
+                              Edit
+                            </button>
                           </div>
                         </td>
-
-                        {/* Admin Action: Apply on behalf or Edit Quota */}
-                        {isAdmin && (
-                          <td>
-                            <div style={{ display: 'flex', gap: '0.4rem' }}>
-                              <button
-                                className="lv-btn lv-btn-secondary lv-btn-sm"
-                                title="Apply leave on behalf of employee"
-                                onClick={() => {
-                                  setApplyForUserId(emp.userId);
-                                  setIsApplyModalOpen(true);
-                                }}
-                              >
-                                Apply
-                              </button>
-                              <button
-                                className="lv-btn lv-btn-secondary lv-btn-sm"
-                                title="Adjust annual leave quotas"
-                                onClick={() => {
-                                  setEditingBalanceUser(emp);
-                                  setEditQuotaForm({
-                                    clTotal: emp.casualLeave?.total || 12,
-                                    mlTotal: emp.medicalLeave?.total || 12,
-                                    coTotal: emp.compOff?.total ?? 2
-                                  });
-                                }}
-                              >
-                                Edit Quota
-                              </button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })
+                      )}
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
@@ -851,41 +828,39 @@ export default function Leaves({ user, isActive = true }) {
         <div className="lv-section-card">
           <div className="lv-policy-grid">
             <div className="lv-policy-card">
-              <h4>Casual Leave (CL) · 12 Days/Year</h4>
+              <h4>Casual Leave (CL) · {leaveSettings.casualPerMonth} Day/Month ({formatLeaveNum(leaveSettings.casualPerMonth * 12)}/Year)</h4>
               <ul>
-                <li>Entitlement: 12 days per calendar year (Jan 1 – Dec 31).</li>
-                <li>Credited at 1 day per month or available upfront for permanent employees.</li>
-                <li>Intended for personal emergencies, family events, and brief vacations.</li>
+                <li>Accrues at <strong>{leaveSettings.casualPerMonth} day per month</strong> starting from the month the employee is added.</li>
                 <li>Can be taken as Full Day or Half Day (First Half or Second Half).</li>
-                <li>Prior notification of at least 2 working days recommended for planned leaves.</li>
+                <li>Employees can only apply up to their earned + brought-forward (BF) balance.</li>
+                <li>Unused Casual Leave carries forward into the next year as Bring Forward (BF).</li>
               </ul>
             </div>
 
             <div className="lv-policy-card">
-              <h4>Medical / Sick Leave (ML) · 12 Days/Year</h4>
+              <h4>Sick Leave (SL) · {leaveSettings.sickPerMonth} Day/Month ({formatLeaveNum(leaveSettings.sickPerMonth * 12)}/Year)</h4>
               <ul>
-                <li>Entitlement: 12 days per calendar year.</li>
-                <li>Intended for sudden illness, doctor consultations, recovery, or hospitalization.</li>
-                <li>Medical certificate from a registered practitioner required for sick leave exceeding 2 continuous days.</li>
-                <li>Unused medical leave cannot be encashed at the end of the year.</li>
+                <li>Accrues at <strong>{leaveSettings.sickPerMonth} day per month</strong> starting from the month the employee is added.</li>
+                <li>Intended for illness, medical consultations, or recovery (Full Day or Half Day).</li>
+                <li>Employees can only apply up to their earned + brought-forward (BF) balance.</li>
+                <li>Unused Sick Leave carries forward into the next year as Bring Forward (BF).</li>
               </ul>
             </div>
 
             <div className="lv-policy-card">
-              <h4>Paid / Privilege Leave (PL) · 6 Days/Year</h4>
+              <h4>Monthly Accrual & Bring Forward (BF)</h4>
               <ul>
-                <li>Entitlement: 6 days per calendar year.</li>
-                <li>Can be combined with weekends or public holidays for extended annual vacations.</li>
-                <li>Must be applied at least 7 days in advance for team workload planning.</li>
+                <li>Leaves are credited month by month (e.g., in January with 0 BF, only {leaveSettings.casualPerMonth} CL and {leaveSettings.sickPerMonth} SL are available).</li>
+                <li><strong>Total = BF + Earn</strong>, and <strong>Balance = Total − Taken</strong>.</li>
+                <li>Admin can adjust the monthly Casual & Sick accrual rates in one place via <strong>Leave Settings</strong> on Team Balances.</li>
               </ul>
             </div>
 
             <div className="lv-policy-card">
               <h4>Weekend & Holiday Calculation Rule</h4>
               <ul>
-                <li><strong>Saturdays & Sundays are permanent weekly offs</strong> for all company staff.</li>
-                <li>Weekends falling inside a leave range are automatically excluded from leave deductions (e.g., Friday to Monday = only 2 leave days deducted, not 4).</li>
-                <li>Official public holidays are paid company holidays and not deducted from employee leave balances.</li>
+                <li><strong>Saturdays & Sundays are weekly offs</strong> unless marked as a Working Day in Company Calendar.</li>
+                <li>Weekends and declared company holidays inside a leave range are excluded from leave deductions.</li>
               </ul>
             </div>
           </div>
@@ -899,58 +874,60 @@ export default function Leaves({ user, isActive = true }) {
         currentUser={user}
         usersList={usersList}
         balances={balances}
+        leaves={leaves}
+        holidays={holidays}
         initialUserId={applyForUserId}
         onLeaveApplied={fetchData}
       />
 
-      {/* ── ADMIN: EDIT LEAVE QUOTA MODAL ── */}
+      {/* ── ADMIN: EDIT JOIN DATE & BRING FORWARD (BF) MODAL ── */}
       {editingBalanceUser && (
         <div className="lv-modal-backdrop" onClick={() => setEditingBalanceUser(null)}>
           <div className="lv-modal-card" style={{ maxWidth: '440px' }} onClick={e => e.stopPropagation()}>
             <div className="lv-modal-header">
-              <h3>Adjust Leave Quotas</h3>
+              <h3>Edit Leave Balance ({selectedYear})</h3>
               <button className="lv-modal-close-btn" onClick={() => setEditingBalanceUser(null)}>✕</button>
             </div>
             <form onSubmit={handleSaveQuota} className="lv-modal-form">
               <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>
-                Adjusting total annual leave entitlements for <strong>{editingBalanceUser.userName}</strong>:
+                Adjust Join Date and Bring Forward (BF) balance for <strong>{editingBalanceUser.userName}</strong>:
               </p>
 
               <div className="lv-form-group">
-                <label>Casual Leave Total Quota</label>
+                <label>Join Date</label>
                 <input
-                  type="number"
-                  min="0"
-                  max="60"
+                  type="date"
                   className="lv-input"
-                  value={editQuotaForm.clTotal}
-                  onChange={e => setEditQuotaForm({ ...editQuotaForm, clTotal: e.target.value })}
+                  value={editQuotaForm.joinDate}
+                  onChange={e => setEditQuotaForm({ ...editQuotaForm, joinDate: e.target.value })}
                   required
                 />
               </div>
 
               <div className="lv-form-group">
-                <label>Medical Leave Total Quota</label>
+                <label>Casual Leave BF (Brought Forward)</label>
                 <input
                   type="number"
+                  step="0.5"
                   min="0"
                   max="60"
                   className="lv-input"
-                  value={editQuotaForm.mlTotal}
-                  onChange={e => setEditQuotaForm({ ...editQuotaForm, mlTotal: e.target.value })}
+                  value={editQuotaForm.casualBf}
+                  onChange={e => setEditQuotaForm({ ...editQuotaForm, casualBf: e.target.value })}
                   required
                 />
               </div>
 
               <div className="lv-form-group">
-                <label>Comp Off Total Quota</label>
+                <label>Sick Leave BF (Brought Forward)</label>
                 <input
                   type="number"
+                  step="0.5"
                   min="0"
                   max="60"
                   className="lv-input"
-                  value={editQuotaForm.coTotal}
-                  onChange={e => setEditQuotaForm({ ...editQuotaForm, coTotal: e.target.value })}
+                  value={editQuotaForm.medicalBf}
+                  onChange={e => setEditQuotaForm({ ...editQuotaForm, medicalBf: e.target.value })}
                   required
                 />
               </div>
@@ -960,7 +937,61 @@ export default function Leaves({ user, isActive = true }) {
                   Cancel
                 </button>
                 <button type="submit" className="lv-btn lv-btn-primary">
-                  Save Quotas
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── ADMIN: GLOBAL MONTHLY LEAVE ACCRUAL SETTINGS MODAL ── */}
+      {isSettingsModalOpen && (
+        <div className="lv-modal-backdrop" onClick={() => setIsSettingsModalOpen(false)}>
+          <div className="lv-modal-card" style={{ maxWidth: '420px' }} onClick={e => e.stopPropagation()}>
+            <div className="lv-modal-header">
+              <h3>Monthly Leave Accrual Settings</h3>
+              <button className="lv-modal-close-btn" onClick={() => setIsSettingsModalOpen(false)}>✕</button>
+            </div>
+            <form onSubmit={handleSaveSettings} className="lv-modal-form">
+              <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>
+                Set the monthly leave credit for all employees (default: 0.5 day/month each = 6.00 days/year). Change to 1.0 anytime if company policy changes.
+              </p>
+
+              <div className="lv-form-group">
+                <label>Casual Leave per Month (days)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="5"
+                  className="lv-input"
+                  value={settingsForm.casualPerMonth}
+                  onChange={e => setSettingsForm({ ...settingsForm, casualPerMonth: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="lv-form-group">
+                <label>Sick Leave per Month (days)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="5"
+                  className="lv-input"
+                  value={settingsForm.sickPerMonth}
+                  onChange={e => setSettingsForm({ ...settingsForm, sickPerMonth: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="lv-modal-footer">
+                <button type="button" className="lv-btn lv-btn-secondary" onClick={() => setIsSettingsModalOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="lv-btn lv-btn-primary">
+                  Save Settings
                 </button>
               </div>
             </form>

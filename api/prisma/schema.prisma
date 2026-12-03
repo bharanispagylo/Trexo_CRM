@@ -342,26 +342,42 @@ model LeaveRequest {
 }
 
 model LeaveBalance {
-  id           String   @id @default(uuid())
-  userId       String   @map("user_id")
-  userName     String   @default("Employee") @map("user_name")
-  userEmail    String?  @default("") @map("user_email")
-  role         String?  @default("Employee")
-  designation  String?  @default("")
-  year         Int      @default(2026)
-  casualTotal  Float    @default(12) @map("casual_total")
-  casualUsed   Float    @default(0) @map("casual_used")
-  medicalTotal Float    @default(12) @map("medical_total")
-  medicalUsed  Float    @default(0) @map("medical_used")
-  compOffTotal Float    @default(2) @map("comp_off_total")
-  compOffUsed  Float    @default(0) @map("comp_off_used")
-  paidTotal    Float    @default(6) @map("paid_total")
-  paidUsed     Float    @default(0) @map("paid_used")
-  lopDays      Float    @default(0) @map("lop_days")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  userName        String   @default("Employee") @map("user_name")
+  userEmail       String?  @default("") @map("user_email")
+  role            String?  @default("Employee")
+  designation     String?  @default("")
+  joinDate        String?  @map("join_date")
+  year            Int      @default(2026)
+  casualTotal     Float    @default(6) @map("casual_total")
+  casualBf        Float    @default(0) @map("casual_bf")
+  casualEarn      Float    @default(0) @map("casual_earn")
+  casualBfManual  Boolean  @default(false) @map("casual_bf_manual")
+  casualUsed      Float    @default(0) @map("casual_used")
+  medicalTotal    Float    @default(6) @map("medical_total")
+  medicalBf       Float    @default(0) @map("medical_bf")
+  medicalEarn     Float    @default(0) @map("medical_earn")
+  medicalBfManual Boolean  @default(false) @map("medical_bf_manual")
+  medicalUsed     Float    @default(0) @map("medical_used")
+  compOffTotal    Float    @default(0) @map("comp_off_total")
+  compOffUsed     Float    @default(0) @map("comp_off_used")
+  paidTotal       Float    @default(0) @map("paid_total")
+  paidUsed        Float    @default(0) @map("paid_used")
+  lopDays         Float    @default(0) @map("lop_days")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
   @@unique([userId, year])
   @@map("leave_balances")
+}
+
+model LeaveSettings {
+  id             String   @id @default("default")
+  casualPerMonth Float    @default(0.5) @map("casual_per_month")
+  sickPerMonth   Float    @default(0.5) @map("sick_per_month")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("leave_settings")
 }
 
 

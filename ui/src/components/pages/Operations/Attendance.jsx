@@ -4,6 +4,14 @@ import './Attendance.css';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { exportToXlsx } from '../../../utils/exportExcel';
+import { HOLIDAYS_DATABASE, isWeekend, getHolidayForDate } from '../../../utils/holidaysData';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const formatShortEmpId = (empId) => {
+  const val = (empId || '').trim();
+  if (!val || UUID_REGEX.test(val)) return '';
+  return val;
+};
 
 // Helper to format ISO date YYYY-MM-DD (timezone-safe for ISO date strings)
 const toDateKey = (dateObj) => {
@@ -52,6 +60,77 @@ const matchesUserRecord = (rec, u) => {
   return false;
 };
 
+const matchesLeaveUser = (leave, targetUser) => {
+  if (!leave || !targetUser) return false;
+  if (targetUser.id && leave.userId === targetUser.id) return true;
+  const targetEmail = (targetUser.email || '').trim().toLowerCase();
+  if (targetEmail && (leave.userEmail || '').trim().toLowerCase() === targetEmail) return true;
+  return matchesUserRecord({ name: leave.userName, empId: leave.userId }, targetUser);
+};
+
+const getLeaveForUserOnDate = (dateKey, leavesList, targetUser) => {
+  if (!dateKey || !Array.isArray(leavesList) || !targetUser) return null;
+  for (const l of leavesList) {
+    const st = (l.status || '').trim().toLowerCase();
+    if (st === 'rejected' || st === 'cancelled') continue;
+    if (!matchesLeaveUser(l, targetUser)) continue;
+    const startKey = toDateKey(l.startDate);
+    const endKey = toDateKey(l.endDate || l.startDate);
+    if (startKey && endKey && dateKey >= startKey && dateKey <= endKey) {
+      return l;
+    }
+  }
+  return null;
+};
+
+const getAttendanceReason = ({ dateKey, record, userObj, holidaysList, leavesList, todayKey }) => {
+  const holiday = getHolidayForDate(dateKey, holidaysList);
+  const dateObj = dateKey ? new Date(`${dateKey}T00:00:00`) : null;
+  const weekend = dateObj && !Number.isNaN(dateObj.getTime()) ? isWeekend(dateObj) : false;
+  const isWorkingHoliday = !!(holiday && holiday.isWorkingDay);
+
+  if (record) {
+    // If punch in and punch out happened, do not mark anything in Reason
+    if (record.checkIn && record.checkOut) return '';
+    if (record.checkIn && !record.checkOut) {
+      // Active shift today -> leave Reason empty; past day without checkout -> Absent
+      if (dateKey === todayKey) return '';
+      return 'Absent';
+    }
+    if (record.status && record.status !== 'Present' && record.status !== 'Completed') {
+      return record.status;
+    }
+  }
+
+  if (holiday && holiday.isLeave !== false && !isWorkingHoliday) {
+    return 'Holiday';
+  }
+
+  const leave = getLeaveForUserOnDate(dateKey, leavesList, userObj);
+  if (leave && leave.leaveType) {
+    return leave.leaveType;
+  }
+
+  if (weekend && !isWorkingHoliday) {
+    return 'Week Off';
+  }
+
+  if (dateKey && todayKey && dateKey > todayKey) {
+    return '';
+  }
+
+  return 'Absent';
+};
+
+const getReasonClass = (reason) => {
+  if (!reason || reason === '--') return '';
+  const slug = reason.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  if (slug === 'completed' || slug === 'present' || slug === 'absent' || slug === 'holiday' || slug === 'week-off') {
+    return `status-${slug}`;
+  }
+  return 'status-leave';
+};
+
 // Helper to calculate total hours between two time strings like "09:30 AM" and "06:15 PM"
 export const computeHours = (checkInStr, checkOutStr) => {
   if (!checkInStr || !checkOutStr) return { formatted: '--', decimal: 0 };
@@ -84,15 +163,19 @@ export const computeHours = (checkInStr, checkOutStr) => {
 
 export default function Attendance({ user, isActive = true, navRequest }) {
   const [attendance, setAttendance] = useState([]);
+  const [holidays, setHolidays] = useState([]);
+  const [leaves, setLeaves] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Views: 'punch' | 'weekly' | 'monthly' | 'history' | 'manual'
+  // Views: 'punch' | 'weekly' | 'monthly' | 'manual'
   const [activeSubTab, setActiveSubTab] = useState('punch');
+  const [mobilePunchTab, setMobilePunchTab] = useState('in'); // 'in' | 'out' for mobile segmented view
+  const lastPunchStageRef = useRef(null);
   const lastNavSeqRef = useRef(0);
   const exportCsvRef = useRef(null);
   const [selectedPhotoModal, setSelectedPhotoModal] = useState(null);
+  const [selectedRowModal, setSelectedRowModal] = useState(null);
   const [photoCacheByRecId, setPhotoCacheByRecId] = useState({});
-  const [loadingPhotoId, setLoadingPhotoId] = useState(null);
 
   const { alert } = useAlert();
 
@@ -527,8 +610,6 @@ export default function Attendance({ user, isActive = true, navRequest }) {
   // Filter for admin: view all or filter by specific user
   const [selectedUserFilter, setSelectedUserFilter] = useState('ALL');
   const [usersList, setUsersList] = useState([]);
-  const [historySearchQuery, setHistorySearchQuery] = useState('');
-  const [historyDateFilter, setHistoryDateFilter] = useState('ALL'); // 'ALL' | 'THIS_WEEK' | 'THIS_MONTH'
 
   // ── FETCH USERS FOR ADMIN DROPDOWN ──
   useEffect(() => {
@@ -539,11 +620,17 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     }
   }, [user]);
 
-  // ── FETCH ATTENDANCE DATA (compact list first; photos loaded on demand) ──
+  // ── FETCH ATTENDANCE, HOLIDAYS & LEAVES DATA (compact list first; photos loaded on demand) ──
   const fetchAttendance = React.useCallback(async () => {
     try {
-      const data = await api.get('/attendance?compact=true');
-      setAttendance(data || []);
+      const [attRes, holRes, leaveRes] = await Promise.all([
+        api.get('/attendance?compact=true'),
+        api.get('/holidays').catch(() => []),
+        api.get('/leaves').catch(() => [])
+      ]);
+      setAttendance(attRes || []);
+      setHolidays(holRes || []);
+      setLeaves(leaveRes || []);
     } catch (error) {
       console.error('Fetch attendance error:', error);
     }
@@ -553,34 +640,74 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     fetchAttendance();
   }, [fetchAttendance]);
 
-  useAutoRefresh(fetchAttendance, isActive, ['/attendance']);
+  useAutoRefresh(fetchAttendance, isActive, ['/attendance', '/holidays', '/leaves']);
 
-  const openAttendancePhoto = React.useCallback(async (recId, kind = 'in') => {
-    if (!recId) return;
-    const cached = photoCacheByRecId[recId];
-    const cachedUrl = kind === 'out' ? cached?.outPhotoUrl : cached?.photoUrl;
-    if (cachedUrl) {
-      setSelectedPhotoModal(cachedUrl);
-      return;
-    }
-    setLoadingPhotoId(`${recId}_${kind}`);
-    try {
-      const res = await api.get(`/attendance/${encodeURIComponent(recId)}/photo`);
-      if (res) {
-        setPhotoCacheByRecId(prev => ({ ...prev, [recId]: res }));
-        const url = kind === 'out' ? (res.outPhotoUrl || res.photoUrl) : res.photoUrl;
-        if (url) {
-          setSelectedPhotoModal(url);
-        } else {
-          alert('No selfie photo recorded for this entry.', 'info');
+  const allHolidays = useMemo(() => {
+    const map = new Map();
+    HOLIDAYS_DATABASE.forEach(h => map.set(h.date, h));
+    holidays.forEach(h => map.set(h.date, h));
+    return Array.from(map.values());
+  }, [holidays]);
+
+  const openAttendanceRowModal = React.useCallback(async ({
+    dateKey,
+    formattedDate,
+    dayName,
+    employeeName,
+    checkIn,
+    checkOut,
+    workingHrs,
+    reason,
+    record
+  }) => {
+    const recId = record?.id || null;
+    const cached = recId ? photoCacheByRecId[recId] : null;
+    const initialIn = record?.photoUrl || cached?.photoUrl || null;
+    const initialOut = record?.outPhotoUrl || cached?.outPhotoUrl || null;
+    const hasCheckOut = !!(record?.checkOut || (checkOut && checkOut !== '--'));
+    const needsFetch = !!(
+      recId &&
+      !cached?.expired &&
+      (!cached || (hasCheckOut && !initialOut && !cached?.outChecked))
+    );
+
+    setSelectedRowModal({
+      dateKey,
+      formattedDate,
+      dayName,
+      employeeName: employeeName || record?.name || 'Employee',
+      checkIn: checkIn || record?.checkIn || '--',
+      checkOut: checkOut || record?.checkOut || '--',
+      workingHrs: workingHrs || record?.totalWorkingHrs || '--',
+      reason: reason || '',
+      location: record?.location || record?.destination || '',
+      outLocation: record?.outLocation || '',
+      recId,
+      photoUrl: initialIn,
+      outPhotoUrl: initialOut,
+      photoLoading: needsFetch,
+      photoExpired: !!cached?.expired
+    });
+
+    if (needsFetch) {
+      try {
+        const res = await api.get(`/attendance/${encodeURIComponent(recId)}/photo`, { fresh: true });
+        if (res) {
+          setPhotoCacheByRecId(prev => ({ ...prev, [recId]: { ...res, outChecked: hasCheckOut } }));
+          setSelectedRowModal(prev => (prev && prev.recId === recId ? {
+            ...prev,
+            photoUrl: res.photoUrl || null,
+            outPhotoUrl: res.outPhotoUrl || null,
+            photoLoading: false,
+            photoExpired: !!res.expired
+          } : prev));
         }
+      } catch (err) {
+        console.error('Failed to load attendance photos:', err);
+        setSelectedRowModal(prev => (prev && prev.recId === recId ? { ...prev, photoLoading: false } : prev));
       }
-    } catch (err) {
-      console.error('Failed to load selfie photo:', err);
-    } finally {
-      setLoadingPhotoId(null);
     }
-  }, [photoCacheByRecId, alert]);
+  }, [photoCacheByRecId]);
 
   // Determine current user identity
   const currentUserName = (user?.fullName || user?.firstName || user?.name || '').trim();
@@ -599,18 +726,34 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     });
   }, [attendance, user, currentUserEmpId, currentUserName, todayKey]);
 
-  // Lazily fetch today's 1 selfie thumbnail pair if user punched in today
+  // Auto-select Punch In or Punch Out tab on mobile based on current shift state
   useEffect(() => {
-    if (todayRecord?.id && !todayRecord.photoUrl && !photoCacheByRecId[todayRecord.id]) {
-      api.get(`/attendance/${encodeURIComponent(todayRecord.id)}/photo`)
+    const stage = !todayRecord ? 'none' : (todayRecord.checkOut ? 'out' : 'in');
+    if (lastPunchStageRef.current !== stage) {
+      lastPunchStageRef.current = stage;
+      setMobilePunchTab(stage === 'none' ? 'in' : 'out');
+    }
+  }, [todayRecord]);
+
+  // Lazily fetch today's 1 selfie thumbnail pair if user punched in/out today
+  useEffect(() => {
+    if (!todayRecord?.id || todayRecord.photoUrl) return;
+    const cached = photoCacheByRecId[todayRecord.id];
+    const needInitial = !cached;
+    const needOut = !!(todayRecord.checkOut && !cached?.outPhotoUrl && !cached?.expired && !cached?.outChecked);
+    if (needInitial || needOut) {
+      api.get(`/attendance/${encodeURIComponent(todayRecord.id)}/photo`, { fresh: true })
         .then(res => {
           if (res) {
-            setPhotoCacheByRecId(prev => ({ ...prev, [todayRecord.id]: res }));
+            setPhotoCacheByRecId(prev => ({
+              ...prev,
+              [todayRecord.id]: { ...res, outChecked: !!todayRecord.checkOut }
+            }));
           }
         })
         .catch(() => {});
     }
-  }, [todayRecord?.id, todayRecord?.photoUrl, photoCacheByRecId]);
+  }, [todayRecord?.id, todayRecord?.photoUrl, todayRecord?.checkOut, photoCacheByRecId]);
 
   // Automatically track live GPS location whenever user is on Punch tab (for both Punch In & Punch Out)
   useEffect(() => {
@@ -715,6 +858,16 @@ export default function Attendance({ user, isActive = true, navRequest }) {
         outLocation: liveLoc.address,
         outPhotoUrl: selfiePhoto
       });
+      setPhotoCacheByRecId(prev => ({
+        ...prev,
+        [todayRecord.id]: {
+          ...(prev[todayRecord.id] || {}),
+          id: todayRecord.id,
+          outPhotoUrl: selfiePhoto,
+          outChecked: true,
+          expired: false
+        }
+      }));
       alert(`Evening Punch Out successful at ${timeStr}! Shift completed. Total logged: ${formatted}`, 'success', 'Shift Completed');
       setSelfiePhoto(null);
       fetchAttendance();
@@ -770,6 +923,13 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     });
   }, [attendance, isAdmin, selectedUserFilter, adminFilterOptions, user, currentUserEmpId, currentUserName]);
 
+  const selectedTargetUser = useMemo(() => {
+    if (!isAdmin) return user;
+    if (selectedUserFilter === 'ALL') return null;
+    const opt = adminFilterOptions.find(o => o.value === selectedUserFilter);
+    return opt?.userObj || null;
+  }, [isAdmin, selectedUserFilter, adminFilterOptions, user]);
+
   // ── WEEKLY REPORT CALCULATIONS ──
   const weeklyData = useMemo(() => {
     const today = new Date();
@@ -798,14 +958,22 @@ export default function Attendance({ user, isActive = true, navRequest }) {
       let dayWorkingHrs = '--';
       let dayCheckIn = '--';
       let dayCheckOut = '--';
-      let dayStatus = 'Absent';
+      let dayReason = getAttendanceReason({
+        dateKey,
+        record: recordsForDay[0] || null,
+        userObj: selectedTargetUser,
+        holidaysList: allHolidays,
+        leavesList: leaves,
+        todayKey
+      });
 
       if (recordsForDay.length > 0) {
         const first = recordsForDay[0];
         dayCheckIn = first.checkIn || '--';
         dayCheckOut = first.checkOut || '--';
-        dayStatus = first.checkOut ? 'Completed' : (first.checkIn ? 'Present' : (first.status || 'Present'));
-        daysPresentCount += 1;
+        if (first.checkIn && (first.checkOut || dateKey === todayKey)) {
+          daysPresentCount += 1;
+        }
 
         for (const rec of recordsForDay) {
           if (rec.checkIn && rec.checkOut) {
@@ -820,6 +988,30 @@ export default function Attendance({ user, isActive = true, navRequest }) {
         }
       }
 
+      // When admin views All Employees, also collect applied leaves for employees who did not punch that day
+      const leaveEntries = [];
+      if (isAdmin && selectedUserFilter === 'ALL') {
+        const seenLeaveUsers = new Set();
+        for (const l of leaves) {
+          const st = (l.status || '').trim().toLowerCase();
+          if (st === 'rejected' || st === 'cancelled') continue;
+          const startKey = toDateKey(l.startDate);
+          const endKey = toDateKey(l.endDate || l.startDate);
+          if (!startKey || !endKey || dateKey < startKey || dateKey > endKey) continue;
+          const key = (l.userId || l.userEmail || l.userName || '').toLowerCase();
+          if (!key || seenLeaveUsers.has(key)) continue;
+          const matchedPunch = recordsForDay.some(r => matchesLeaveUser(l, { id: r.empId, email: '', fullName: r.name }));
+          if (!matchedPunch) {
+            seenLeaveUsers.add(key);
+            leaveEntries.push({
+              id: `leave_${l.id}_${dateKey}`,
+              name: l.userName || 'Employee',
+              leaveType: l.leaveType || 'Leave'
+            });
+          }
+        }
+      }
+
       days.push({
         date: d,
         dateKey,
@@ -828,8 +1020,10 @@ export default function Attendance({ user, isActive = true, navRequest }) {
         checkIn: dayCheckIn,
         checkOut: dayCheckOut,
         workingHrs: dayWorkingHrs,
-        status: dayStatus,
-        records: recordsForDay
+        status: dayReason,
+        reason: dayReason,
+        records: recordsForDay,
+        leaveEntries
       });
     }
 
@@ -844,12 +1038,16 @@ export default function Attendance({ user, isActive = true, navRequest }) {
       daysPresentCount,
       avgHoursPerDay
     };
-  }, [baseUserAttendance, currentWeekOffset]);
+  }, [baseUserAttendance, currentWeekOffset, selectedTargetUser, allHolidays, leaves, todayKey, isAdmin, selectedUserFilter]);
 
-  // ── MONTHLY REPORT CALCULATIONS ──
+  // ── MONTHLY REPORT CALCULATIONS (logs every day of the month) ──
   const monthlyData = useMemo(() => {
     const firstDay = new Date(selectedYear, selectedMonth, 1);
     const lastDay = new Date(selectedYear, selectedMonth + 1, 0);
+    const now = new Date();
+    const isCurrentMonth = selectedYear === now.getFullYear() && selectedMonth === now.getMonth();
+    const isFutureMonth = selectedYear > now.getFullYear() || (selectedYear === now.getFullYear() && selectedMonth > now.getMonth());
+    const endDay = isCurrentMonth ? now.getDate() : lastDay.getDate();
 
     const monthRecords = baseUserAttendance.filter(a => {
       if (!a.date) return false;
@@ -858,112 +1056,321 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     });
 
     let totalMinutes = 0;
-    const daysMap = new Map();
+    const presentDaysSet = new Set();
 
     monthRecords.forEach(rec => {
       const k = toDateKey(rec.date);
-      if (!daysMap.has(k)) {
-        daysMap.set(k, []);
+      if (rec.checkIn && (rec.checkOut || k === todayKey)) {
+        presentDaysSet.add(k);
       }
-      daysMap.get(k).push(rec);
-
       if (rec.checkIn && rec.checkOut) {
         const { decimal } = computeHours(rec.checkIn, rec.checkOut);
         totalMinutes += decimal * 60;
       }
     });
 
-    const totalWorkingDays = daysMap.size;
+    const totalWorkingDays = presentDaysSet.size;
     const totalHoursDecimal = parseFloat((totalMinutes / 60).toFixed(1));
     const avgHoursPerDay = totalWorkingDays > 0 ? (totalHoursDecimal / totalWorkingDays).toFixed(1) : '0';
 
-    // Standard expected working days in month (excluding weekends)
+    // Expected working days in month (accounting for holidays and weekend working-day overrides)
     let expectedWorkDays = 0;
     for (let day = 1; day <= lastDay.getDate(); day++) {
       const d = new Date(selectedYear, selectedMonth, day);
-      if (d.getDay() !== 0 && d.getDay() !== 6) expectedWorkDays++;
+      const dk = toDateKey(d);
+      const hol = getHolidayForDate(dk, allHolidays);
+      if (hol && hol.isWorkingDay) {
+        expectedWorkDays++;
+      } else if (hol && hol.isLeave !== false) {
+        continue;
+      } else if (d.getDay() !== 0 && d.getDay() !== 6) {
+        expectedWorkDays++;
+      }
     }
 
-    // Sort month records descending
-    monthRecords.sort((a, b) => new Date(b.date) - new Date(a.date));
+    // Generate daily log rows across every day of the month (descending so latest date is first)
+    const rows = [];
+    for (let day = endDay; day >= 1; day--) {
+      const dObj = new Date(selectedYear, selectedMonth, day);
+      const dateKey = toDateKey(dObj);
+      const formattedDate = dObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      const dayName = dObj.toLocaleDateString('en-US', { weekday: 'short' });
+      const recs = monthRecords.filter(r => toDateKey(r.date) === dateKey);
+
+      if (isAdmin && selectedUserFilter === 'ALL') {
+        for (const rec of recs) {
+          const matchedUser = usersList.find(u => matchesUserRecord(rec, u)) || { id: rec.empId, fullName: rec.name };
+          const reason = getAttendanceReason({
+            dateKey,
+            record: rec,
+            userObj: matchedUser,
+            holidaysList: allHolidays,
+            leavesList: leaves,
+            todayKey
+          });
+          const workingHrs = (rec.totalWorkingHrs && rec.totalWorkingHrs !== '--')
+            ? rec.totalWorkingHrs
+            : (rec.checkIn && rec.checkOut ? computeHours(rec.checkIn, rec.checkOut).formatted : '--');
+          rows.push({
+            id: rec.id,
+            dateKey,
+            formattedDate,
+            dayName,
+            employeeName: rec.name || 'Employee',
+            shortEmpId: formatShortEmpId(rec.empId),
+            checkIn: rec.checkIn || '--',
+            checkOut: rec.checkOut || '--',
+            workingHrs,
+            reason,
+            location: rec.location || rec.destination || 'Office',
+            outLocation: rec.outLocation || '',
+            record: rec
+          });
+        }
+
+        if (!isFutureMonth) {
+          const holiday = getHolidayForDate(dateKey, allHolidays);
+          const isHol = !!(holiday && holiday.isLeave !== false && !holiday.isWorkingDay);
+          const isWknd = isWeekend(dObj) && !(holiday && holiday.isWorkingDay);
+          let addedLeaveOrAbsence = false;
+
+          for (const u of usersList) {
+            const punched = recs.some(r => matchesUserRecord(r, u));
+            if (punched) continue;
+            const uName = u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.name || 'Employee';
+            const uReason = getAttendanceReason({
+              dateKey,
+              record: null,
+              userObj: u,
+              holidaysList: allHolidays,
+              leavesList: leaves,
+              todayKey
+            });
+            if (isHol || isWknd) {
+              // If user explicitly applied leave on a non-working day, show it; otherwise summarize once
+              const leave = getLeaveForUserOnDate(dateKey, leaves, u);
+              if (leave && leave.leaveType) {
+                addedLeaveOrAbsence = true;
+                rows.push({
+                  id: `day_${dateKey}_${u.id}`,
+                  dateKey,
+                  formattedDate,
+                  dayName,
+                  employeeName: uName,
+                  shortEmpId: formatShortEmpId(u.empId),
+                  checkIn: '--',
+                  checkOut: '--',
+                  workingHrs: '--',
+                  reason: leave.leaveType,
+                  location: '--',
+                  outLocation: '',
+                  record: null
+                });
+              }
+            } else {
+              addedLeaveOrAbsence = true;
+              rows.push({
+                id: `day_${dateKey}_${u.id}`,
+                dateKey,
+                formattedDate,
+                dayName,
+                employeeName: uName,
+                shortEmpId: formatShortEmpId(u.empId),
+                checkIn: '--',
+                checkOut: '--',
+                workingHrs: '--',
+                reason: uReason,
+                location: '--',
+                outLocation: '',
+                record: null
+              });
+            }
+          }
+
+          if (recs.length === 0 && !addedLeaveOrAbsence) {
+            const dayReason = getAttendanceReason({
+              dateKey,
+              record: null,
+              userObj: null,
+              holidaysList: allHolidays,
+              leavesList: leaves,
+              todayKey
+            });
+            rows.push({
+              id: `day_${dateKey}_summary`,
+              dateKey,
+              formattedDate,
+              dayName,
+              employeeName: '--',
+              shortEmpId: '',
+              checkIn: '--',
+              checkOut: '--',
+              workingHrs: '--',
+              reason: dayReason,
+              location: '--',
+              outLocation: '',
+              record: null
+            });
+          }
+        }
+      } else {
+        const targetUser = selectedTargetUser || user;
+        const targetName = targetUser?.fullName || `${targetUser?.firstName || ''} ${targetUser?.lastName || ''}`.trim() || currentUserName || 'Employee';
+        const targetShortId = formatShortEmpId(targetUser?.empId);
+
+        if (recs.length > 0) {
+          for (const rec of recs) {
+            const reason = getAttendanceReason({
+              dateKey,
+              record: rec,
+              userObj: targetUser,
+              holidaysList: allHolidays,
+              leavesList: leaves,
+              todayKey
+            });
+            const workingHrs = (rec.totalWorkingHrs && rec.totalWorkingHrs !== '--')
+              ? rec.totalWorkingHrs
+              : (rec.checkIn && rec.checkOut ? computeHours(rec.checkIn, rec.checkOut).formatted : '--');
+            rows.push({
+              id: rec.id,
+              dateKey,
+              formattedDate,
+              dayName,
+              employeeName: rec.name || targetName,
+              shortEmpId: formatShortEmpId(rec.empId) || targetShortId,
+              checkIn: rec.checkIn || '--',
+              checkOut: rec.checkOut || '--',
+              workingHrs,
+              reason,
+              location: rec.location || rec.destination || 'Office',
+              outLocation: rec.outLocation || '',
+              record: rec
+            });
+          }
+        } else {
+          const reason = getAttendanceReason({
+            dateKey,
+            record: null,
+            userObj: targetUser,
+            holidaysList: allHolidays,
+            leavesList: leaves,
+            todayKey
+          });
+          rows.push({
+            id: `day_${dateKey}`,
+            dateKey,
+            formattedDate,
+            dayName,
+            employeeName: targetName,
+            shortEmpId: targetShortId,
+            checkIn: '--',
+            checkOut: '--',
+            workingHrs: '--',
+            reason,
+            location: '--',
+            outLocation: '',
+            record: null
+          });
+        }
+      }
+    }
 
     return {
       monthName: firstDay.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
       records: monthRecords,
+      rows,
       totalWorkingDays,
       expectedWorkDays,
       totalHoursDecimal,
-      avgHoursPerDay
+      avgHoursPerDay,
+      completedShifts: monthRecords.filter(r => r.checkIn && r.checkOut).length
     };
-  }, [baseUserAttendance, selectedMonth, selectedYear]);
-
-  // ── HISTORY FILTERED RECORDS ──
-  const historyRecords = useMemo(() => {
-    let list = [...baseUserAttendance];
-    if (historyDateFilter === 'THIS_WEEK') {
-      const now = new Date();
-      const monday = new Date(now);
-      const diff = (now.getDay() === 0 ? -6 : 1) - now.getDay();
-      monday.setDate(now.getDate() + diff);
-      monday.setHours(0, 0, 0, 0);
-      list = list.filter(a => new Date(a.date) >= monday);
-    } else if (historyDateFilter === 'THIS_MONTH') {
-      const now = new Date();
-      list = list.filter(a => {
-        const d = new Date(a.date);
-        return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-      });
-    }
-
-    if (historySearchQuery.trim()) {
-      const q = historySearchQuery.trim().toLowerCase();
-      list = list.filter(a =>
-        (a.name || '').toLowerCase().includes(q) ||
-        (a.empId || '').toLowerCase().includes(q) ||
-        (a.status || '').toLowerCase().includes(q) ||
-        (a.destination || '').toLowerCase().includes(q) ||
-        (a.location || '').toLowerCase().includes(q) ||
-        (a.outLocation || '').toLowerCase().includes(q)
-      );
-    }
-
-    list.sort((a, b) => new Date(b.date) - new Date(a.date));
-    return list;
-  }, [baseUserAttendance, historyDateFilter, historySearchQuery]);
+  }, [baseUserAttendance, selectedMonth, selectedYear, todayKey, isAdmin, selectedUserFilter, usersList, allHolidays, leaves, selectedTargetUser, user, currentUserName]);
 
   // ── EXPORT TO EXCEL (.xlsx) ──
   const handleExportCSV = () => {
-    const dataToExport = activeSubTab === 'monthly' ? monthlyData.records : historyRecords;
-    if (dataToExport.length === 0) {
+    const headers = [
+      'Date', 'Day', 'Employee Name', 'Employee ID',
+      'Check In', 'Check Out', 'Working Hours', 'Reason',
+      'Punch In Location', 'Punch Out Location'
+    ];
+    let rowsToExport = [];
+
+    if (activeSubTab === 'monthly') {
+      rowsToExport = monthlyData.rows.map(r => [
+        r.formattedDate,
+        r.dayName,
+        r.employeeName,
+        r.shortEmpId || '',
+        r.checkIn,
+        r.checkOut,
+        r.workingHrs,
+        r.reason || '--',
+        r.location !== '--' ? r.location : '',
+        r.outLocation || ''
+      ]);
+    } else {
+      rowsToExport = weeklyData.days.flatMap(d => {
+        if (isAdmin && selectedUserFilter === 'ALL' && (d.records.length > 0 || d.leaveEntries?.length > 0)) {
+          const punchRows = d.records.map(rec => {
+            const matchedUser = usersList.find(u => matchesUserRecord(rec, u)) || { id: rec.empId, fullName: rec.name };
+            const reason = getAttendanceReason({
+              dateKey: d.dateKey,
+              record: rec,
+              userObj: matchedUser,
+              holidaysList: allHolidays,
+              leavesList: leaves,
+              todayKey
+            });
+            const hrs = (rec.totalWorkingHrs && rec.totalWorkingHrs !== '--')
+              ? rec.totalWorkingHrs
+              : (rec.checkIn && rec.checkOut ? computeHours(rec.checkIn, rec.checkOut).formatted : '--');
+            return [
+              d.formattedDate,
+              d.dayName,
+              rec.name || 'Employee',
+              formatShortEmpId(rec.empId),
+              rec.checkIn || '--',
+              rec.checkOut || '--',
+              hrs,
+              reason || '--',
+              rec.location || rec.destination || 'Office',
+              rec.outLocation || ''
+            ];
+          });
+          const leaveRows = (d.leaveEntries || []).map(le => [
+            d.formattedDate,
+            d.dayName,
+            le.name,
+            '',
+            '--','--', '--',
+            le.leaveType,
+            '', ''
+          ]);
+          return [...punchRows, ...leaveRows];
+        }
+        const firstRec = d.records[0] || null;
+        return [[
+          d.formattedDate,
+          d.dayName,
+          firstRec?.name || selectedTargetUser?.fullName || currentUserName || 'Employee',
+          formatShortEmpId(firstRec?.empId),
+          d.checkIn,
+          d.checkOut,
+          d.workingHrs,
+          d.reason || '--',
+          firstRec ? (firstRec.location || firstRec.destination || 'Office') : '',
+          firstRec?.outLocation || ''
+        ]];
+      });
+    }
+
+    if (rowsToExport.length === 0) {
       alert('No attendance data available to export.', 'info');
       return;
     }
 
-    const headers = [
-      'Date', 'Employee Name', 'Employee ID', 'Role',
-      'Check In', 'Check Out', 'Total Working Hours', 'Status',
-      'Punch In Location', 'Punch Out Location'
-    ];
-    const rows = dataToExport.map(r => {
-      const key = toDateKey(r.date);
-      const formattedDate = key
-        ? new Date(`${key}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-')
-        : '--';
-      return [
-        formattedDate,
-        r.name || '',
-        r.empId || '',
-        r.role || '',
-        r.checkIn || '--',
-        r.checkOut || '--',
-        r.totalWorkingHrs || '--',
-        r.status || 'Present',
-        r.location || r.destination || '',
-        r.outLocation || ''
-      ];
-    });
-
-    exportToXlsx(`Attendance_Report_${toDateKey(new Date())}.xlsx`, 'Attendance Report', headers, rows);
+    exportToXlsx(`Attendance_Report_${toDateKey(new Date())}.xlsx`, 'Attendance Report', headers, rowsToExport);
   };
 
   exportCsvRef.current = handleExportCSV;
@@ -972,7 +1379,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     if (!navRequest || !navRequest.seq || navRequest.seq === lastNavSeqRef.current) return;
     lastNavSeqRef.current = navRequest.seq;
     if (navRequest.subTab) {
-      setActiveSubTab(navRequest.subTab);
+      setActiveSubTab(navRequest.subTab === 'history' ? 'monthly' : navRequest.subTab);
     }
     if (navRequest.action === 'export') {
       setTimeout(() => {
@@ -1096,6 +1503,130 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     </div>
   );
 
+  // Shared Mobile Day Cards renderer (Weekly & Monthly reports without horizontal swipe)
+  const renderMobileDayCards = (rowsList, showEmp, inLabel = 'Punch In', outLabel = 'Punch Out') => (
+    <div className="att-mobile-cards">
+      {rowsList.map(r => {
+        const isToday = r.dateKey === todayKey;
+        return (
+          <div
+            key={`mob-${r.id}`}
+            className={`att-mobile-day-card ${isToday ? 'today-card' : ''}`}
+            onClick={() => openAttendanceRowModal({
+              dateKey: r.dateKey,
+              formattedDate: r.formattedDate,
+              dayName: r.dayName,
+              employeeName: r.employeeName,
+              checkIn: r.checkIn,
+              checkOut: r.checkOut,
+              workingHrs: r.workingHrs,
+              reason: r.reason,
+              record: r.record
+            })}
+          >
+            <div className="att-mobile-card-top">
+              <div className="att-mobile-date-group">
+                <strong>{r.formattedDate}</strong>
+                <span className="att-mobile-day-pill">{r.dayName}</span>
+                {isToday && <span className="today-badge">TODAY</span>}
+              </div>
+              {r.reason ? (
+                <span className={`status-pill ${getReasonClass(r.reason)}`}>{r.reason}</span>
+              ) : (
+                <span className="att-mobile-reason-empty">--</span>
+              )}
+            </div>
+            {showEmp && r.employeeName && r.employeeName !== '--' && (
+              <div className="att-mobile-emp-row">
+                <span>{r.employeeName}</span>
+                {r.shortEmpId && <span className="emp-id-sub">{r.shortEmpId}</span>}
+              </div>
+            )}
+            <div className="att-mobile-metrics-row">
+              <div className="att-mobile-metric">
+                <span>{inLabel}</span>
+                <strong className={r.checkIn !== '--' ? 'has-val' : ''}>{r.checkIn}</strong>
+              </div>
+              <div className="att-mobile-metric">
+                <span>{outLabel}</span>
+                <strong className={r.checkOut !== '--' ? 'has-val' : ''}>{r.checkOut}</strong>
+              </div>
+              <div className="att-mobile-metric">
+                <span>Working Hrs</span>
+                <strong className="hours-highlight">{r.workingHrs}</strong>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  // Shared Face Verification & Selfie Card (used by both Punch In and Punch Out cards)
+  const renderFaceVerificationCard = (headingTitle, readySubtext) => (
+    <div className="crm-face-verify-card">
+      <div className="crm-face-header">
+        <div className="crm-face-title">
+          <span>📷</span>
+          <span>{headingTitle}</span>
+        </div>
+        <span className={`crm-face-badge ${selfiePhoto ? 'verified' : 'pending'}`}>
+          {selfiePhoto ? '✓ Face Verified' : 'Selfie Required'}
+        </span>
+      </div>
+
+      {isCameraActive ? (
+        <div className="digi-camera-viewfinder-box">
+          <button
+            type="button"
+            className="digi-camera-close-x"
+            onClick={stopCamera}
+            title="Close Camera"
+          >
+            ✕
+          </button>
+          <video ref={videoRef} autoPlay playsInline muted className="digi-video-element" />
+          <canvas ref={canvasRef} style={{ display: 'none' }} />
+
+          <div className={`face-guide-frame ${isFaceMatched ? 'green' : 'red'}`}>
+            <div className={`face-guide-text ${isFaceMatched ? 'green' : 'red'}`}>
+              {faceGuideMessage}
+            </div>
+          </div>
+
+          {isFlashing && <div className="viewfinder-flash"></div>}
+        </div>
+      ) : selfiePhoto ? (
+        <div className="crm-selfie-preview-row">
+          <img src={selfiePhoto} alt="Selfie preview" className="crm-selfie-thumb" />
+          <div className="crm-selfie-info">
+            <div className="crm-selfie-status">✓ Face Matched & Verified</div>
+            <div className="crm-selfie-subtext">{readySubtext}</div>
+          </div>
+          <button type="button" className="crm-retake-btn" onClick={startCamera}>
+            ↺ Retake
+          </button>
+        </div>
+      ) : (
+        <div className="digi-camera-trigger-area">
+          <button
+            type="button"
+            className="digi-camera-round-btn"
+            onClick={startCamera}
+            title="Touch camera icon to take selfie"
+          >
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+          </button>
+          <span className="digi-camera-hint-text">Touch camera icon to take selfie</span>
+          {cameraError && <div className="crm-cam-error">{cameraError}</div>}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="attendance-module-root">
       {/* ── TOP HEADER / SUB-NAV TABS ── */}
@@ -1134,16 +1665,6 @@ export default function Attendance({ user, isActive = true, navRequest }) {
               </svg>
               Monthly Report
             </button>
-            <button
-              className={`attendance-tab-pill ${activeSubTab === 'history' ? 'active' : ''}`}
-              onClick={() => setActiveSubTab('history')}
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="21 8 21 21 3 21 3 8"></polyline>
-                <rect x="1" y="3" width="22" height="5"></rect>
-              </svg>
-              All Logs
-            </button>
           </div>
 
           <div className="attendance-action-buttons">
@@ -1161,7 +1682,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
         </div>
       </div>
 
-      {/* ── MOBILE COMPACT SUB-VIEW BAR (for Reports / Logs / Manual from More menu) ── */}
+      {/* ── MOBILE COMPACT SUB-VIEW BAR (for Reports / Manual from More menu) ── */}
       {activeSubTab !== 'punch' && (
         <div className="attendance-mobile-subbar">
           <button type="button" className="attendance-mobile-back-btn" onClick={() => setActiveSubTab('punch')}>
@@ -1172,11 +1693,9 @@ export default function Attendance({ user, isActive = true, navRequest }) {
               ? 'Weekly Report'
               : activeSubTab === 'monthly'
                 ? 'Monthly Report'
-                : activeSubTab === 'history'
-                  ? 'All Logs'
-                  : 'Manual Entry'}
+                : 'Manual Entry'}
           </span>
-          {(activeSubTab === 'weekly' || activeSubTab === 'monthly' || activeSubTab === 'history') && (
+          {isAdmin && (activeSubTab === 'weekly' || activeSubTab === 'monthly') && (
             <button type="button" className="attendance-mobile-export-btn" onClick={handleExportCSV}>
               Export Excel
             </button>
@@ -1208,330 +1727,180 @@ export default function Attendance({ user, isActive = true, navRequest }) {
               <div className="clock-time-display">
                 {currentTime.toLocaleTimeString('en-US', { hour12: false })}
               </div>
+              {todayRecord?.checkOut && (
+                <div className="clock-hours-pill">
+                  <span>Today's Working Hours:</span>
+                  <strong>{todayRecord.totalWorkingHrs || '--'}</strong>
+                </div>
+              )}
             </div>
 
-            {/* Punch Action Body */}
+            {/* Punch Action Body: Separate Punch In & Punch Out Cards */}
             <div className="punch-action-body">
-              {/* STATE 1: NOT PUNCHED TODAY (Morning Punch In) */}
-              {!todayRecord && (
-                <div className="punch-state-box">
-                  {renderLiveLocationCard('Live Punch In Location')}
+              {(() => {
+                const cachedTodayPhotos = todayRecord?.id ? (photoCacheByRecId[todayRecord.id] || {}) : {};
+                const todayInPhoto = todayRecord?.photoUrl || cachedTodayPhotos.photoUrl || null;
+                const todayOutPhoto = todayRecord?.outPhotoUrl || cachedTodayPhotos.outPhotoUrl || null;
+                const isPunchedIn = !!todayRecord;
+                const isPunchedOut = !!(todayRecord && todayRecord.checkOut);
 
-                  {/* Face Verification & Selfie Section */}
-                  <div className="crm-face-verify-card">
-                    <div className="crm-face-header">
-                      <div className="crm-face-title">
-                        <span>📷</span>
-                        <span>Face Verification</span>
-                      </div>
-                      <span className={`crm-face-badge ${selfiePhoto ? 'verified' : 'pending'}`}>
-                        {selfiePhoto ? '✓ Face Verified' : 'Selfie Required'}
-                      </span>
+                return (
+                  <>
+                    {/* Mobile-only separate Punch In / Punch Out tabs */}
+                    <div className="punch-mobile-tabs" role="tablist" aria-label="Punch actions">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mobilePunchTab === 'in'}
+                        className={`punch-mobile-tab ${mobilePunchTab === 'in' ? 'active' : ''}`}
+                        onClick={() => setMobilePunchTab('in')}
+                      >
+                        <span className="punch-panel-dot in"></span>
+                        <span>Punch In</span>
+                        {isPunchedIn && <span className="punch-tab-check">✓</span>}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mobilePunchTab === 'out'}
+                        className={`punch-mobile-tab ${mobilePunchTab === 'out' ? 'active' : ''}`}
+                        onClick={() => setMobilePunchTab('out')}
+                      >
+                        <span className="punch-panel-dot out"></span>
+                        <span>Punch Out</span>
+                        {isPunchedOut && <span className="punch-tab-check">✓</span>}
+                      </button>
                     </div>
 
-                    {/* Camera Active with Face Guide Frame: RED until matched -> GREEN -> AUTO SNAP */}
-                    {isCameraActive ? (
-                      <div className="digi-camera-viewfinder-box">
-                        <button
-                          type="button"
-                          className="digi-camera-close-x"
-                          onClick={stopCamera}
-                          title="Close Camera"
-                        >
-                          ✕
-                        </button>
-                        <video ref={videoRef} autoPlay playsInline muted className="digi-video-element" />
-                        <canvas ref={canvasRef} style={{ display: 'none' }} />
+                    <div className="punch-split-grid">
+                      {/* CARD 1: MORNING PUNCH IN */}
+                      <div className={`punch-panel-card ${isPunchedIn ? 'done' : 'active-in'} ${mobilePunchTab !== 'in' ? 'mobile-tab-hidden' : ''}`}>
+                      <div className="punch-panel-header">
+                        <div className="punch-panel-title-wrap">
+                          <span className="punch-panel-dot in"></span>
+                          <h3>Punch In</h3>
+                        </div>
+                        <span className={`punch-panel-badge ${isPunchedIn ? 'done' : 'ready'}`}>
+                          {isPunchedIn ? `✓ ${todayRecord.checkIn}` : 'Pending'}
+                        </span>
+                      </div>
 
-                        {/* Oval/Circle Face Guide Frame: Red when face not set, Green when correctly matched */}
-                        <div className={`face-guide-frame ${isFaceMatched ? 'green' : 'red'}`}>
-                          <div className={`face-guide-text ${isFaceMatched ? 'green' : 'red'}`}>
-                            {faceGuideMessage}
+                      {!isPunchedIn ? (
+                        <div className="punch-state-box">
+                          {renderLiveLocationCard('Live Punch In Location')}
+                          {renderFaceVerificationCard('Face Verification', 'Ready to punch in')}
+                          <button
+                            className="btn-huge-punch-in"
+                            onClick={handlePunchIn}
+                            disabled={isSaving}
+                          >
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+                              <line x1="7" y1="17" x2="17" y2="7"></line>
+                              <polyline points="7 7 17 7 17 17"></polyline>
+                            </svg>
+                            <span>{isSaving ? 'Logging Punch In...' : 'Punch In (Start Shift)'}</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="punch-recorded-summary">
+                          <div className="punch-recorded-time-row">
+                            <span className="punch-recorded-label">Recorded Check-In</span>
+                            <strong className="punch-recorded-time">{todayRecord.checkIn}</strong>
                           </div>
-                        </div>
-
-                        {isFlashing && <div className="viewfinder-flash"></div>}
-                      </div>
-                    ) : selfiePhoto ? (
-                      /* Selfie Captured Success Preview */
-                      <div className="crm-selfie-preview-row">
-                        <img src={selfiePhoto} alt="Selfie preview" className="crm-selfie-thumb" />
-                        <div className="crm-selfie-info">
-                          <div className="crm-selfie-status">✓ Face Matched & Verified</div>
-                          <div className="crm-selfie-subtext">Ready to punch in</div>
-                        </div>
-                        <button
-                          type="button"
-                          className="crm-retake-btn"
-                          onClick={startCamera}
-                        >
-                          ↺ Retake
-                        </button>
-                      </div>
-                    ) : (
-                      /* DigiSME Touch Camera Flow */
-                      <div className="digi-camera-trigger-area">
-                        <button
-                          type="button"
-                          className="digi-camera-round-btn"
-                          onClick={startCamera}
-                          title="Touch camera icon to take selfie"
-                        >
-                          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-                            <circle cx="12" cy="13" r="4"></circle>
-                          </svg>
-                        </button>
-                        <span className="digi-camera-hint-text">Touch camera icon to take selfie</span>
-                        {cameraError && <div className="crm-cam-error">{cameraError}</div>}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Big Blue Punch In Button */}
-                  <button
-                    className="btn-huge-punch-in"
-                    onClick={handlePunchIn}
-                    disabled={isSaving}
-                  >
-                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <line x1="7" y1="17" x2="17" y2="7"></line>
-                      <polyline points="7 7 17 7 17 17"></polyline>
-                    </svg>
-                    <span>{isSaving ? 'Logging Punch In...' : 'Punch In (Start Shift)'}</span>
-                  </button>
-                </div>
-              )}
-
-              {/* STATE 2: PUNCHED IN / SHIFT ACTIVE */}
-              {todayRecord && !todayRecord.checkOut && (
-                <div className="punch-state-box">
-                  <div className="shift-active-indicator">
-                    <span className="pulse-green-circle"></span>
-                    <div>
-                      <div className="shift-active-title">Shift Active • Punched In at {todayRecord.checkIn}</div>
-                      <div className="shift-in-time">
-                        📍 Punch In: {todayRecord.location || '--'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {renderLiveLocationCard('Live Punch Out Location')}
-
-                  <p className="punch-out-instruction">
-                    Ready to conclude your workday? Take a selfie to verify and punch out.
-                  </p>
-
-                  {/* Face Verification for Punch Out */}
-                  <div className="crm-face-verify-card">
-                    <div className="crm-face-header">
-                      <div className="crm-face-title">
-                        <span>📷</span>
-                        <span>Punch Out Face Verification</span>
-                      </div>
-                      <span className={`crm-face-badge ${selfiePhoto ? 'verified' : 'pending'}`}>
-                        {selfiePhoto ? '✓ Face Verified' : 'Selfie Required'}
-                      </span>
-                    </div>
-
-                    {/* Face Verification for Punch Out: RED circle until matched -> GREEN -> AUTO SNAP */}
-                    {isCameraActive ? (
-                      <div className="digi-camera-viewfinder-box">
-                        <button
-                          type="button"
-                          className="digi-camera-close-x"
-                          onClick={stopCamera}
-                          title="Close Camera"
-                        >
-                          ✕
-                        </button>
-                        <video ref={videoRef} autoPlay playsInline muted className="digi-video-element" />
-                        <canvas ref={canvasRef} style={{ display: 'none' }} />
-
-                        {/* Oval/Circle Face Guide Frame */}
-                        <div className={`face-guide-frame ${isFaceMatched ? 'green' : 'red'}`}>
-                          <div className={`face-guide-text ${isFaceMatched ? 'green' : 'red'}`}>
-                            {faceGuideMessage}
-                          </div>
-                        </div>
-
-                        {isFlashing && <div className="viewfinder-flash"></div>}
-                      </div>
-                    ) : selfiePhoto ? (
-                      <div className="crm-selfie-preview-row">
-                        <img src={selfiePhoto} alt="Selfie preview" className="crm-selfie-thumb" />
-                        <div className="crm-selfie-info">
-                          <div className="crm-selfie-status">✓ Face Matched & Verified</div>
-                          <div className="crm-selfie-subtext">Ready to punch out</div>
-                        </div>
-                        <button type="button" className="crm-retake-btn" onClick={startCamera}>
-                          ↺ Retake
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="digi-camera-trigger-area">
-                        <button
-                          type="button"
-                          className="digi-camera-round-btn"
-                          onClick={startCamera}
-                          title="Touch camera icon to take selfie"
-                        >
-                          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-                            <circle cx="12" cy="13" r="4"></circle>
-                          </svg>
-                        </button>
-                        <span className="digi-camera-hint-text">Touch camera icon to take selfie</span>
-                        {cameraError && <div className="crm-cam-error">{cameraError}</div>}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Big Orange Punch Out Button */}
-                  <button
-                    className="btn-huge-punch-out"
-                    onClick={handlePunchOut}
-                    disabled={isSaving}
-                  >
-                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <line x1="17" y1="7" x2="7" y2="17"></line>
-                      <polyline points="17 17 7 17 7 7"></polyline>
-                    </svg>
-                    <span>{isSaving ? 'Logging Punch Out...' : 'Punch Out (End Shift)'}</span>
-                  </button>
-                </div>
-              )}
-
-              {/* STATE 3: SHIFT COMPLETED TODAY */}
-              {todayRecord && todayRecord.checkOut && (
-                <div className="completed-shift">
-                  <div className="shift-completed-badge">
-                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#16a34a" strokeWidth="2.5">
-                      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-                      <polyline points="22 4 12 14.01 9 11.01"></polyline>
-                    </svg>
-                    <div>
-                      <h4>Shift Completed for Today</h4>
-                      <p>Great job! Here is your shift summary:</p>
-                    </div>
-                  </div>
-
-                  <div className="completed-stats-grid">
-                    <div className="completed-stat-card">
-                      <span className="stat-name">Punch In</span>
-                      <span className="stat-val">{todayRecord.checkIn}</span>
-                    </div>
-                    <div className="completed-stat-card">
-                      <span className="stat-name">Punch Out</span>
-                      <span className="stat-val">{todayRecord.checkOut}</span>
-                    </div>
-                    <div className="completed-stat-card highlight">
-                      <span className="stat-name">Total Working Hours</span>
-                      <span className="stat-val accent">{todayRecord.totalWorkingHrs || '--'}</span>
-                    </div>
-                  </div>
-
-                  {(todayRecord.location || todayRecord.outLocation) && (
-                    <div style={{ fontSize: '0.78rem', color: '#475569', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      {todayRecord.location && <div><strong>📍 Punch In:</strong> {todayRecord.location}</div>}
-                      {todayRecord.outLocation && <div><strong>📍 Punch Out:</strong> {todayRecord.outLocation}</div>}
-                    </div>
-                  )}
-
-                  {(() => {
-                    const cachedTodayPhotos = photoCacheByRecId[todayRecord.id] || {};
-                    const todayInPhoto = todayRecord.photoUrl || cachedTodayPhotos.photoUrl;
-                    const todayOutPhoto = todayRecord.outPhotoUrl || cachedTodayPhotos.outPhotoUrl;
-                    if (!todayInPhoto && !todayOutPhoto) return null;
-                    return (
-                    <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
-                      {todayInPhoto && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <img
-                            src={todayInPhoto}
-                            alt="Check in selfie"
-                            style={{ width: '48px', height: '48px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #cbd5e1', cursor: 'pointer' }}
-                            onClick={() => setSelectedPhotoModal(todayInPhoto)}
-                          />
-                          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                            <div>In Selfie</div>
-                            <div style={{ color: '#16a34a', fontWeight: 600 }}>Verified ✓</div>
-                          </div>
-                        </div>
-                      )}
-                      {todayOutPhoto && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <img
-                            src={todayOutPhoto}
-                            alt="Check out selfie"
-                            style={{ width: '48px', height: '48px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #cbd5e1', cursor: 'pointer' }}
-                            onClick={() => setSelectedPhotoModal(todayOutPhoto)}
-                          />
-                          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                            <div>Out Selfie</div>
-                            <div style={{ color: '#16a34a', fontWeight: 600 }}>Verified ✓</div>
-                          </div>
+                          {todayRecord.location && (
+                            <div className="punch-recorded-loc">
+                              <strong>📍 Location:</strong> {todayRecord.location}
+                            </div>
+                          )}
+                          {todayInPhoto && (
+                            <div className="punch-recorded-selfie">
+                              <img
+                                src={todayInPhoto}
+                                alt="Check in selfie"
+                                onClick={() => setSelectedPhotoModal(todayInPhoto)}
+                              />
+                              <div>
+                                <div className="punch-selfie-label">Punch In Selfie</div>
+                                <div className="punch-selfie-ok">Verified ✓ (tap to zoom)</div>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
-          </div>
 
-          {/* RIGHT: TODAY & WEEKLY SUMMARY KPI METRICS */}
-          <div className="punch-sidebar-stats">
-            <div className="metric-card">
-              <div className="metric-header">
-                <span className="metric-label">Today's Status</span>
-                <span className="metric-icon-wrap" style={{ background: '#e0f2fe', color: '#0284c7' }}>
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="12 6 12 12 16 14"></polyline>
-                  </svg>
-                </span>
-              </div>
-              <div className="metric-number">
-                {todayRecord ? (todayRecord.checkOut ? 'Completed' : 'Checked In') : 'Not Punched'}
-              </div>
-              <div className="metric-subtext">
-                {todayRecord?.checkIn ? `In: ${todayRecord.checkIn}${todayRecord.checkOut ? ` • Out: ${todayRecord.checkOut}` : ''}` : 'No punch recorded today'}
-              </div>
-            </div>
+                    {/* CARD 2: EVENING PUNCH OUT */}
+                    <div className={`punch-panel-card ${isPunchedOut ? 'done' : (isPunchedIn ? 'active-out' : 'locked')} ${mobilePunchTab !== 'out' ? 'mobile-tab-hidden' : ''}`}>
+                      <div className="punch-panel-header">
+                        <div className="punch-panel-title-wrap">
+                          <span className="punch-panel-dot out"></span>
+                          <h3>Punch Out</h3>
+                        </div>
+                        <span className={`punch-panel-badge ${isPunchedOut ? 'done' : (isPunchedIn ? 'active' : 'waiting')}`}>
+                          {isPunchedOut ? `✓ ${todayRecord.checkOut}` : (isPunchedIn ? 'Shift Active' : 'Waiting for Punch In')}
+                        </span>
+                      </div>
 
-            <div className="metric-card">
-              <div className="metric-header">
-                <span className="metric-label">This Week's Total Hours</span>
-                <span className="metric-icon-wrap" style={{ background: '#fef3c7', color: '#d97706' }}>
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="12 6 12 12 16 14"></polyline>
-                  </svg>
-                </span>
-              </div>
-              <div className="metric-number">{weeklyData.totalHoursDecimal} <span style={{ fontSize: '1rem', fontWeight: 500 }}>hrs</span></div>
-              <div className="metric-subtext">
-                {weeklyData.daysPresentCount} working days logged • Avg {weeklyData.avgHoursPerDay} hrs/day
-              </div>
-            </div>
-
-            <div className="metric-card">
-              <div className="metric-header">
-                <span className="metric-label">This Month's Working Days</span>
-                <span className="metric-icon-wrap" style={{ background: '#dcfce7', color: '#16a34a' }}>
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-                    <line x1="16" y1="2" x2="16" y2="6"></line>
-                    <line x1="8" y1="2" x2="8" y2="6"></line>
-                  </svg>
-                </span>
-              </div>
-              <div className="metric-number">{monthlyData.totalWorkingDays} <span style={{ fontSize: '1rem', fontWeight: 500 }}>days</span></div>
-              <div className="metric-subtext">
-                Total {monthlyData.totalHoursDecimal} hrs logged this month
-              </div>
+                      {!isPunchedIn ? (
+                        <div className="punch-state-box" style={{ justifyContent: 'space-between', flex: 1 }}>
+                          <div className="punch-locked-notice">
+                            Complete <strong>Punch In</strong> first to unlock live GPS & selfie verification for Punch Out.
+                          </div>
+                          <button type="button" className="btn-huge-punch-out" disabled>
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+                              <line x1="17" y1="7" x2="7" y2="17"></line>
+                              <polyline points="17 17 7 17 7 7"></polyline>
+                            </svg>
+                            <span>Punch Out (End Shift)</span>
+                          </button>
+                        </div>
+                      ) : !isPunchedOut ? (
+                        <div className="punch-state-box">
+                          {renderLiveLocationCard('Live Punch Out Location')}
+                          {renderFaceVerificationCard('Punch Out Face Verification', 'Ready to punch out')}
+                          <button
+                            className="btn-huge-punch-out"
+                            onClick={handlePunchOut}
+                            disabled={isSaving}
+                          >
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+                              <line x1="17" y1="7" x2="7" y2="17"></line>
+                              <polyline points="17 17 7 17 7 7"></polyline>
+                            </svg>
+                            <span>{isSaving ? 'Logging Punch Out...' : 'Punch Out (End Shift)'}</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="punch-recorded-summary">
+                          <div className="punch-recorded-time-row">
+                            <span className="punch-recorded-label">Recorded Check-Out</span>
+                            <strong className="punch-recorded-time">{todayRecord.checkOut}</strong>
+                          </div>
+                          {(todayRecord.outLocation || todayRecord.location) && (
+                            <div className="punch-recorded-loc">
+                              <strong>📍 Location:</strong> {todayRecord.outLocation || todayRecord.location}
+                            </div>
+                          )}
+                          {todayOutPhoto && (
+                            <div className="punch-recorded-selfie">
+                              <img
+                                src={todayOutPhoto}
+                                alt="Check out selfie"
+                                onClick={() => setSelectedPhotoModal(todayOutPhoto)}
+                              />
+                              <div>
+                                <div className="punch-selfie-label">Punch Out Selfie</div>
+                                <div className="punch-selfie-ok">Verified ✓ (tap to zoom)</div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -1584,13 +1953,15 @@ export default function Attendance({ user, isActive = true, navRequest }) {
                   ))}
                 </select>
               )}
-              <button
-                className="attendance-btn-secondary attendance-desktop-export-btn"
-                onClick={handleExportCSV}
-                title="Download Excel report (.xlsx)"
-              >
-                Export Excel
-              </button>
+              {isAdmin && (
+                <button
+                  className="attendance-btn-secondary attendance-desktop-export-btn"
+                  onClick={handleExportCSV}
+                  title="Download Excel report (.xlsx)"
+                >
+                  Export Excel
+                </button>
+              )}
             </div>
           </div>
 
@@ -1599,152 +1970,168 @@ export default function Attendance({ user, isActive = true, navRequest }) {
             <div className="kpi-card">
               <div className="kpi-title">Total Hours Logged</div>
               <div className="kpi-val">{weeklyData.totalHoursDecimal} <span className="kpi-unit">Hrs</span></div>
-              <div className="kpi-meta">Standard: 40 hrs / week</div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-title">Days Present</div>
+              <div className="kpi-title">Days Logged</div>
               <div className="kpi-val">{weeklyData.daysPresentCount} <span className="kpi-unit">/ 5 days</span></div>
-              <div className="kpi-meta">{5 - weeklyData.daysPresentCount > 0 ? `${5 - weeklyData.daysPresentCount} days remaining` : 'Full week completed'}</div>
             </div>
             <div className="kpi-card">
               <div className="kpi-title">Average Hours / Day</div>
               <div className="kpi-val">{weeklyData.avgHoursPerDay} <span className="kpi-unit">Hrs/day</span></div>
-              <div className="kpi-meta">Based on attended days</div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-title">Punctuality Rate</div>
-              <div className="kpi-val">100%</div>
-              <div className="kpi-meta">On-time check-ins</div>
             </div>
           </div>
 
-          {/* DAY-BY-DAY BREAKDOWN TABLE */}
-          <div className="attendance-table-card">
-            <div className="table-card-header">
-              <h3>Weekly Daily Breakdown</h3>
-              <span className="badge-pill">{weeklyData.days.length} Days</span>
-            </div>
+          {/* DAY-BY-DAY BREAKDOWN TABLE (Desktop) & CARDS (Mobile - No Swipe) */}
+          {(() => {
+            const showAllEmployeesCol = isAdmin && selectedUserFilter === 'ALL';
+            const weeklyRows = weeklyData.days.flatMap(d => {
+              if (showAllEmployeesCol && (d.records.length > 0 || d.leaveEntries?.length > 0)) {
+                const punchRows = d.records.map((rec, idx) => {
+                  const matchedUser = usersList.find(u => matchesUserRecord(rec, u)) || { id: rec.empId, fullName: rec.name };
+                  const recReason = getAttendanceReason({
+                    dateKey: d.dateKey,
+                    record: rec,
+                    userObj: matchedUser,
+                    holidaysList: allHolidays,
+                    leavesList: leaves,
+                    todayKey
+                  });
+                  const recHrs = (rec.totalWorkingHrs && rec.totalWorkingHrs !== '--')
+                    ? rec.totalWorkingHrs
+                    : (rec.checkIn && rec.checkOut ? computeHours(rec.checkIn, rec.checkOut).formatted : '--');
+                  return {
+                    id: `${d.dateKey}-${rec.id || idx}`,
+                    dateKey: d.dateKey,
+                    formattedDate: d.formattedDate,
+                    dayName: d.dayName,
+                    employeeName: rec.name || 'Employee',
+                    shortEmpId: formatShortEmpId(rec.empId),
+                    checkIn: rec.checkIn || '--',
+                    checkOut: rec.checkOut || '--',
+                    workingHrs: recHrs,
+                    reason: recReason,
+                    record: rec
+                  };
+                });
 
-            <div className="attendance-table-wrap">
-              <table className="attendance-modern-table">
-                <thead>
-                  <tr>
-                    <th>Day & Date</th>
-                    {isAdmin && selectedUserFilter === 'ALL' && <th>Employee</th>}
-                    <th>Punch In</th>
-                    <th>Punch Out</th>
-                    <th>Total Working Hours</th>
-                    <th>Status</th>
-                    <th>Location / Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {weeklyData.days.flatMap(d => {
-                    const isToday = d.dateKey === todayKey;
-                    const showAllEmployeesCol = isAdmin && selectedUserFilter === 'ALL';
+                const leaveRows = (d.leaveEntries || []).map(le => ({
+                  id: `${d.dateKey}-${le.id}`,
+                  dateKey: d.dateKey,
+                  formattedDate: d.formattedDate,
+                  dayName: d.dayName,
+                  employeeName: le.name,
+                  shortEmpId: '',
+                  checkIn: '--',
+                  checkOut: '--',
+                  workingHrs: '--',
+                  reason: le.leaveType,
+                  record: null
+                }));
 
-                    if (showAllEmployeesCol && d.records.length > 0) {
-                      return d.records.map((rec, idx) => {
-                        const recStatus = rec.checkOut ? 'Completed' : (rec.checkIn ? 'Present' : (rec.status || 'Present'));
-                        const recHrs = (rec.totalWorkingHrs && rec.totalWorkingHrs !== '--')
-                          ? rec.totalWorkingHrs
-                          : (rec.checkIn && rec.checkOut ? computeHours(rec.checkIn, rec.checkOut).formatted : '--');
+                return [...punchRows, ...leaveRows];
+              }
+
+              const firstRec = d.records[0] || null;
+              return [{
+                id: d.dateKey,
+                dateKey: d.dateKey,
+                formattedDate: d.formattedDate,
+                dayName: d.dayName,
+                employeeName: firstRec?.name || selectedTargetUser?.fullName || currentUserName || 'All Employees',
+                shortEmpId: '',
+                checkIn: d.checkIn,
+                checkOut: d.checkOut,
+                workingHrs: d.workingHrs,
+                reason: d.reason || d.status,
+                record: firstRec
+              }];
+            });
+
+            return (
+              <div className="attendance-table-card">
+                <div className="table-card-header">
+                  <h3>Weekly Daily Breakdown</h3>
+                  <span className="badge-pill">{weeklyData.days.length} Days</span>
+                </div>
+
+                {/* Mobile Cards View (Zero Horizontal Swipe) */}
+                {renderMobileDayCards(weeklyRows, showAllEmployeesCol, 'Punch In', 'Punch Out')}
+
+                {/* Desktop Table View */}
+                <div className="attendance-table-wrap">
+                  <table className="attendance-modern-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Day</th>
+                        {showAllEmployeesCol && <th>Employee</th>}
+                        <th>Punch In</th>
+                        <th>Punch Out</th>
+                        <th>Working Hours</th>
+                        <th>Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {weeklyRows.map(r => {
+                        const isToday = r.dateKey === todayKey;
                         return (
-                          <tr key={`${d.dateKey}-${rec.id || idx}`} className={isToday ? 'today-highlight-row' : ''}>
-                            <td>
-                              <div className="day-cell">
-                                <span className="day-bold">{d.dayName}</span>
-                                <span className="date-sub">{d.formattedDate}</span>
-                                {isToday && <span className="today-badge">TODAY</span>}
-                              </div>
+                          <tr
+                            key={r.id}
+                            className={`${isToday ? 'today-highlight-row ' : ''}attendance-clickable-row`}
+                            onClick={() => openAttendanceRowModal({
+                              dateKey: r.dateKey,
+                              formattedDate: r.formattedDate,
+                              dayName: r.dayName,
+                              employeeName: r.employeeName,
+                              checkIn: r.checkIn,
+                              checkOut: r.checkOut,
+                              workingHrs: r.workingHrs,
+                              reason: r.reason,
+                              record: r.record
+                            })}
+                          >
+                            <td className="att-col-date">
+                              <span>{r.formattedDate}</span>
+                              {isToday && <span className="today-badge">TODAY</span>}
                             </td>
-                            <td>
-                              <div className="emp-cell">
-                                <strong>{rec.name || 'Employee'}</strong>
-                                {rec.empId && <span className="emp-id-sub">{rec.empId}</span>}
-                              </div>
-                            </td>
-                            <td>
-                              <span className={`time-pill ${rec.checkIn ? 'has-time' : ''}`}>
-                                {rec.checkIn || '--'}
-                              </span>
-                            </td>
-                            <td>
-                              <span className={`time-pill ${rec.checkOut ? 'has-time' : ''}`}>
-                                {rec.checkOut || '--'}
-                              </span>
-                            </td>
-                            <td>
-                              <strong className="hours-highlight">{recHrs}</strong>
-                            </td>
-                            <td>
-                              <span className={`status-pill status-${recStatus.toLowerCase().replace(/\s+/g, '-')}`}>
-                                {recStatus}
-                              </span>
-                            </td>
-                            <td>
-                              <div className="location-detail">
-                                <div>{rec.location || rec.destination || 'Office'}</div>
-                                {rec.outLocation && (
-                                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
-                                    Out: {rec.outLocation}
+                            <td className="att-col-day">{r.dayName}</td>
+                            {showAllEmployeesCol && (
+                              <td>
+                                {r.employeeName && r.employeeName !== '--' ? (
+                                  <div className="emp-cell">
+                                    <strong>{r.employeeName}</strong>
+                                    {r.shortEmpId && <span className="emp-id-sub">{r.shortEmpId}</span>}
                                   </div>
+                                ) : (
+                                  <span style={{ color: '#94a3b8' }}>--</span>
                                 )}
-                              </div>
+                              </td>
+                            )}
+                            <td>
+                              <span className={`time-pill ${r.checkIn !== '--' ? 'has-time' : ''}`}>{r.checkIn}</span>
+                            </td>
+                            <td>
+                              <span className={`time-pill ${r.checkOut !== '--' ? 'has-time' : ''}`}>{r.checkOut}</span>
+                            </td>
+                            <td>
+                              <strong className="hours-highlight">{r.workingHrs}</strong>
+                            </td>
+                            <td>
+                              {r.reason ? (
+                                <span className={`status-pill ${getReasonClass(r.reason)}`}>{r.reason}</span>
+                              ) : (
+                                <span style={{ color: '#94a3b8' }}>--</span>
+                              )}
                             </td>
                           </tr>
                         );
-                      });
-                    }
-
-                    const firstRec = d.records[0];
-                    return [(
-                      <tr key={d.dateKey} className={isToday ? 'today-highlight-row' : ''}>
-                        <td>
-                          <div className="day-cell">
-                            <span className="day-bold">{d.dayName}</span>
-                            <span className="date-sub">{d.formattedDate}</span>
-                            {isToday && <span className="today-badge">TODAY</span>}
-                          </div>
-                        </td>
-                        {showAllEmployeesCol && (
-                          <td><span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>--</span></td>
-                        )}
-                        <td>
-                          <span className={`time-pill ${d.checkIn !== '--' ? 'has-time' : ''}`}>
-                            {d.checkIn}
-                          </span>
-                        </td>
-                        <td>
-                          <span className={`time-pill ${d.checkOut !== '--' ? 'has-time' : ''}`}>
-                            {d.checkOut}
-                          </span>
-                        </td>
-                        <td>
-                          <strong className="hours-highlight">{d.workingHrs}</strong>
-                        </td>
-                        <td>
-                          <span className={`status-pill status-${d.status.toLowerCase().replace(/\s+/g, '-')}`}>
-                            {d.status}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="location-detail">
-                            <div>{firstRec ? (firstRec.location || firstRec.destination || 'Office') : '--'}</div>
-                            {firstRec?.outLocation && (
-                              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
-                                Out: {firstRec.outLocation}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )];
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1756,7 +2143,6 @@ export default function Attendance({ user, isActive = true, navRequest }) {
           {/* MONTH & YEAR SELECTOR TOOLBAR */}
           <div className="period-navigator-bar">
             <div className="month-picker-group">
-              <label>Select Month & Year:</label>
               <select
                 value={selectedMonth}
                 onChange={e => setSelectedMonth(parseInt(e.target.value, 10))}
@@ -1792,16 +2178,15 @@ export default function Attendance({ user, isActive = true, navRequest }) {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-              <div className="period-range-display">
-                {monthlyData.monthName} Report
-              </div>
-              <button
-                className="attendance-btn-secondary attendance-desktop-export-btn"
-                onClick={handleExportCSV}
-                title="Download Excel report (.xlsx)"
-              >
-                Export Excel
-              </button>
+              {isAdmin && (
+                <button
+                  className="attendance-btn-secondary attendance-desktop-export-btn"
+                  onClick={handleExportCSV}
+                  title="Download Excel report (.xlsx)"
+                >
+                  Export Excel
+                </button>
+              )}
             </div>
           </div>
 
@@ -1810,268 +2195,122 @@ export default function Attendance({ user, isActive = true, navRequest }) {
             <div className="kpi-card">
               <div className="kpi-title">Monthly Total Hours</div>
               <div className="kpi-val">{monthlyData.totalHoursDecimal} <span className="kpi-unit">Hrs</span></div>
-              <div className="kpi-meta">Expected approx: ~160 hrs</div>
             </div>
             <div className="kpi-card">
               <div className="kpi-title">Working Days Logged</div>
               <div className="kpi-val">{monthlyData.totalWorkingDays} <span className="kpi-unit">/ {monthlyData.expectedWorkDays} days</span></div>
-              <div className="kpi-meta">Expected working days (Mon-Fri)</div>
             </div>
             <div className="kpi-card">
               <div className="kpi-title">Average Hours / Day</div>
               <div className="kpi-val">{monthlyData.avgHoursPerDay} <span className="kpi-unit">Hrs/day</span></div>
-              <div className="kpi-meta">Across attended shifts</div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-title">Shifts Completed</div>
-              <div className="kpi-val">{monthlyData.records.filter(r => r.checkOut).length}</div>
-              <div className="kpi-meta">Logged check-in & check-out</div>
             </div>
           </div>
 
-          {/* MONTHLY LOGS TABLE */}
-          <div className="attendance-table-card">
-            <div className="table-card-header">
-              <h3>{monthlyData.monthName} Attendance Records</h3>
-              <span className="badge-pill">{monthlyData.records.length} Records</span>
-            </div>
-
-            <div className="attendance-table-wrap">
-              {monthlyData.records.length === 0 ? (
-                <div className="empty-table-state">
-                  <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#94a3b8" strokeWidth="1.5">
-                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-                    <line x1="16" y1="2" x2="16" y2="6"></line>
-                    <line x1="8" y1="2" x2="8" y2="6"></line>
-                  </svg>
-                  <h4>No records found for {monthlyData.monthName}</h4>
-                  <p>Attendance logs for this month will appear here once punched.</p>
+          {/* MONTHLY LOGS TABLE (Desktop) & CARDS (Mobile - No Swipe) */}
+          {(() => {
+            const showMonthlyEmpCol = isAdmin && selectedUserFilter === 'ALL';
+            return (
+              <div className="attendance-table-card">
+                <div className="table-card-header">
+                  <h3>{monthlyData.monthName} Attendance Records</h3>
+                  <span className="badge-pill">{monthlyData.rows.length} Records</span>
                 </div>
-              ) : (
-                <table className="attendance-modern-table">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Employee</th>
-                      <th>Check In</th>
-                      <th>Check Out</th>
-                      <th>Total Working Hours</th>
-                      <th>Status</th>
-                      <th>Location</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {monthlyData.records.map(rec => (
-                      <tr key={rec.id}>
-                        <td>
-                          <div className="day-cell">
-                            <span className="day-bold">{new Date(rec.date).toLocaleDateString('en-US', { weekday: 'short' })}</span>
-                            <span className="date-sub">{new Date(rec.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                          </div>
-                        </td>
-                        <td>
-                          <div className="emp-cell">
-                            <strong>{rec.name || 'Employee'}</strong>
-                            {rec.empId && <span className="emp-id-sub">{rec.empId}</span>}
-                          </div>
-                        </td>
-                        <td>
-                          <span className={`time-pill ${rec.checkIn ? 'has-time' : ''}`}>{rec.checkIn || '--'}</span>
-                        </td>
-                        <td>
-                          <span className={`time-pill ${rec.checkOut ? 'has-time' : ''}`}>{rec.checkOut || '--'}</span>
-                        </td>
-                        <td>
-                          <strong className="hours-highlight">{rec.totalWorkingHrs || '--'}</strong>
-                        </td>
-                        <td>
-                          <span className={`status-pill status-${(rec.status || 'present').toLowerCase().replace(/\s+/g, '-')}`}>
-                            {rec.status || 'Present'}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="location-detail">
-                            <div>{rec.location || rec.destination || 'Office'}</div>
-                            {rec.outLocation && (
-                              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
-                                Out: {rec.outLocation}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
+
+                {monthlyData.rows.length === 0 ? (
+                  <div className="empty-table-state">
+                    <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#94a3b8" strokeWidth="1.5">
+                      <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                      <line x1="16" y1="2" x2="16" y2="6"></line>
+                      <line x1="8" y1="2" x2="8" y2="6"></line>
+                    </svg>
+                    <h4>No records found for {monthlyData.monthName}</h4>
+                    <p>Attendance logs for this month will appear here.</p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Cards View (Zero Horizontal Swipe) */}
+                    {renderMobileDayCards(monthlyData.rows, showMonthlyEmpCol, 'Check In', 'Check Out')}
+
+                    {/* Desktop Table View */}
+                    <div className="attendance-table-wrap">
+                      <table className="attendance-modern-table">
+                        <thead>
+                          <tr>
+                            <th>Date</th>
+                            <th>Day</th>
+                            {showMonthlyEmpCol && <th>Employee</th>}
+                            <th>Check In</th>
+                            <th>Check Out</th>
+                            <th>Working Hours</th>
+                            <th>Reason</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {monthlyData.rows.map(r => {
+                            const isToday = r.dateKey === todayKey;
+                            return (
+                              <tr
+                                key={r.id}
+                                className={`${isToday ? 'today-highlight-row ' : ''}attendance-clickable-row`}
+                                onClick={() => openAttendanceRowModal({
+                                  dateKey: r.dateKey,
+                                  formattedDate: r.formattedDate,
+                                  dayName: r.dayName,
+                                  employeeName: r.employeeName,
+                                  checkIn: r.checkIn,
+                                  checkOut: r.checkOut,
+                                  workingHrs: r.workingHrs,
+                                  reason: r.reason,
+                                  record: r.record
+                                })}
+                              >
+                                <td className="att-col-date">
+                                  <span>{r.formattedDate}</span>
+                                  {isToday && <span className="today-badge">TODAY</span>}
+                                </td>
+                                <td className="att-col-day">{r.dayName}</td>
+                                {showMonthlyEmpCol && (
+                                  <td>
+                                    <div className="emp-cell">
+                                      <strong>{r.employeeName}</strong>
+                                      {r.shortEmpId && <span className="emp-id-sub">{r.shortEmpId}</span>}
+                                    </div>
+                                  </td>
+                                )}
+                                <td>
+                                  <span className={`time-pill ${r.checkIn !== '--' ? 'has-time' : ''}`}>{r.checkIn}</span>
+                                </td>
+                                <td>
+                                  <span className={`time-pill ${r.checkOut !== '--' ? 'has-time' : ''}`}>{r.checkOut}</span>
+                                </td>
+                                <td>
+                                  <strong className="hours-highlight">{r.workingHrs}</strong>
+                                </td>
+                                <td>
+                                  {r.reason ? (
+                                    <span className={`status-pill ${getReasonClass(r.reason)}`}>
+                                      {r.reason}
+                                    </span>
+                                  ) : (
+                                    <span style={{ color: '#94a3b8' }}>--</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
       {/* ═══════════════════════════════════════════════════
-          SUB-TAB 4: ALL LOGS / SEARCHABLE HISTORY
-          ═══════════════════════════════════════════════════ */}
-      {activeSubTab === 'history' && (
-        <div className="history-tab-container">
-          {/* SEARCH & FILTER TOOLBAR */}
-          <div className="history-search-bar">
-            <div className="search-input-box">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-              <input
-                type="text"
-                placeholder="Search by employee name, ID, status..."
-                value={historySearchQuery}
-                onChange={e => setHistorySearchQuery(e.target.value)}
-              />
-            </div>
-
-            {isAdmin && (
-              <select
-                value={selectedUserFilter}
-                onChange={e => setSelectedUserFilter(e.target.value)}
-                className="attendance-select"
-              >
-                <option value="ALL">All Employees</option>
-                {adminFilterOptions.map(opt => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <div className="history-filter-pills">
-              <button
-                className={`filter-btn ${historyDateFilter === 'ALL' ? 'active' : ''}`}
-                onClick={() => setHistoryDateFilter('ALL')}
-              >
-                All Time
-              </button>
-              <button
-                className={`filter-btn ${historyDateFilter === 'THIS_WEEK' ? 'active' : ''}`}
-                onClick={() => setHistoryDateFilter('THIS_WEEK')}
-              >
-                This Week
-              </button>
-              <button
-                className={`filter-btn ${historyDateFilter === 'THIS_MONTH' ? 'active' : ''}`}
-                onClick={() => setHistoryDateFilter('THIS_MONTH')}
-              >
-                This Month
-              </button>
-            </div>
-            <button
-              className="attendance-btn-secondary attendance-desktop-export-btn"
-              onClick={handleExportCSV}
-              title="Download Excel report (.xlsx)"
-            >
-              Export Excel
-            </button>
-          </div>
-
-          <div className="attendance-table-card">
-            <div className="table-card-header">
-              <h3>Attendance Records Log</h3>
-              <span className="badge-pill">{historyRecords.length} Entries Found</span>
-            </div>
-
-            <div className="attendance-table-wrap">
-              {historyRecords.length === 0 ? (
-                <div className="empty-table-state">
-                  <h4>No matching attendance records</h4>
-                  <p>Try clearing your search query or changing filters.</p>
-                </div>
-              ) : (
-                <table className="attendance-modern-table">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Employee</th>
-                      <th>Selfie</th>
-                      <th>Check In</th>
-                      <th>Check Out</th>
-                      <th>Total Hours Worked</th>
-                      <th>Status</th>
-                      <th>Location</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {historyRecords.map(rec => (
-                      <tr key={rec.id}>
-                        <td>
-                          <div className="day-cell">
-                            <span className="day-bold">{new Date(rec.date).toLocaleDateString('en-US', { weekday: 'short' })}</span>
-                            <span className="date-sub">{new Date(rec.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                          </div>
-                        </td>
-                        <td>
-                          <div className="emp-cell">
-                            <strong>{rec.name || 'Employee'}</strong>
-                            {rec.empId && <span className="emp-id-sub">{rec.empId}</span>}
-                          </div>
-                        </td>
-                        <td>
-                          {rec.photoUrl || photoCacheByRecId[rec.id]?.photoUrl ? (
-                            <img
-                              src={rec.photoUrl || photoCacheByRecId[rec.id].photoUrl}
-                              alt="Punch Selfie"
-                              className="history-selfie-thumb"
-                              onClick={() => setSelectedPhotoModal(rec.photoUrl || photoCacheByRecId[rec.id].photoUrl)}
-                              title="Click to view full selfie photo"
-                            />
-                          ) : rec.checkIn ? (
-                            <button
-                              type="button"
-                              onClick={() => openAttendancePhoto(rec.id, 'in')}
-                              disabled={loadingPhotoId === `${rec.id}_in`}
-                              style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '2px 8px', fontSize: '0.72rem', color: '#334155', cursor: 'pointer' }}
-                            >
-                              {loadingPhotoId === `${rec.id}_in` ? 'Loading...' : 'View'}
-                            </button>
-                          ) : (
-                            <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>--</span>
-                          )}
-                        </td>
-                        <td>
-                          <span className={`time-pill ${rec.checkIn ? 'has-time' : ''}`}>{rec.checkIn || '--'}</span>
-                        </td>
-                        <td>
-                          <span className={`time-pill ${rec.checkOut ? 'has-time' : ''}`}>{rec.checkOut || '--'}</span>
-                        </td>
-                        <td>
-                          <strong className="hours-highlight">{rec.totalWorkingHrs || '--'}</strong>
-                        </td>
-                        <td>
-                          <span className={`status-pill status-${(rec.status || 'present').toLowerCase().replace(/\s+/g, '-')}`}>
-                            {rec.status || 'Present'}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="location-detail">
-                            <div>{rec.location || rec.destination || 'Office'}</div>
-                            {rec.outLocation && (
-                              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
-                                Out: {rec.outLocation}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ═══════════════════════════════════════════════════
-          SUB-TAB 5: MANUAL ENTRY MODAL / VIEW
+          SUB-TAB 4: MANUAL ENTRY MODAL / VIEW
           ═══════════════════════════════════════════════════ */}
       {activeSubTab === 'manual' && (
         <div className="manual-entry-overlay">
@@ -2210,6 +2449,113 @@ export default function Attendance({ user, isActive = true, navRequest }) {
           </div>
         </div>
       )}
+      {/* ── ATTENDANCE ROW DETAILS MODAL (LOCATION & SELFIE IMAGES) ── */}
+      {selectedRowModal && (
+        <div className="photo-modal-overlay" onClick={() => setSelectedRowModal(null)}>
+          <div className="att-row-detail-modal" onClick={e => e.stopPropagation()}>
+            <div className="att-detail-header">
+              <div>
+                <h3>{selectedRowModal.employeeName}</h3>
+                <p>{selectedRowModal.formattedDate} · {selectedRowModal.dayName}</p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                {selectedRowModal.reason && (
+                  <span className={`status-pill ${getReasonClass(selectedRowModal.reason)}`}>
+                    {selectedRowModal.reason}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="att-detail-close-x"
+                  onClick={() => setSelectedRowModal(null)}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="att-detail-summary-grid">
+              <div className="att-detail-stat">
+                <span>Punch In</span>
+                <strong>{selectedRowModal.checkIn}</strong>
+              </div>
+              <div className="att-detail-stat">
+                <span>Punch Out</span>
+                <strong>{selectedRowModal.checkOut}</strong>
+              </div>
+              <div className="att-detail-stat">
+                <span>Working Hours</span>
+                <strong>{selectedRowModal.workingHrs}</strong>
+              </div>
+            </div>
+
+            <div className="att-detail-punches-grid">
+              <div className="att-detail-punch-box">
+                <div className="att-detail-box-title">Punch In Verification</div>
+                <div className="att-detail-location-text">
+                  {selectedRowModal.location || 'No location recorded'}
+                </div>
+                <div className="att-detail-photo-frame">
+                  {selectedRowModal.photoLoading ? (
+                    <span className="att-detail-photo-empty">Loading selfie...</span>
+                  ) : selectedRowModal.photoUrl ? (
+                    <img
+                      src={selectedRowModal.photoUrl}
+                      alt="Punch In Selfie"
+                      onClick={() => setSelectedPhotoModal(selectedRowModal.photoUrl)}
+                      title="Click to enlarge"
+                    />
+                  ) : (
+                    <span className="att-detail-photo-empty">
+                      {selectedRowModal.photoExpired
+                        ? 'Verification photo expired (kept for 7 days)'
+                        : 'No Punch In photo recorded'}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="att-detail-punch-box">
+                <div className="att-detail-box-title">Punch Out Verification</div>
+                <div className="att-detail-location-text">
+                  {selectedRowModal.outLocation || 'No punch out location recorded'}
+                </div>
+                <div className="att-detail-photo-frame">
+                  {selectedRowModal.photoLoading ? (
+                    <span className="att-detail-photo-empty">Loading selfie...</span>
+                  ) : selectedRowModal.outPhotoUrl ? (
+                    <img
+                      src={selectedRowModal.outPhotoUrl}
+                      alt="Punch Out Selfie"
+                      onClick={() => setSelectedPhotoModal(selectedRowModal.outPhotoUrl)}
+                      title="Click to enlarge"
+                    />
+                  ) : (
+                    <span className="att-detail-photo-empty">
+                      {selectedRowModal.photoExpired
+                        ? 'Verification photo expired (kept for 7 days)'
+                        : 'No Punch Out photo recorded'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="att-detail-footer">
+              <span className="att-detail-retention-note">Selfie photos are automatically deleted after 7 days.</span>
+              <button
+                type="button"
+                className="photo-modal-close-btn"
+                style={{ width: 'auto', padding: '7px 16px' }}
+                onClick={() => setSelectedRowModal(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── DIGISME SELFIE PHOTO PREVIEW MODAL ── */}
       {selectedPhotoModal && (
         <div className="photo-modal-overlay" onClick={() => setSelectedPhotoModal(null)}>
