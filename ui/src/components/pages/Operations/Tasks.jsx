@@ -1,10 +1,11 @@
 /* eslint-disable no-unused-vars */
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../../../api/client';
 import './Tasks.css';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAlert } from '../../../context/AlertContext';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 
 function PromptModal({ isOpen, title, onSave, onCancel }) {
   const [value, setValue] = useState('');
@@ -383,7 +384,7 @@ export function TaskTitleTooltip({ text, children }) {
 }
 
 // ── ── Task Detail View (Separate Page) ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ── ──
-export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, initialEditMode = false, tasks = [], onRefresh, onSelectTask }) {
+export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, initialEditMode = false, tasks = [], onRefresh, onSelectTask, initialUsers = null, initialProjects = null, initialTaskLists = null }) {
 
   const isEdit = !!(task && task.id);
   const [isEditing, setIsEditing] = useState(initialEditMode);
@@ -620,7 +621,12 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
 
   const fetchSubtasks = useCallback(() => {
     if (isEdit && task?.id) {
-      api.get('/tasks').then(allTasks => {
+      if (Array.isArray(tasks) && tasks.length > 0) {
+        setSubtasks(tasks.filter(t => t.parentId === task.id));
+        setParentTask(task.parentId ? (tasks.find(t => t.id === task.parentId) || null) : null);
+        return;
+      }
+      api.get('/tasks?excludeArchived=true&compact=true').then(allTasks => {
         const children = (allTasks || []).filter(t => t.parentId === task.id);
         setSubtasks(children);
         
@@ -634,7 +640,7 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
     } else {
       setParentTask(null);
     }
-  }, [isEdit, task?.id, task?.parentId]);
+  }, [isEdit, task?.id, task?.parentId, tasks]);
 
   const resolvedProjectId = form.projectId 
     || (task && task.projectId)
@@ -1493,19 +1499,23 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
     fetchComments();
     fetchWorkLogs();
     fetchSubtasks();
-    api.get('/users').then(data => {
-      setUsers(data || []);
-    }).catch(console.error);
-    api.get('/clients').then(data => {
-      setClients(data || []);
-    }).catch(console.error);
-    api.get('/task-lists').then(data => {
-      setTaskLists(data || []);
-    }).catch(console.error);
-    api.get('/projects').then(data => {
-      setProjects(data || []);
-    }).catch(console.error);
-  }, [task, isEdit, fetchComments, fetchWorkLogs, fetchSubtasks]);
+    if (Array.isArray(initialUsers) && initialUsers.length > 0) {
+      setUsers(initialUsers);
+    } else {
+      api.get('/users').then(data => setUsers(data || [])).catch(console.error);
+    }
+    api.get('/clients').then(data => setClients(data || [])).catch(console.error);
+    if (Array.isArray(initialTaskLists) && initialTaskLists.length > 0) {
+      setTaskLists(initialTaskLists);
+    } else {
+      api.get('/task-lists').then(data => setTaskLists(data || [])).catch(console.error);
+    }
+    if (Array.isArray(initialProjects) && initialProjects.length > 0) {
+      setProjects(initialProjects);
+    } else {
+      api.get('/projects').then(data => setProjects(data || [])).catch(console.error);
+    }
+  }, [task, isEdit, fetchComments, fetchWorkLogs, fetchSubtasks, initialUsers, initialProjects, initialTaskLists]);
 
 
   useEffect(() => {
@@ -5185,10 +5195,39 @@ function ScheduleColumn({ title, count, tasks, onDragStart, onDrop, onDragOver, 
 // ÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚Â
 //  MAIN TASKS COMPONENT
 // ÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚ÂÃƒÂ¢Ã¢â‚¬Â¢Ã‚Â
-export default function Tasks({ user, initialSelectedTask, onClearInitialTask, onDetailViewChange, initialAssigneeFilter, onClearAssigneeFilter, onCancelAssigneeFilter, initialTaskId, onTaskSelect }) {
+export default function Tasks({ user, isActive = true, initialSelectedTask, onClearInitialTask, onDetailViewChange, initialAssigneeFilter, onClearAssigneeFilter, onCancelAssigneeFilter, initialTaskId, onTaskSelect }) {
   const isTeamLeadOrAdmin = user?.role?.toLowerCase() === 'team lead' || user?.role?.toLowerCase() === 'admin';
   const [tasks, setTasks]       = useState([]);
   const [loading, setLoading]   = useState(true);
+  const [isMobileViewport, setIsMobileViewport] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
+  const [sectionRowLimits, setSectionRowLimits] = useState({});
+  const allTasksLoadedRef = useRef(false);
+  const fullFetchPromiseRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(max-width: 768px)');
+    const onChange = (e) => setIsMobileViewport(e.matches);
+    setIsMobileViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const subTasksByParentId = useMemo(() => {
+    const map = new Map();
+    for (let i = 0; i < tasks.length; i++) {
+      const t = tasks[i];
+      if (t.parentId) {
+        let arr = map.get(t.parentId);
+        if (!arr) {
+          arr = [];
+          map.set(t.parentId, arr);
+        }
+        arr.push(t);
+      }
+    }
+    return map;
+  }, [tasks]);
   const [openingInitialTask, setOpeningInitialTask] = useState(!!(initialTaskId || initialSelectedTask));
   const [isSaving, setIsSaving] = useState(false);
   const [viewMode, setViewMode] = useState('list');
@@ -5264,54 +5303,86 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
     }
   }, [drawerTask, user?.id]);
 
-  useEffect(() => {
-    const pageStartMs = performance.now();
-    const apiTimings = [];
-    const methodTimings = [];
+  const fetchAllTasksPageData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const scopedUserId = initialAssigneeFilter || user?.id;
+      const scopedUserName = (!initialAssigneeFilter && (user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.name)) || '';
+      const useScopedFirstPaint = !silent && !allTasksLoadedRef.current && !!scopedUserId && subTab !== 'all';
 
-    const fetchRoute = async (name, route) => {
-      const t0 = performance.now();
-      const data = await api.get(route).catch(() => []);
-      const duration = Number((performance.now() - t0).toFixed(2));
-      apiTimings.push({ name, duration, items: Array.isArray(data) ? data.length : 0 });
-      return data;
-    };
+      if (useScopedFirstPaint) {
+        const scopedParams = new URLSearchParams({ excludeArchived: 'true', compact: 'true', userScope: scopedUserId });
+        if (scopedUserName) scopedParams.set('userName', scopedUserName);
 
-    const fetchAllTasksPageData = async () => {
-      setLoading(true);
-      try {
-        const [usersData, projectsData, listsData, tasksData] = await Promise.all([
-          fetchRoute('GET /users', '/users'),
-          fetchRoute('GET /projects', '/projects'),
-          fetchRoute('GET /task-lists', '/task-lists'),
-          fetchRoute('GET /tasks', '/tasks')
+        const [usersData, projectsData, scopedTasks] = await Promise.all([
+          api.get('/users').catch(() => []),
+          api.get('/projects').catch(() => []),
+          api.get(`/tasks?${scopedParams.toString()}`).catch(() => [])
         ]);
 
         setListUsers(usersData || []);
         setTaskProjects(projectsData || []);
-        setTaskListsData(listsData || []);
-        setTasks(tasksData || []);
-
-        const m0 = performance.now();
-        const exp = {};
-        (projectsData || []).forEach(p => { exp[p.id] = true; });
-        setExpandedProj(exp);
-        const dExp = Number((performance.now() - m0).toFixed(2));
-        methodTimings.push({ name: 'Auto-expand Projects Processing', duration: dExp });
-
-        const logPagePerf = (pageName, apis, methods, startMs) => {};
-
-        logPagePerf('TASKS PAGE', apiTimings, methodTimings, pageStartMs);
-
-      } catch (err) {
-        console.error('Fetch error:', err);
-      } finally {
+        if (!allTasksLoadedRef.current) {
+          setTasks(scopedTasks || []);
+        }
+        if (projectsData && projectsData.length > 0) {
+          setExpandedProj({ [projectsData[0].id]: true });
+        }
         setLoading(false);
-      }
-    };
 
-    fetchAllTasksPageData();
+        if (!fullFetchPromiseRef.current) {
+          fullFetchPromiseRef.current = Promise.all([
+            api.get('/task-lists').catch(() => []),
+            api.get('/tasks?excludeArchived=true&compact=true').catch(() => null)
+          ]).then(([listsData, fullTasksData]) => {
+            if (Array.isArray(listsData)) setTaskListsData(listsData);
+            if (Array.isArray(fullTasksData)) {
+              setTasks(fullTasksData);
+              allTasksLoadedRef.current = true;
+            }
+          }).finally(() => {
+            fullFetchPromiseRef.current = null;
+          });
+        }
+        return;
+      }
+
+      const [usersData, projectsData, listsData, tasksData] = await Promise.all([
+        api.get('/users').catch(() => []),
+        api.get('/projects').catch(() => []),
+        api.get('/task-lists').catch(() => []),
+        api.get('/tasks?excludeArchived=true&compact=true').catch(() => [])
+      ]);
+
+      setListUsers(usersData || []);
+      setTaskProjects(projectsData || []);
+      setTaskListsData(listsData || []);
+      setTasks(tasksData || []);
+      allTasksLoadedRef.current = true;
+
+      if (!silent) {
+        const exp = (projectsData && projectsData.length > 0) ? { [projectsData[0].id]: true } : {};
+        setExpandedProj(exp);
+      }
+    } catch (err) {
+      console.error('Fetch error:', err);
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [initialAssigneeFilter, user?.id, user?.fullName, user?.firstName, user?.lastName, user?.name, subTab]);
+
+  useEffect(() => {
+    fetchAllTasksPageData(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (subTab === 'all' && !allTasksLoadedRef.current && !fullFetchPromiseRef.current) {
+      fetchAllTasksPageData(false);
+    }
+  }, [subTab, fetchAllTasksPageData]);
+
+  useAutoRefresh(fetchAllTasksPageData, isActive, ['/tasks', '/projects', '/task-lists', '/users', '/worklogs', '/estimations']);
 
   useEffect(() => {
     const handleTaskUpdated = (e) => {
@@ -5328,8 +5399,8 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
   const toggleGroup = (key) => {
     setExpandedGroupId(prev => prev === key ? null : key);
   };
-  // Accordion state for All Tasks grouped by task list (null = none open, string = open list id)
-  const [expandedListId, setExpandedListId] = useState('__first__');
+  // Accordion state for All Tasks grouped by task list (null = collapsed list-first, string = open list id)
+  const [expandedListId, setExpandedListId] = useState(null);
   const toggleListAccordion = (id) => {
     setExpandedListId(prev => prev === id ? null : id);
   };
@@ -5413,10 +5484,6 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
     }
   }, [drawerOpen, onDetailViewChange]);
 
-  useEffect(() => {
-    api.get('/users').then(data => setListUsers(data || [])).catch(console.error);
-  }, []);
-
   // Sidebar: projects + task lists
   const [taskProjects, setTaskProjects] = useState([]);
   const [taskListsData, setTaskListsData] = useState([]);
@@ -5445,17 +5512,6 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, []);
-
-  useEffect(() => {
-    api.get('/projects').then(data => {
-      setTaskProjects(data || []);
-      // Auto-expand all projects
-      const exp = {};
-      (data || []).forEach(p => { exp[p.id] = true; });
-      setExpandedProj(exp);
-    }).catch(console.error);
-    api.get('/task-lists').then(data => setTaskListsData(data || [])).catch(console.error);
   }, []);
 
   const toggleProjExpand = (id) => setExpandedProj(prev => ({ ...prev, [id]: !prev[id] }));
@@ -5489,18 +5545,16 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
   const { alert, confirm: showConfirm, toast } = useAlert();
 
   // ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ FETCH from API ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬
-  const fetchTasks = async () => {
-    setLoading(true);
+  const fetchTasks = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const data = await api.get('/tasks');
+      const data = await api.get('/tasks?excludeArchived=true&compact=true');
       setTasks(data || []);
     } catch (error) {
       console.error('Fetch error:', error);
     }
-    setLoading(false);
+    if (!silent) setLoading(false);
   };
-
-  useEffect(() => { fetchTasks(); }, []);
 
   // ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ Drag handlers ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬ÃƒÂ¢Ã¢â‚¬ÂÃ¢â€šÂ¬
   const handleDragStart = (e, id) => {
@@ -5553,7 +5607,7 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
         description: '',
         createdBy: user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.name || user?.email || 'User'
       });
-      const data = await api.get('/tasks');
+      const data = await api.get('/tasks?excludeArchived=true&compact=true');
       setTasks(data || []);
       toast('Task created successfully!', 'success');
       closeInlineAdd();
@@ -5594,7 +5648,7 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
         parentId: parentTask.id,
         createdBy: user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.name || user?.email || 'User'
       });
-      const data = await api.get('/tasks');
+      const data = await api.get('/tasks?excludeArchived=true&compact=true');
       setTasks(data || []);
       setAddingSubtaskParentId(null);
       setSubtaskTitle('');
@@ -5615,6 +5669,15 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
     setTaskDetailMode(editMode);
     setDrawerOpen(true);
     if (onTaskSelect) onTaskSelect(getDisplayId(task));
+    if (task?.id) {
+      api.get(`/tasks/${task.id}`)
+        .then(fullTask => {
+          if (fullTask) {
+            setDrawerTask(prev => (prev && prev.id === fullTask.id ? { ...prev, ...fullTask } : prev));
+          }
+        })
+        .catch(console.error);
+    }
   };
 
   const handleDrop = async (e, colId) => {
@@ -5740,7 +5803,7 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
         toast('Task created successfully!', 'success');
       }
       if (!taskData.id) {
-        api.get('/tasks').then(data => {
+        api.get('/tasks?excludeArchived=true&compact=true').then(data => {
           if (data && Array.isArray(data)) {
             setTasks(prevTasks => {
               const prevMap = new Map(prevTasks.map(pt => [pt.id, pt]));
@@ -6065,7 +6128,7 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
             </thead>
             <tbody>
               {taskList.flatMap(task => {
-                const subTasks = tasks.filter(t => t.parentId === task.id);
+                const subTasks = subTasksByParentId.get(task.id) || [];
                 const isExpanded = !!expandedSubtaskIds[task.id];
                 const isAddingSubtask = addingSubtaskParentId === task.id;
                 const relDate = formatRelativeDueDate(task.dueDate);
@@ -7050,6 +7113,7 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
           return (
             <>
               {/* Desktop view */}
+              {!isMobileViewport && (
               <div className="cu-list-root all-tasks-list">
                 {finalProjectGroups.length === 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '4rem 2rem', color: '#94a3b8' }}>
@@ -7200,8 +7264,10 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
                   </div>
                 ))}
               </div>
+              )}
 
               {/* Mobile view grouped by project and status, matching All Tasks mobile UI */}
+              {isMobileViewport && (
               <div className="cu-mobile-alltasks-list" style={{ padding: '0.5rem 0' }}>
                 {finalProjectGroups.length === 0 && (
                   <div className="cu-mob-empty-state">
@@ -7302,6 +7368,7 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
                   });
                 })()}
               </div>
+              )}
             </>
           );
         }
@@ -7423,7 +7490,8 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
 
           return (
             <>
-            {/* ── Mobile ClickUp-style All Tasks (hidden on desktop) ── */}
+            {/* ── Mobile ClickUp-style All Tasks (only rendered on mobile viewport) ── */}
+            {isMobileViewport && (
             <div className="cu-mobile-alltasks-list">
               {finalProjectGroups.length === 0 && (
                 <div className="cu-mob-empty-state">
@@ -7496,10 +7564,11 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
                                   )}
                                 </div>
                                 {!isMobCollapsed && (() => {
-                                   const mainTasks = statusTasks.filter(t => !t.parentId || !statusTasks.some(p => p.id === t.parentId));
+                                   const statusIdSet = new Set(statusTasks.map(p => p.id));
+                                   const mainTasks = statusTasks.filter(t => !t.parentId || !statusIdSet.has(t.parentId));
                              
                              return mainTasks.flatMap(task => {
-                               const subTasks = tasks.filter(t => t.parentId === task.id);
+                               const subTasks = subTasksByParentId.get(task.id) || [];
                                const isExpanded = !!expandedSubtaskIds[task.id];
                                
                                const parentRow = (
@@ -7659,8 +7728,10 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
               });
             })()}
           </div>
+            )}
 
-            {/* ── Desktop: project → task list view (hidden on mobile) ── */}
+            {/* ── Desktop: project → task list view (only rendered on desktop viewport) ── */}
+            {!isMobileViewport && (
             <div className="cu-list-root all-tasks-list">
               {finalProjectGroups.length === 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '4rem 2rem', color: '#94a3b8' }}>
@@ -7789,10 +7860,14 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
                                   </thead>
                                   <tbody>
                                     {(() => {
-                                      const mainTasks = list.tasks.filter(t => !t.parentId || !list.tasks.some(p => p.id === t.parentId));
-                                      
-                                      return mainTasks.flatMap(task => {
-                                        const subTasks = tasks.filter(t => t.parentId === task.id);
+                                      const listIdSet = new Set(list.tasks.map(p => p.id));
+                                      const mainTasks = list.tasks.filter(t => !t.parentId || !listIdSet.has(t.parentId));
+                                      const rowLimit = sectionRowLimits[`list_${list.id}`] || 50;
+                                      const visibleMainTasks = mainTasks.slice(0, rowLimit);
+                                      const remainingCount = mainTasks.length - visibleMainTasks.length;
+
+                                      const rowsOut = visibleMainTasks.flatMap(task => {
+                                        const subTasks = subTasksByParentId.get(task.id) || [];
                                         const isExpanded = !!expandedSubtaskIds[task.id];
                                         const isAddingSubtask = addingSubtaskParentId === task.id;
                                         const relDate = formatRelativeDueDate(task.dueDate);
@@ -8236,6 +8311,29 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
 
                                         return rows;
                                       });
+                                      if (remainingCount > 0) {
+                                        rowsOut.push(
+                                          <tr key={`load-more-${list.id}`} className="cu-add-row" style={{ background: '#f8fafc' }}>
+                                            <td colSpan="4" style={{ textAlign: 'center', padding: '0.6rem' }}>
+                                              <button
+                                                type="button"
+                                                onClick={() => setSectionRowLimits(prev => ({ ...prev, [`list_${list.id}`]: rowLimit + 50 }))}
+                                                style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '0.35rem 0.9rem', fontSize: '12px', fontWeight: 600, color: '#2563eb', cursor: 'pointer', marginRight: '0.5rem' }}
+                                              >
+                                                Show 50 more ({remainingCount} remaining)
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => setSectionRowLimits(prev => ({ ...prev, [`list_${list.id}`]: mainTasks.length }))}
+                                                style={{ background: 'none', border: 'none', fontSize: '12px', color: '#64748b', cursor: 'pointer', textDecoration: 'underline' }}
+                                              >
+                                                Show all {mainTasks.length}
+                                              </button>
+                                            </td>
+                                          </tr>
+                                        );
+                                      }
+                                      return rowsOut;
                                     })()}
 
                                     {/* Inline Add Row */}
@@ -8317,6 +8415,7 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
                 );
               })}
             </div>
+            )}
             </>
           );
         }
@@ -8346,7 +8445,8 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
         });
         return (
           <>
-            {/* ── Mobile ClickUp-style flat list (hidden on desktop) ── */}
+            {/* ── Mobile ClickUp-style flat list (only rendered on mobile viewport) ── */}
+            {isMobileViewport && (
             <div className="cu-mobile-mytasks-flat">
               {flatSorted.length === 0 ? (
                 <div className="cu-flat-empty">No tasks assigned to you.</div>
@@ -8371,10 +8471,11 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
                     </div>
                     {/* Tasks in this group */}
                     {!isCollapsed && (() => {
-                      const mainTasks = groupTasks.filter(t => !t.parentId || !groupTasks.some(p => p.id === t.parentId));
+                      const groupIdSet = new Set(groupTasks.map(p => p.id));
+                      const mainTasks = groupTasks.filter(t => !t.parentId || !groupIdSet.has(t.parentId));
                       
                       return mainTasks.flatMap(task => {
-                        const subTasks = tasks.filter(t => t.parentId === task.id);
+                        const subTasks = subTasksByParentId.get(task.id) || [];
                         const isExpanded = !!expandedSubtaskIds[task.id];
                         const dueDateInfo = formatMobileDueDate(task.dueDate);
                         
@@ -8569,8 +8670,10 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
                 );
               }); })()}
             </div>
+            )}
 
-            {/* ── Desktop: status-grouped list (hidden on mobile) ── */}
+            {/* ── Desktop: status-grouped list (only rendered on desktop viewport) ── */}
+            {!isMobileViewport && (
             <div className={`cu-list-root my-tasks-list ${subTab === 'recurring' ? 'has-assignee' : ''}`}>
             {COLUMNS.map(col => {
               const meta = STATUS_HEADER_META[col.id] || { bg: '#f1f5f9', fg: '#475569', dotColor: '#94a3b8', isDone: false };
@@ -8618,10 +8721,14 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
                         </thead>
                         <tbody>
                            {(() => {
-                                      const mainTasks = statusTasks.filter(t => !t.parentId || !statusTasks.some(p => p.id === t.parentId));
-                                      
-                                      return mainTasks.flatMap(task => {
-                                        const subTasks = tasks.filter(t => t.parentId === task.id);
+                                      const statusIdSet = new Set(statusTasks.map(p => p.id));
+                                      const mainTasks = statusTasks.filter(t => !t.parentId || !statusIdSet.has(t.parentId));
+                                      const myRowLimit = sectionRowLimits[`status_${col.id}`] || 50;
+                                      const visibleMainTasks = mainTasks.slice(0, myRowLimit);
+                                      const remainingMyCount = mainTasks.length - visibleMainTasks.length;
+
+                                      const rowsOut = visibleMainTasks.flatMap(task => {
+                                        const subTasks = subTasksByParentId.get(task.id) || [];
                                         const isExpanded = !!expandedSubtaskIds[task.id];
                                         const isAddingSubtask = addingSubtaskParentId === task.id;
                                         const relDate = formatRelativeDueDate(task.dueDate);
@@ -8921,6 +9028,29 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
 
                                         return rows;
                                       });
+                                      if (remainingMyCount > 0) {
+                                        rowsOut.push(
+                                          <tr key={`load-more-status-${col.id}`} className="cu-add-row" style={{ background: '#f8fafc' }}>
+                                            <td colSpan={showAssigneeCol ? 5 : 4} style={{ textAlign: 'center', padding: '0.6rem' }}>
+                                              <button
+                                                type="button"
+                                                onClick={() => setSectionRowLimits(prev => ({ ...prev, [`status_${col.id}`]: myRowLimit + 50 }))}
+                                                style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '0.35rem 0.9rem', fontSize: '12px', fontWeight: 600, color: '#2563eb', cursor: 'pointer', marginRight: '0.5rem' }}
+                                              >
+                                                Show 50 more ({remainingMyCount} remaining)
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => setSectionRowLimits(prev => ({ ...prev, [`status_${col.id}`]: mainTasks.length }))}
+                                                style={{ background: 'none', border: 'none', fontSize: '12px', color: '#64748b', cursor: 'pointer', textDecoration: 'underline' }}
+                                              >
+                                                Show all {mainTasks.length}
+                                              </button>
+                                            </td>
+                                          </tr>
+                                        );
+                                      }
+                                      return rowsOut;
                                     })()}
 
                           {/* Inline Add Row */}
@@ -8998,6 +9128,7 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
               );
             })}
           </div>
+            )}
           </>
         );
       })()}
@@ -9012,7 +9143,10 @@ export default function Tasks({ user, initialSelectedTask, onClearInitialTask, o
           <TaskDetailView
             task={drawerTask}
             tasks={tasks}
-            onRefresh={fetchTasks}
+            initialUsers={listUsers}
+            initialProjects={taskProjects}
+            initialTaskLists={taskListsData}
+            onRefresh={() => fetchTasks(true)}
             onSelectTask={(t) => setDrawerTask(t)}
             onSave={async (taskData, silent) => {
               const saved = await handleSaveTask(taskData, silent);

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../../api/client';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import './Reports.css';
 
 const formatWorklogHours = (hoursDecimal) => {
@@ -62,13 +63,13 @@ export default function DailyLoadIndividual({ user, onTaskClick, initialUserId, 
     }
   }, [initialUserId]);
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [userData, taskData, worklogData] = await Promise.all([
         api.get('/users').catch(() => []),
-        api.get('/tasks').catch(() => []),
-        api.get('/worklogs').catch(() => [])
+        api.get('/tasks?excludeArchived=true&compact=true').catch(() => []),
+        api.get('/worklogs?compact=true').catch(() => [])
       ]);
       const rawUsers = userData || [];
       const nonAdminUsers = rawUsers.filter(u => (u.role || '').toLowerCase().trim() !== 'admin');
@@ -83,7 +84,7 @@ export default function DailyLoadIndividual({ user, onTaskClick, initialUserId, 
     } catch (err) {
       console.error('Error fetching Daily Load Individual report data:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -91,17 +92,12 @@ export default function DailyLoadIndividual({ user, onTaskClick, initialUserId, 
     fetchData();
   }, [user]);
 
-  // Re-fetch when tab becomes active
-  useEffect(() => {
-    if (isActive) {
-      fetchData();
-    }
-  }, [isActive]);
+  useAutoRefresh(fetchData, isActive, ['/tasks', '/worklogs', '/users']);
 
   // Live listener for work log / task updates
   useEffect(() => {
     const handleUpdate = () => {
-      fetchData();
+      fetchData(true);
     };
     window.addEventListener('workLogUpdated', handleUpdate);
     window.addEventListener('taskUpdated', handleUpdate);

@@ -2,12 +2,13 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAlert } from '../../../context/AlertContext';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { PriorityFlag, TaskTitleTooltip, getDisplayId } from './Tasks';
 import './Tasks.css';
 import './TaskGroups.css';
 import './Archive.css';
 
-export default function Archive({ user }) {
+export default function Archive({ user, isActive = true }) {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -30,24 +31,26 @@ export default function Archive({ user }) {
     return assignees.some(a => a === userId || a.toLowerCase() === userName);
   }, [user]);
 
-  const fetchArchivedTasks = useCallback(async () => {
-    setLoading(true);
+  const fetchArchivedTasks = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const data = await api.get('/tasks');
+      const data = await api.get('/tasks?status=Archived&compact=true');
       const all = data || [];
       const archived = all.filter(t => t.status === 'Archived' || t.status === 'Archive');
       setTasks(archived);
     } catch (err) {
       console.error('Failed to fetch archived tasks:', err);
-      toast('Failed to load archived tasks', 'error');
+      if (!silent) toast('Failed to load archived tasks', 'error');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
     fetchArchivedTasks();
   }, [fetchArchivedTasks]);
+
+  useAutoRefresh(fetchArchivedTasks, isActive, ['/tasks']);
 
   const canView    = can('archive', 'view');
   const canRestore = can('archive', 'restore');

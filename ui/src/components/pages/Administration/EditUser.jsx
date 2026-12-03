@@ -9,16 +9,15 @@ export default function EditUser({ userToEdit, onBack }) {
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState({});
   const [showPassword, setShowPassword] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const { alert } = useAlert();
-
-  
 
   const [form, setForm] = useState({ 
     firstName: userToEdit?.firstName || '',
     lastName: userToEdit?.lastName || '',
     fullName: userToEdit?.fullName || `${userToEdit?.firstName || ''} ${userToEdit?.lastName || ''}`.trim(),
     email: userToEdit?.email || '',
-    password: userToEdit?.password || '',
+    password: '',
     phoneNo: userToEdit?.phoneNo || '',
     empId: userToEdit?.empId || '',
     designation: userToEdit?.designation || '',
@@ -26,6 +25,26 @@ export default function EditUser({ userToEdit, onBack }) {
     role: userToEdit?.role || 'Employee',
     status: userToEdit?.status || 'Active'
   });
+
+  useEffect(() => {
+    if (!userToEdit) return;
+    setForm({
+      firstName: userToEdit.firstName || '',
+      lastName: userToEdit.lastName || '',
+      fullName: userToEdit.fullName || `${userToEdit.firstName || ''} ${userToEdit.lastName || ''}`.trim(),
+      email: userToEdit.email || '',
+      password: '',
+      phoneNo: userToEdit.phoneNo || '',
+      empId: userToEdit.empId || '',
+      designation: userToEdit.designation || '',
+      profileImage: userToEdit.profileImage || '',
+      role: userToEdit.role || 'Employee',
+      status: userToEdit.status || 'Active'
+    });
+    setIsUpdatingPassword(false);
+    setShowPassword(false);
+    setErrors({});
+  }, [userToEdit]);
 
   const handleFirstNameChange = (val) => {
     setForm(prev => ({
@@ -104,7 +123,11 @@ export default function EditUser({ userToEdit, onBack }) {
     if (!form.email) newErrors.email = "Email is required";
     else if (!emailRegex.test(form.email)) newErrors.email = "Invalid email format";
 
-    if (form.password && form.password.length < 6) newErrors.password = "Min 6 characters";
+    if (isUpdatingPassword) {
+      if (!form.password || form.password.trim().length < 6) {
+        newErrors.password = "New password must be at least 6 characters";
+      }
+    }
 
     if (form.phoneNo && !phoneRegex.test(form.phoneNo)) newErrors.phoneNo = "Min 10 digits";
     if (form.empId && !empIdRegex.test(form.empId)) newErrors.empId = "3-10 alphanumeric chars";
@@ -117,7 +140,11 @@ export default function EditUser({ userToEdit, onBack }) {
     setErrors({});
     setLoading(true);
     try {
-      await api.put(`/users/${userToEdit.id}`, form);
+      const { password, ...basePayload } = form;
+      const updatePayload = isUpdatingPassword && password.trim()
+        ? { ...basePayload, password: password.trim() }
+        : basePayload;
+      await api.put(`/users/${userToEdit.id}`, updatePayload);
       alert('User updated successfully!', 'success', 'Profile Updated');
       onBack();
     } catch (error) {
@@ -181,40 +208,100 @@ export default function EditUser({ userToEdit, onBack }) {
           <div className="saas-field">
             <label className="saas-label">Password</label>
             <div style={{ position: 'relative', width: '100%' }}>
-              <input 
-                className={`saas-input ${errors.password ? 'error' : ''}`} 
-                type={showPassword ? "text" : "password"} 
-                placeholder="Leave blank to keep current" 
-                value={form.password} 
-                autoComplete="new-password" 
-                onChange={e => setForm({...form, password: e.target.value})} 
-                style={{ paddingRight: '2.5rem' }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                style={{
-                  position: 'absolute',
-                  right: '12px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: '#64748b',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '4px',
-                  outline: 'none'
-                }}
-              >
-                {showPassword ? (
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                )}
-              </button>
+              {isUpdatingPassword ? (
+                <>
+                  <input 
+                    className={`saas-input ${errors.password ? 'error' : ''}`} 
+                    type={showPassword ? "text" : "password"} 
+                    placeholder="Enter new password (min 6 chars)" 
+                    value={form.password} 
+                    autoComplete="new-password" 
+                    autoFocus
+                    onChange={e => setForm({...form, password: e.target.value})} 
+                    style={{ paddingRight: '2.5rem' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    style={{
+                      position: 'absolute',
+                      right: '12px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: '#64748b',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '4px',
+                      outline: 'none'
+                    }}
+                  >
+                    {showPassword ? (
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <input
+                  className="saas-input"
+                  type="password"
+                  value="••••••••"
+                  readOnly
+                  disabled
+                  style={{ background: '#f8fafc', color: '#64748b', cursor: 'not-allowed' }}
+                />
+              )}
+            </div>
+            <div style={{ marginTop: '0.4rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+              {!isUpdatingPassword ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsUpdatingPassword(true);
+                    setForm(prev => ({ ...prev, password: '' }));
+                    setErrors(prev => ({ ...prev, password: undefined }));
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: '#2563eb',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textDecoration: 'underline'
+                  }}
+                >
+                  Update Password
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsUpdatingPassword(false);
+                    setShowPassword(false);
+                    setForm(prev => ({ ...prev, password: '' }));
+                    setErrors(prev => ({ ...prev, password: undefined }));
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: '#64748b',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textDecoration: 'underline'
+                  }}
+                >
+                  Cancel Password Update
+                </button>
+              )}
             </div>
             {errors.password && <span className="error-text">{errors.password}</span>}
           </div>

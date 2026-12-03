@@ -6,6 +6,7 @@ import './Projects.css';
 import './Tasks.css';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAlert } from '../../../context/AlertContext';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 
 const STATUS_HEADER_META = {
   'To Do':         { bg: '#78350f', fg: '#ffffff', border: '1px solid #5c2c06', dotColor: '#78350f', isDone: false },
@@ -104,8 +105,9 @@ const getAvatarColor = (name) => {
   return AVATAR_COLORS_LIST[charCode % AVATAR_COLORS_LIST.length];
 };
 
-export default function Projects({ user, initialSelectedProject, onClearInitialProject, onNavigateToTasks, initialProjectName, onProjectSelect }) {
+export default function Projects({ user, isActive = true, initialSelectedProject, onClearInitialProject, onNavigateToTasks, initialProjectName, onProjectSelect }) {
   const [projects, setProjects] = useState([]);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [expandedProj, setExpandedProj] = useState({});
   const [users, setUsers] = useState([]);
   const [clients, setClients] = useState([]);
@@ -487,6 +489,7 @@ export default function Projects({ user, initialSelectedProject, onClearInitialP
       setCurrentView('detail');
       if (onProjectSelect) onProjectSelect(initialSelectedProject.name);
       if (onClearInitialProject) onClearInitialProject();
+      fetchProjectDetail(initialSelectedProject.id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSelectedProject, onClearInitialProject]);
@@ -504,8 +507,10 @@ export default function Projects({ user, initialSelectedProject, onClearInitialP
         setCurrentView('detail');
         // Update parent with real name (for header display)
         if (onProjectSelect) onProjectSelect(proj.name);
+        fetchProjectDetail(proj.id);
       }
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialProjectName, projects, onProjectSelect]);
 
   // Synchronize detailTab state on browser navigation (e.g. Back/Forward)
@@ -541,23 +546,54 @@ export default function Projects({ user, initialSelectedProject, onClearInitialP
     return () => window.removeEventListener('taskUpdated', handleTaskUpdated);
   }, []);
 
-  // ── FETCH DATA ──
-  const fetchData = async (silent = false) => {
+  // ── FETCH LIST SUMMARY & SINGLE-PROJECT DETAIL ON DEMAND ──
+  const fetchProjectDetail = async (projectId, silent = false) => {
+    if (!projectId) return null;
+    if (!silent) setDetailLoading(true);
+    try {
+      const [detail, userData] = await Promise.all([
+        api.get(`/projects/${encodeURIComponent(projectId)}`),
+        users.length === 0 ? api.get('/users') : Promise.resolve(null)
+      ]);
+      if (userData) setUsers(userData);
+      if (detail) {
+        setSelectedProject(detail);
+        setProjects(prev => prev.map(p => (p.id === detail.id ? { ...p, ...detail } : p)));
+      }
+      return detail;
+    } catch (error) {
+      console.error('Fetch project detail error:', error);
+      return null;
+    } finally {
+      if (!silent) setDetailLoading(false);
+    }
+  };
+
+  const openProjectDetail = (proj) => {
+    if (!proj) return;
+    setSelectedProject(proj);
+    setCurrentView('detail');
+    setDetailTab('General');
+    window.location.hash = 'General';
+    if (onProjectSelect) onProjectSelect(proj.name);
+    fetchProjectDetail(proj.id);
+  };
+
+  const fetchData = async (silent = false, forceList = false) => {
+    if (silent && !forceList && currentView === 'detail' && selectedProject?.id) {
+      await fetchProjectDetail(selectedProject.id, true);
+      return;
+    }
     if (!silent) setLoading(true);
     try {
-      const [projData, userData, clientData] = await Promise.all([
+      const [projData, clientData] = await Promise.all([
         api.get('/projects'),
-        api.get('/users'),
         api.get('/clients')
       ]);
       setProjects(projData || []);
-      setUsers(userData || []);
       setClients(clientData || []);
-      
-      // Update selected project if we are in detail view
-      if (selectedProject) {
-        const updated = projData.find(p => p.id === selectedProject.id);
-        if (updated) setSelectedProject(updated);
+      if (currentView === 'detail' && selectedProject?.id) {
+        fetchProjectDetail(selectedProject.id, true);
       }
     } catch (error) {
       console.error('Fetch error:', error);
@@ -590,6 +626,10 @@ export default function Projects({ user, initialSelectedProject, onClearInitialP
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { fetchData(); }, []);
+
+  useAutoRefresh(() => {
+    fetchData(true, true);
+  }, isActive, ['/projects', '/tasks', '/task-lists', '/project-queries', '/users', '/clients', '/estimations']);
 
   const toggleProjExpand = (projId) => {
     setExpandedProj(prev => ({
@@ -1366,6 +1406,13 @@ export default function Projects({ user, initialSelectedProject, onClearInitialP
 
   // ── RENDER DETAIL VIEW ──
   const renderDetailContent = () => {
+    if (detailLoading && !selectedProject.taskLists) {
+      return (
+        <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b', background: 'white', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+          Loading project details...
+        </div>
+      );
+    }
     const rawMembers = (selectedProject.members || '').split(',').map(m => m.trim()).filter(m => m !== "");
     const projMembers = [...new Set(rawMembers)];
     
@@ -4097,13 +4144,7 @@ export default function Projects({ user, initialSelectedProject, onClearInitialP
                         <span 
                           className="project-name-link"
                           style={{ color: '#2563eb', fontWeight: 400, fontSize: '12px', cursor: 'pointer', transition: 'color 0.15s' }}
-                          onClick={() => {
-                            setSelectedProject(proj);
-                            setCurrentView('detail');
-                            setDetailTab('General');
-                            window.location.hash = 'General';
-                            if (onProjectSelect) onProjectSelect(proj.name);
-                          }}
+                          onClick={() => openProjectDetail(proj)}
                         >
                           {proj.name}
                         </span>
@@ -4168,13 +4209,7 @@ export default function Projects({ user, initialSelectedProject, onClearInitialP
 
                     <span className="mp-index">#{startIndex + idx + 1}</span>
                     <span 
-                      onClick={() => {
-                        setSelectedProject(proj);
-                        setCurrentView('detail');
-                        setDetailTab('General');
-                        window.location.hash = 'General';
-                        if (onProjectSelect) onProjectSelect(proj.name);
-                      }}
+                      onClick={() => openProjectDetail(proj)}
                       className="mp-name-link"
                     >
                       {proj.name}

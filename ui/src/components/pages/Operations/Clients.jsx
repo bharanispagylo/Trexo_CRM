@@ -3,8 +3,9 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import './Clients.css';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 
-export default function Clients({ user }) {
+export default function Clients({ user, isActive = true }) {
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -14,12 +15,8 @@ export default function Clients({ user }) {
   const { can } = usePermissions();
   const formRef = useRef(null);
 
-  useEffect(() => {
-    fetchClients();
-  }, []);
-
-  const fetchClients = async () => {
-    setLoading(true);
+  const fetchClients = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const data = await api.get('/clients');
       const sorted = (data || []).sort((a, b) => {
@@ -31,8 +28,14 @@ export default function Clients({ user }) {
     } catch (error) {
       console.error('Fetch error:', error);
     }
-    setLoading(false);
+    if (!silent) setLoading(false);
   };
+
+  useEffect(() => {
+    fetchClients();
+  }, []);
+
+  useAutoRefresh(fetchClients, isActive, ['/clients']);
 
   const handleSave = async () => {
     if (!form.company.trim()) {

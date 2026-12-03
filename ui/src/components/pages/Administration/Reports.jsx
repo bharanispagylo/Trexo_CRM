@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../../api/client';
 import './Reports.css';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 
 const formatDecimal = (hours) => {
   const val = parseFloat(hours);
@@ -78,11 +79,11 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
   const [clients, setClients] = useState([]);
   const [taskLists, setTaskLists] = useState([]);
 
-  const fetchReports = async () => {
+  const fetchReports = async (silent = false) => {
     try {
-      setLoading(true);
-      let data;
+      if (!silent) setLoading(true);
       const common = { project: selectedProject, assignee: selectedAssignee, client: selectedClient };
+      let reportPromise;
 
       if (reportType === 'daily') {
         const start = new Date(selectedDailyDate);
@@ -90,10 +91,10 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
         const end = new Date(selectedDailyDate);
         end.setHours(23, 59, 59, 999);
         const params = new URLSearchParams({ startDate: start.toISOString(), endDate: end.toISOString(), ...common });
-        data = await api.get(`/reports/range?${params.toString()}`);
+        reportPromise = api.get(`/reports/range?${params.toString()}`);
       } else if (reportType === 'monthly') {
         const params = new URLSearchParams({ month: selectedMonth, year: selectedYear, ...common });
-        data = await api.get(`/reports/monthly?${params.toString()}`);
+        reportPromise = api.get(`/reports/monthly?${params.toString()}`);
       } else if (reportType === 'weekly') {
         const range = getWeekRange(selectedWeekDate);
         const params = new URLSearchParams({
@@ -101,7 +102,7 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
           endDate:   new Date(new Date(range.sunday).setHours(23, 59, 59, 999)).toISOString(),
           ...common,
         });
-        data = await api.get(`/reports/range?${params.toString()}`);
+        reportPromise = api.get(`/reports/range?${params.toString()}`);
       } else {
         if (customStartDate && customEndDate) {
           const params = new URLSearchParams({
@@ -109,20 +110,21 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
             endDate:   new Date(new Date(customEndDate).setHours(23, 59, 59, 999)).toISOString(),
             ...common,
           });
-          data = await api.get(`/reports/range?${params.toString()}`);
+          reportPromise = api.get(`/reports/range?${params.toString()}`);
         } else {
-          data = [];
+          reportPromise = Promise.resolve([]);
         }
       }
-      setTasks(data || []);
-      
+
       if (projects.length === 0) {
-        const [projectsData, usersData, clientsData, taskListsData] = await Promise.all([
+        const [data, projectsData, usersData, clientsData, taskListsData] = await Promise.all([
+          reportPromise,
           api.get('/projects'),
           api.get('/users'),
           api.get('/clients'),
           api.get('/task-lists')
         ]);
+        setTasks(data || []);
         setProjects(projectsData || []);
         setAssignees(usersData || []);
         const sortedClients = (clientsData || []).sort((a, b) => {
@@ -132,11 +134,14 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
         });
         setClients(sortedClients);
         setTaskLists(taskListsData || []);
+      } else {
+        const data = await reportPromise;
+        setTasks(data || []);
       }
     } catch (err) {
       console.error('Failed to fetch reports:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -145,18 +150,30 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportType, selectedDailyDate, selectedMonth, selectedYear, customStartDate, customEndDate, selectedClient, selectedWeekDate, selectedProject, selectedAssignee]);
 
-  // Re-fetch when tab becomes active
-  useEffect(() => {
-    if (isActive) {
-      fetchReports();
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive]);
+  const fetchDropdownMeta = async () => {
+    try {
+      const [projectsData, usersData, clientsData, taskListsData] = await Promise.all([
+        api.get('/projects'),
+        api.get('/users'),
+        api.get('/clients'),
+        api.get('/task-lists')
+      ]);
+      setProjects(projectsData || []);
+      setAssignees(usersData || []);
+      setClients((clientsData || []).sort((a, b) => (a.company || a.name || '').toLowerCase().localeCompare((b.company || b.name || '').toLowerCase())));
+      setTaskLists(taskListsData || []);
+    } catch (_) {}
+  };
+
+  useAutoRefresh(() => {
+    fetchReports(true);
+    fetchDropdownMeta();
+  }, isActive, ['/reports', '/tasks', '/worklogs', '/projects', '/users', '/clients', '/task-lists']);
 
   // Live listener for work log / task updates
   useEffect(() => {
     const handleUpdate = () => {
-      fetchReports();
+      fetchReports(true);
     };
     window.addEventListener('workLogUpdated', handleUpdate);
     window.addEventListener('taskUpdated', handleUpdate);

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { TaskDetailView, TaskTitleTooltip, getDisplayId, formatDDMonDate } from './Tasks';
 import './TaskGroups.css';
 import './Tasks.css'; // import to ensure ClickUp styles are available
@@ -96,8 +97,11 @@ const initials = (name) => {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 };
 
-export default function TaskGroups({ user, onBack }) {
+export default function TaskGroups({ user, isActive = true, onBack }) {
   const [taskLists, setTaskLists] = useState([]);
+  const [loadedGroupIds, setLoadedGroupIds] = useState({});
+  const [loadingGroupIds, setLoadingGroupIds] = useState({});
+  const expandedListIdsRef = useRef([]);
   const [projects, setProjects] = useState([]);
   const [filterProjectId, setFilterProjectId] = useState('');
 
@@ -164,6 +168,15 @@ export default function TaskGroups({ user, onBack }) {
     setDrawerTask(task);
     setTaskDetailMode(editMode);
     setDrawerOpen(true);
+    if (task?.id) {
+      api.get(`/tasks/${task.id}`)
+        .then(fullTask => {
+          if (fullTask) {
+            setDrawerTask(prev => (prev && prev.id === fullTask.id ? { ...prev, ...fullTask } : prev));
+          }
+        })
+        .catch(console.error);
+    }
   };
 
   const closeTaskDetail = () => {
@@ -304,7 +317,7 @@ export default function TaskGroups({ user, onBack }) {
       setSubtaskDueDate('');
       setSubtaskPriority('Medium');
       setInlineSubtaskParentId(null);
-      fetchInitialData();
+      fetchInitialData(true);
     } catch (err) {
       console.error('Failed to save subtask:', err);
       toast('Failed to save subtask', 'error');
@@ -392,49 +405,68 @@ export default function TaskGroups({ user, onBack }) {
     }
   };
 
-  const fetchInitialData = useCallback(async () => {
-    const pageStartMs = performance.now();
-    const apiTimings = [];
-    const methodTimings = [];
-
-    setLoading(true);
+  const fetchGroupTasks = useCallback(async (groupId) => {
+    if (!groupId) return null;
+    setLoadingGroupIds(prev => ({ ...prev, [groupId]: true }));
     try {
-      const fetchRoute = async (name, route) => {
-        const t0 = performance.now();
-        const data = await api.get(route).catch(() => []);
-        const duration = Number((performance.now() - t0).toFixed(2));
-        apiTimings.push({ name, duration, items: Array.isArray(data) ? data.length : 0 });
-        return data;
-      };
+      const detail = await api.get(`/task-lists/${encodeURIComponent(groupId)}`);
+      if (detail) {
+        setTaskLists(prev => prev.map(l => (l.id === groupId ? { ...l, ...detail, tasks: detail.tasks || [] } : l)));
+        setLoadedGroupIds(prev => ({ ...prev, [groupId]: true }));
+      }
+      return detail;
+    } catch (error) {
+      console.error('Error fetching group tasks:', error);
+      return null;
+    } finally {
+      setLoadingGroupIds(prev => ({ ...prev, [groupId]: false }));
+    }
+  }, []);
 
+  const fetchInitialData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
       const [listsData, projectsData, usersData] = await Promise.all([
-        fetchRoute('GET /task-lists', '/task-lists'),
-        fetchRoute('GET /projects', '/projects'),
-        fetchRoute('GET /users', '/users')
+        api.get('/task-lists').catch(() => []),
+        api.get('/projects').catch(() => []),
+        api.get('/users').catch(() => [])
       ]);
-      
-      setTaskLists(listsData || []);
+
+      setTaskLists(prevLists => {
+        const prevMap = new Map(prevLists.map(l => [l.id, l]));
+        return (listsData || []).map(l => {
+          const prev = prevMap.get(l.id);
+          return prev && prev.tasks && prev.tasks.length > 0 ? { ...l, tasks: prev.tasks } : l;
+        });
+      });
       setProjects(projectsData || []);
       setUsers(usersData || []);
 
-      const m0 = performance.now();
-      // Auto-expand the first category by default
-      if (listsData && listsData.length > 0) {
-        setExpandedListIds([listsData[0].id]);
+      const currentExpanded = expandedListIdsRef.current;
+      if (currentExpanded.length > 0) {
+        currentExpanded.forEach(gid => fetchGroupTasks(gid));
       }
-      const dExp = Number((performance.now() - m0).toFixed(2));
-      methodTimings.push({ name: 'Task Groups Category Auto-Expansion', duration: dExp });
-
-      const logPagePerf = (pageName, apis, methods, startMs) => {};
-
-      logPagePerf('TASK GROUPS PAGE', apiTimings, methodTimings, pageStartMs);
     } catch (error) {
       console.error('Error fetching task groups data:', error);
-      toast('Failed to load data', 'error');
+      if (!silent) toast('Failed to load data', 'error');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [toast]);
+  }, [toast, fetchGroupTasks]);
+
+  useEffect(() => {
+    expandedListIdsRef.current = expandedListIds;
+  }, [expandedListIds]);
+
+  useEffect(() => {
+    if (activeTab === 'favourites' && favouritesView === 'kanban') {
+      taskLists
+        .filter(l => l.isFavorite && !loadedGroupIds[l.id] && !loadingGroupIds[l.id])
+        .forEach(l => fetchGroupTasks(l.id));
+    }
+  }, [activeTab, favouritesView, taskLists, loadedGroupIds, loadingGroupIds, fetchGroupTasks]);
+
+  useAutoRefresh(fetchInitialData, isActive, ['/task-lists', '/tasks', '/projects', '/users', '/estimations']);
 
   useEffect(() => {
     fetchInitialData();
@@ -467,7 +499,14 @@ export default function TaskGroups({ user, onBack }) {
   const fetchTaskListsOnly = async () => {
     try {
       const listsData = await api.get('/task-lists');
-      setTaskLists(listsData || []);
+      setTaskLists(prevLists => {
+        const prevMap = new Map(prevLists.map(l => [l.id, l]));
+        return (listsData || []).map(l => {
+          const prev = prevMap.get(l.id);
+          return prev && prev.tasks && prev.tasks.length > 0 ? { ...l, tasks: prev.tasks } : l;
+        });
+      });
+      expandedListIdsRef.current.forEach(gid => fetchGroupTasks(gid));
     } catch (error) {
       console.error('Error refreshing task groups:', error);
     }
@@ -490,11 +529,15 @@ export default function TaskGroups({ user, onBack }) {
     }
   };
 
-  // Expand / collapse accordion
+  // Expand / collapse accordion (load group tasks lazily on expand)
   const toggleListAccordion = (id) => {
+    const isExpanding = !expandedListIds.includes(id);
     setExpandedListIds(prev => 
-      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+      isExpanding ? [...prev, id] : prev.filter(item => item !== id)
     );
+    if (isExpanding && !loadedGroupIds[id]) {
+      fetchGroupTasks(id);
+    }
   };
 
   // Create Task Group
@@ -753,7 +796,7 @@ export default function TaskGroups({ user, onBack }) {
         } catch (error) {
           console.error('Error changing task group via drop:', error);
           toast('Failed to change task group', 'error');
-          fetchInitialData();
+          fetchInitialData(true);
         }
       }
     }
@@ -863,7 +906,10 @@ export default function TaskGroups({ user, onBack }) {
       const titleB = b.title || '';
       return titleA.localeCompare(titleB, undefined, { sensitivity: 'base' });
     });
-    const hasTasks = listTasks.length > 0;
+    const isGroupLoaded = !!loadedGroupIds[list.id];
+    const isGroupLoading = !!loadingGroupIds[list.id] && !isGroupLoaded;
+    const displayTaskCount = isGroupLoaded ? listTasks.length : (list.taskCount ?? list._count?.tasks ?? listTasks.length);
+    const hasTasks = displayTaskCount > 0;
 
     return (
       <div key={list.id} className="cu-status-section">
@@ -918,7 +964,7 @@ export default function TaskGroups({ user, onBack }) {
                     {list.project.name}
                   </span>
                 )}
-                <span className="cu-section-count" style={{ fontSize: '0.75rem', color: '#64748b', background: '#f1f5f9', padding: '0.15rem 0.4rem', borderRadius: '12px', fontWeight: '700', flexShrink: 0 }}>{listTasks.length}</span>
+                <span className="cu-section-count" style={{ fontSize: '0.75rem', color: '#64748b', background: '#f1f5f9', padding: '0.15rem 0.4rem', borderRadius: '12px', fontWeight: '700', flexShrink: 0 }}>{displayTaskCount}</span>
               </>
             )}
           </div>
@@ -983,7 +1029,11 @@ export default function TaskGroups({ user, onBack }) {
           </div>
         </div>
 
-        {!isCollapsed && hasTasks && (() => {
+        {!isCollapsed && isGroupLoading && (
+          <div style={{ padding: '0.85rem 2rem', color: '#64748b', fontSize: '0.85rem' }}>Loading tasks...</div>
+        )}
+
+        {!isCollapsed && !isGroupLoading && hasTasks && (() => {
           const allTasks = (list.tasks || []).filter(t => (t.taskType || '').toLowerCase() !== 'calls/meetings' && t.taskType !== 'Recurring Task' && !t.recurringTemplateId);
           const firstStatusWithTasks = COLUMNS.find(c => allTasks.some(t => (t.status || 'To Do') === c.id))?.id || null;
 

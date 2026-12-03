@@ -3,8 +3,9 @@ import { api } from '../../../api/client';
 import './Users.css';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAlert } from '../../../context/AlertContext';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 
-export default function Users({ onAddUser, onEditUser }) {
+export default function Users({ isActive = true, onAddUser, onEditUser }) {
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState(['Admin', 'Employee']);
   const [loading, setLoading] = useState(true);
@@ -21,8 +22,8 @@ export default function Users({ onAddUser, onEditUser }) {
   const [reassigning, setReassigning] = useState(false);
   const [deleteAfterReassign, setDeleteAfterReassign] = useState(false);
 
-  const fetchUsers = async () => {
-    setLoading(true);
+  const fetchUsers = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const userData = await api.get('/users');
       const sortedUsers = (userData || []).sort((a, b) => {
@@ -44,10 +45,12 @@ export default function Users({ onAddUser, onEditUser }) {
     } catch (error) {
       console.error('Fetch error:', error);
     }
-    setLoading(false);
+    if (!silent) setLoading(false);
   };
 
   useEffect(() => { fetchUsers(); }, []);
+
+  useAutoRefresh(fetchUsers, isActive, ['/users', '/roles']);
 
   const filteredUsers = selectedRoleFilter === 'All'
     ? users

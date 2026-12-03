@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../../api/client';
 import './Reports.css';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 
 const formatDecimal = (hours) => {
   const val = parseFloat(hours);
@@ -152,27 +153,27 @@ export default function ReportsStatusBased({
     }
   }, [assignees, selectedAssignee]);
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      let data;
       const isSelfOnly = worklogLevel === 'Self' || !isTeamLeadOrAdmin;
       const assigneeValue = isSelfOnly ? (user?.id || '') : selectedAssignee;
       const common = { project: selectedProject, assignee: assigneeValue, client: selectedClient, status: selectedStatus };
+      let reportPromise;
 
       if (reportType === 'daily') {
         const params = new URLSearchParams({ period: 'daily', date: selectedDailyDate, ...common });
-        data = await api.get(`/reports/status-based?${params}`);
+        reportPromise = api.get(`/reports/status-based?${params}`);
       } else if (reportType === 'monthly') {
         const params = new URLSearchParams({
           period: 'monthly',
           date: `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-01`,
           ...common,
         });
-        data = await api.get(`/reports/status-based?${params}`);
+        reportPromise = api.get(`/reports/status-based?${params}`);
       } else if (reportType === 'weekly') {
         const params = new URLSearchParams({ period: 'weekly', date: selectedWeekDate, ...common });
-        data = await api.get(`/reports/status-based?${params}`);
+        reportPromise = api.get(`/reports/status-based?${params}`);
       } else {
         if (customStartDate && customEndDate) {
           const params = new URLSearchParams({
@@ -181,25 +182,31 @@ export default function ReportsStatusBased({
             endDate:   new Date(new Date(customEndDate).setHours(23, 59, 59, 999)).toISOString(),
             ...common,
           });
-          data = await api.get(`/reports/status-based?${params}`);
+          reportPromise = api.get(`/reports/status-based?${params}`);
         } else {
-          data = [];
+          reportPromise = Promise.resolve([]);
         }
       }
-      setTasks(data || []);
 
       if (projects.length === 0) {
-        const [pData, uData, cData] = await Promise.all([
-          api.get('/projects'), api.get('/users'), api.get('/clients')
+        const [data, pData, uData, cData] = await Promise.all([
+          reportPromise,
+          api.get('/projects'),
+          api.get('/users'),
+          api.get('/clients')
         ]);
+        setTasks(data || []);
         setProjects(pData || []);
         setAssignees(uData || []);
         setClients((cData || []).sort((a, b) => (a.company || a.name || '').localeCompare(b.company || b.name || '')));
+      } else {
+        const data = await reportPromise;
+        setTasks(data || []);
       }
     } catch (err) {
       console.error('Status-based report fetch error:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -220,18 +227,26 @@ export default function ReportsStatusBased({
     selectedStatus
   ]);
 
-  // Re-fetch when tab becomes active
-  useEffect(() => {
-    if (isActive) {
-      fetchData();
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive]);
+  const fetchDropdownMeta = async () => {
+    try {
+      const [pData, uData, cData] = await Promise.all([
+        api.get('/projects'), api.get('/users'), api.get('/clients')
+      ]);
+      setProjects(pData || []);
+      setAssignees(uData || []);
+      setClients((cData || []).sort((a, b) => (a.company || a.name || '').localeCompare(b.company || b.name || '')));
+    } catch (_) {}
+  };
+
+  useAutoRefresh(() => {
+    fetchData(true);
+    fetchDropdownMeta();
+  }, isActive, ['/reports', '/tasks', '/worklogs', '/projects', '/users', '/clients']);
 
   // Live listener for work log / task updates
   useEffect(() => {
     const handleUpdate = () => {
-      fetchData();
+      fetchData(true);
     };
     window.addEventListener('workLogUpdated', handleUpdate);
     window.addEventListener('taskUpdated', handleUpdate);

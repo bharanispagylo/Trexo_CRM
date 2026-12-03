@@ -19,12 +19,18 @@ const getHeaders = (customHeaders = {}) => {
   return headers;
 };
 
-// In-flight GET request deduplication map to prevent redundant concurrent fetches
+// In-flight GET request deduplication + short-lived client cache (auto-cleared on any mutation)
 const pendingRequests = new Map();
-
-// Client-side short-term response cache for instant navigation between modules
 const clientCache = new Map();
-const CACHE_TTL_MS = 20000; // 20 seconds
+const CLIENT_CACHE_TTL_MS = 30000; // 30s across tab switches; cleared immediately on POST/PUT/DELETE
+
+function notifyDataChanged(method, route) {
+  pendingRequests.clear();
+  clientCache.clear();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('crmDataChanged', { detail: { method, route } }));
+  }
+}
 
 export const clearClientCache = (keyPrefix = null) => {
   if (!keyPrefix) {
@@ -42,13 +48,11 @@ export const api = {
   clearCache: clearClientCache,
 
   async get(route, options = {}) {
-    const isFresh = options.fresh === true;
-
-    // Check client memory cache first for instant render
-    if (!isFresh && clientCache.has(route)) {
-      const entry = clientCache.get(route);
-      if (Date.now() - entry.timestamp < CACHE_TTL_MS) {
-        return entry.data;
+    const bypassCache = options?.bypassCache === true || options?.fresh === true;
+    if (!bypassCache && clientCache.has(route)) {
+      const cached = clientCache.get(route);
+      if (Date.now() - cached.time < CLIENT_CACHE_TTL_MS) {
+        return cached.data;
       }
       clientCache.delete(route);
     }
@@ -68,7 +72,7 @@ export const api = {
           throw new Error(errorData.details || errorData.error || `GET ${route} failed: ${res.status}`);
         }
         const data = await res.json();
-        clientCache.set(route, { data, timestamp: Date.now() });
+        clientCache.set(route, { data, time: Date.now() });
         return data;
       } finally {
         pendingRequests.delete(route);
@@ -91,7 +95,9 @@ export const api = {
       const errorData = await res.json().catch(() => ({}));
       throw new Error(errorData.details || errorData.error || `POST ${route} failed: ${res.status}`);
     }
-    return res.json();
+    const data = await res.json();
+    notifyDataChanged('POST', route);
+    return data;
   },
 
   async put(route, body) {
@@ -106,7 +112,9 @@ export const api = {
       const errorData = await res.json().catch(() => ({}));
       throw new Error(errorData.details || errorData.error || `PUT ${route} failed: ${res.status}`);
     }
-    return res.json();
+    const data = await res.json();
+    notifyDataChanged('PUT', route);
+    return data;
   },
 
   async delete(route) {
@@ -120,6 +128,8 @@ export const api = {
       const errorData = await res.json().catch(() => ({}));
       throw new Error(errorData.details || errorData.error || `DELETE ${route} failed: ${res.status}`);
     }
-    return res.json();
+    const data = await res.json();
+    notifyDataChanged('DELETE', route);
+    return data;
   },
 };

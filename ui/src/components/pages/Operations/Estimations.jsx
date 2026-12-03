@@ -3,8 +3,9 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import './Estimations.css';
 import { usePermissions } from '../../../hooks/usePermissions';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 
-export default function Estimations({ user }) {
+export default function Estimations({ user, isActive = true }) {
   const [estimations, setEstimations] = useState([]);
   const { can } = usePermissions();
 
@@ -35,31 +36,54 @@ export default function Estimations({ user }) {
     return clientObj && clientObj.id === selectedClientFilter;
   });
 
-  const fetchData = async () => {
-    setLoading(true);
+  const ensureMetaLoaded = async (includeConvertMeta = false) => {
+    const needProjects = projects.length === 0;
+    const needUsers = includeConvertMeta && users.length === 0;
+    const needLists = includeConvertMeta && taskLists.length === 0;
+    const needClients = clients.length === 0;
+    if (!needProjects && !needUsers && !needLists && !needClients) return;
     try {
-      const [estData, projData, clientData, usersData, listsData] = await Promise.all([
-        api.get('/estimations'),
-        api.get('/projects'),
-        api.get('/clients'),
-        api.get('/users'),
-        api.get('/task-lists')
+      const [projData, usersData, listsData, clientData] = await Promise.all([
+        needProjects ? api.get('/projects') : Promise.resolve(null),
+        needUsers ? api.get('/users') : Promise.resolve(null),
+        needLists ? api.get('/task-lists') : Promise.resolve(null),
+        needClients ? api.get('/clients') : Promise.resolve(null)
       ]);
+      if (projData) setProjects(projData);
+      if (usersData) setUsers(usersData);
+      if (listsData) setTaskLists(listsData);
+      if (clientData) setClients(clientData);
+    } catch (err) {
+      console.error('Failed to fetch estimation dropdown metadata:', err);
+    }
+  };
+
+  const fetchData = async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const estData = await api.get('/estimations');
       setEstimations(estData || []);
-      setProjects(projData || []);
-      setClients(clientData || []);
-      setUsers(usersData || []);
-      setTaskLists(listsData || []);
+      if (clients.length === 0) {
+        api.get('/clients').then(d => setClients(d || [])).catch(() => {});
+      }
+      if (convertModal.isOpen) {
+        ensureMetaLoaded(true);
+      } else if (showForm || viewingEstimation) {
+        ensureMetaLoaded(false);
+      }
     } catch (err) {
       console.error('Failed to fetch estimations data:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useAutoRefresh(fetchData, isActive, ['/estimations', '/projects', '/clients', '/users', '/task-lists']);
 
   const formatEstimationId = (estimationNo, id) => {
     const estId = estimationNo || `EST-${id.slice(-4).toUpperCase()}`;
@@ -117,15 +141,38 @@ export default function Estimations({ user }) {
     }, 'Delete Estimation');
   };
 
+  const openEstimationDetail = async (est) => {
+    setViewingEstimation(est);
+    ensureMetaLoaded();
+    if (est?.id) {
+      api.get(`/estimations/${est.id}`)
+        .then(detail => {
+          if (detail) {
+            setViewingEstimation(prev => (prev && prev.id === detail.id ? detail : prev));
+          }
+        })
+        .catch(console.error);
+    }
+  };
+
   const handleEdit = (est) => {
     setForm(est);
     setShowForm(true);
     setErrors({});
+    ensureMetaLoaded();
+    if (est?.id && est.description === undefined) {
+      api.get(`/estimations/${est.id}`)
+        .then(detail => {
+          if (detail) setForm(detail);
+        })
+        .catch(console.error);
+    }
   };
 
   const handleConvertClick = (est) => {
     setConvertModal({ isOpen: true, estimation: est });
     setConvertForm({ projectId: est.projectId || '', assignees: '', assignedDate: '', dueDate: '', priority: 'Medium', taskListId: '', taskType: 'Feature' });
+    ensureMetaLoaded(true);
   };
 
   const submitConvert = async () => {
@@ -317,7 +364,7 @@ export default function Estimations({ user }) {
             </select>
           )}
           {can('estimations', 'create') && (
-            <button className="estimations-btn-primary estimations-btn-add" onClick={() => { setForm({ taskName: '', description: '', client: '', clientId: '', projectId: '', estimatedHours: 0 }); setShowForm(true); }}>
+            <button className="estimations-btn-primary estimations-btn-add" onClick={() => { setForm({ taskName: '', description: '', client: '', clientId: '', projectId: '', estimatedHours: 0 }); setShowForm(true); ensureMetaLoaded(); }}>
               <svg className="estimations-btn-plus-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
               <span className="estimations-btn-text">New Estimation</span>
               <span className="estimations-btn-icon" style={{ display: 'none' }}>+</span>
@@ -383,7 +430,7 @@ export default function Estimations({ user }) {
                 </div>
                 <h3 className="estimations-empty-text">No Estimations Found</h3>
                 <p className="estimations-empty-desc">Create task estimations to calculate labor and effort before deploying them to your active board.</p>
-                <button className="estimations-btn-outline" onClick={() => setShowForm(true)}>Create First Estimation</button>
+                <button className="estimations-btn-outline" onClick={() => { setShowForm(true); ensureMetaLoaded(); }}>Create First Estimation</button>
               </div>
             ) : (
               <table className="estimations-table">
@@ -399,14 +446,14 @@ export default function Estimations({ user }) {
                 </thead>
                 <tbody>
                   {filteredEstimations.map(est => (
-                    <tr key={est.id} onClick={() => setViewingEstimation(est)} style={{ cursor: 'pointer' }}>
+                    <tr key={est.id} onClick={() => openEstimationDetail(est)} style={{ cursor: 'pointer' }}>
                       <td data-label="Task" style={{ fontWeight: '500',fontSize:'12px' }}>
                         <span className="cu-task-id-prefix" style={{ color: 'rgb(148, 163, 184)', fontWeight: '550', marginRight: '8px' }}>
                           {formatEstimationId(est.estimationNo, est.id)}
                         </span>
                         <span
                           style={{ color: '#2563eb', cursor: 'pointer' }}
-                          onClick={() => setViewingEstimation(est)}
+                          onClick={(e) => { e.stopPropagation(); openEstimationDetail(est); }}
                         >
                           {est.taskName}
                         </span>

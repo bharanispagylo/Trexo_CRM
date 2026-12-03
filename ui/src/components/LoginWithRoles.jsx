@@ -1,8 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import "./LoginWithRoles.css";
 import DashboardLayout from "./DashboardLayout";
 import { api } from "../api/client";
 import { PermissionProvider, usePermissions } from "../hooks/usePermissions";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 
 
 // ── Mock Users Database Removed ──────────────────────────────
@@ -602,7 +603,7 @@ function ForgotPasswordPage({ onBackToLogin }) {
 // ══════════════════════════════════════════════════════════
 //  MOBILE HOME DASHBOARD (ClickUp-style)
 // ══════════════════════════════════════════════════════════
-function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, priorityCount, upcomingCount, setActiveTab }) {
+function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, priorityCount, upcomingCount, setActiveTab, isActive = true }) {
   const [projectTaskCounts, setProjectTaskCounts] = useState({});
   const [myProjects, setMyProjects] = useState([]);
   const [allTasks, setAllTasks] = useState([]);
@@ -619,33 +620,27 @@ function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, pri
   const [mhdUpcoming, setMhdUpcoming] = useState(0);
   const [mhdMyTasks, setMhdMyTasks] = useState(0);
 
-  useEffect(() => {
-    const fetchMobileDashboardData = async () => {
-      const pageStartMs = performance.now();
-      const apiTimings = [];
-      const methodTimings = [];
+  const fetchMobileDashboardData = useCallback(async () => {
+    const pageStartMs = performance.now();
+    const apiTimings = [];
+    const methodTimings = [];
 
-      try {
-        const fetchRoute = async (name, route) => {
-          const t0 = performance.now();
-          const data = await api.get(route).catch(() => []);
-          const duration = Number((performance.now() - t0).toFixed(2));
-          apiTimings.push({ name, duration, items: Array.isArray(data) ? data.length : 0 });
-          return data;
-        };
+    try {
+      const fetchRoute = async (name, route) => {
+        const t0 = performance.now();
+        const data = await api.get(route).catch(() => []);
+        const duration = Number((performance.now() - t0).toFixed(2));
+        apiTimings.push({ name, duration, items: Array.isArray(data) ? data.length : 0 });
+        return data;
+      };
 
-        const [lists, tasks, projects, clients, users] = await Promise.all([
-          fetchRoute('GET /task-lists', '/task-lists'),
-          fetchRoute('GET /tasks', '/tasks'),
-          fetchRoute('GET /projects', '/projects'),
-          fetchRoute('GET /clients', '/clients'),
-          fetchRoute('GET /users', '/users')
-        ]);
+      const [tasks, projects] = await Promise.all([
+        fetchRoute('GET /tasks', '/tasks?scope=dashboard'),
+        fetchRoute('GET /projects', '/projects')
+      ]);
 
-        setAllTasks(tasks || []);
-        setAllProjects(projects || []);
-        setAllClients(clients || []);
-        setAllUsers(users || []);
+      setAllTasks(tasks || []);
+      setAllProjects(projects || []);
 
         const m0 = performance.now();
         // Filter tasks to only those assigned to the logged-in user
@@ -718,11 +713,7 @@ function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, pri
 
         const projCounts = {};
         activeMyTasks.forEach(t => {
-          let projId = t.projectId;
-          if (!projId && t.taskListId) {
-            const list = (lists || []).find(l => l.id === t.taskListId);
-            if (list) projId = list.projectId;
-          }
+          const projId = t.projectId;
           const key = projId || '__personal__';
           projCounts[key] = (projCounts[key] || 0) + 1;
         });
@@ -741,9 +732,13 @@ function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, pri
       } catch (err) {
         console.error('Failed to fetch mobile dashboard data:', err);
       }
-    };
-    fetchMobileDashboardData();
   }, [user]);
+
+  useEffect(() => {
+    fetchMobileDashboardData();
+  }, [fetchMobileDashboardData]);
+
+  useAutoRefresh(fetchMobileDashboardData, isActive, ['/tasks', '/projects', '/clients', '/users']);
 
   const q = searchQuery.trim().toLowerCase();
 
@@ -842,7 +837,11 @@ function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, pri
           className="mhd-search-input"
           value={searchQuery}
           onChange={e => { setSearchQuery(e.target.value); setShowSearchResults(true); }}
-          onFocus={() => setShowSearchResults(true)}
+          onFocus={() => {
+            setShowSearchResults(true);
+            if (allClients.length === 0) api.get('/clients').then(d => setAllClients(d || [])).catch(() => {});
+            if (allUsers.length === 0) api.get('/users').then(d => setAllUsers(d || [])).catch(() => {});
+          }}
           onBlur={() => setTimeout(() => setShowSearchResults(false), 250)}
           placeholder="Search tasks, projects, clients..."
         />
@@ -953,27 +952,24 @@ function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, pri
 //  ADMIN DASHBOARD
 // ══════════════════════════════════════════════════════════
 
-function AdminDashboard({ user, onLogout, setActiveTab, handleTaskClick }) {
+function AdminDashboard({ user, onLogout, setActiveTab, handleTaskClick, isActive = true }) {
   const [tasks, setTasks] = useState({ today: [], upcoming: [], backlog: [] });
   const [projects, setProjects] = useState([]);
 
+  const fetchData = useCallback(async () => {
+    const pageStartMs = performance.now();
+    const apiTimings = [];
+    const methodTimings = [];
 
-  useEffect(() => {
-    const fetchData = async () => {
-      const pageStartMs = performance.now();
-      const apiTimings = [];
-      const methodTimings = [];
-
-      try {
-        const tTasks = performance.now();
-        const allTasksRaw = await api.get('/tasks').catch(() => []);
-        const dTasks = Number((performance.now() - tTasks).toFixed(2));
-        apiTimings.push({ name: 'GET /tasks', duration: dTasks, items: (allTasksRaw || []).length });
-
-        const tProj = performance.now();
-        const projectsData = await api.get('/projects').catch(() => []);
-        const dProj = Number((performance.now() - tProj).toFixed(2));
-        apiTimings.push({ name: 'GET /projects', duration: dProj, items: (projectsData || []).length });
+    try {
+      const tParallel = performance.now();
+      const [allTasksRaw, projectsData] = await Promise.all([
+        api.get('/tasks?scope=dashboard').catch(() => []),
+        api.get('/projects').catch(() => [])
+      ]);
+      const dParallel = Number((performance.now() - tParallel).toFixed(2));
+      apiTimings.push({ name: 'GET /tasks?scope=dashboard', duration: dParallel, items: (allTasksRaw || []).length });
+      apiTimings.push({ name: 'GET /projects', duration: dParallel, items: (projectsData || []).length });
 
         const allTasks = allTasksRaw || [];
         setProjects(projectsData || []);
@@ -1034,9 +1030,13 @@ function AdminDashboard({ user, onLogout, setActiveTab, handleTaskClick }) {
       } catch (err) {
         console.error('Failed to fetch dashboard data', err);
       }
-    };
-    fetchData();
   }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  useAutoRefresh(fetchData, isActive, ['/tasks', '/projects']);
 
   const renderTaskCard = (title, tasksList, type) => {
     const isBacklog = type === 'backlog';
@@ -1198,6 +1198,7 @@ function AdminDashboard({ user, onLogout, setActiveTab, handleTaskClick }) {
         priorityCount={_prio}
         upcomingCount={tasks.upcoming.length}
         setActiveTab={setActiveTab}
+        isActive={isActive}
       />
 
       {/* ── Desktop panel layout ── */}
@@ -1223,20 +1224,19 @@ function AdminDashboard({ user, onLogout, setActiveTab, handleTaskClick }) {
 // ══════════════════════════════════════════════════════════
 //  EMPLOYEE DASHBOARD
 // ══════════════════════════════════════════════════════════
-function EmployeeDashboard({ user, onLogout, setActiveTab, handleTaskClick }) {
+function EmployeeDashboard({ user, onLogout, setActiveTab, handleTaskClick, isActive = true }) {
   const [tasks, setTasks] = useState({ today: [], upcoming: [], backlog: [] });
 
-  useEffect(() => {
-    const fetchData = async () => {
-      const pageStartMs = performance.now();
-      const apiTimings = [];
-      const methodTimings = [];
+  const fetchData = useCallback(async () => {
+    const pageStartMs = performance.now();
+    const apiTimings = [];
+    const methodTimings = [];
 
-      try {
+    try {
         const userName = (user.fullName || user.firstName || '').trim().toLowerCase();
 
         const tTasks = performance.now();
-        const allTasks = await api.get('/tasks').catch(() => []);
+        const allTasks = await api.get('/tasks?scope=dashboard').catch(() => []);
         const dTasks = Number((performance.now() - tTasks).toFixed(2));
         apiTimings.push({ name: 'GET /tasks', duration: dTasks, items: (allTasks || []).length });
 
@@ -1306,9 +1306,13 @@ function EmployeeDashboard({ user, onLogout, setActiveTab, handleTaskClick }) {
       } catch (error) {
         console.error("Error fetching dashboard data:", error);
       }
-    };
-    fetchData();
   }, [user]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  useAutoRefresh(fetchData, isActive, ['/tasks', '/projects']);
 
   const renderTaskCard = (title, tasksList, type) => {
     const isBacklog = type === 'backlog';
@@ -1466,6 +1470,7 @@ function EmployeeDashboard({ user, onLogout, setActiveTab, handleTaskClick }) {
         priorityCount={_eprio}
         upcomingCount={tasks.upcoming.length}
         setActiveTab={setActiveTab}
+        isActive={isActive}
       />
 
       {/* ── Desktop panel layout ── */}
@@ -1543,7 +1548,7 @@ function DashboardContainer({ user, onLogout }) {
   const { getLevel } = usePermissions();
   const dashboardView = getLevel('dashboard', 'view');
 
-  const renderOverview = (setActiveTab, handleTaskClick) => {
+  const renderOverview = (setActiveTab, handleTaskClick, isActive = true) => {
     if (dashboardView === 'None' && user.role?.toLowerCase() !== 'admin') {
       return (
         <div className="db-overview-page" style={{ padding: '2rem 3rem' }}>
@@ -1553,9 +1558,9 @@ function DashboardContainer({ user, onLogout }) {
       );
     }
     if (dashboardView === 'All' || user.role?.toLowerCase() === 'admin') {
-      return <AdminDashboard user={user} onLogout={onLogout} setActiveTab={setActiveTab} handleTaskClick={handleTaskClick} />;
+      return <AdminDashboard user={user} onLogout={onLogout} setActiveTab={setActiveTab} handleTaskClick={handleTaskClick} isActive={isActive} />;
     }
-    return <EmployeeDashboard user={user} onLogout={onLogout} setActiveTab={setActiveTab} handleTaskClick={handleTaskClick} />;
+    return <EmployeeDashboard user={user} onLogout={onLogout} setActiveTab={setActiveTab} handleTaskClick={handleTaskClick} isActive={isActive} />;
   };
 
   return (

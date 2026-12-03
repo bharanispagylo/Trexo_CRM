@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../../api/client';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import './Reports.css';
 
 const formatWorklogHours = (hoursDecimal) => {
@@ -44,13 +45,13 @@ export default function DailyLoadAll({ onUserClick, isActive }) {
   const [allWorklogs, setAllWorklogs] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [userData, taskData, worklogData] = await Promise.all([
         api.get('/users').catch(() => []),
-        api.get('/tasks').catch(() => []),
-        api.get('/worklogs').catch(() => [])
+        api.get('/tasks?excludeArchived=true&compact=true').catch(() => []),
+        api.get('/worklogs?compact=true').catch(() => [])
       ]);
       setUsers(userData || []);
       setAllTasks((taskData || []).filter(t => t.status !== 'Archived' && t.status !== 'Archive' && (t.taskType || '').toLowerCase() !== 'calls/meetings'));
@@ -58,7 +59,7 @@ export default function DailyLoadAll({ onUserClick, isActive }) {
     } catch (err) {
       console.error('Error fetching Daily Load All report data:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -66,17 +67,12 @@ export default function DailyLoadAll({ onUserClick, isActive }) {
     fetchData();
   }, []);
 
-  // Re-fetch when tab becomes active
-  useEffect(() => {
-    if (isActive) {
-      fetchData();
-    }
-  }, [isActive]);
+  useAutoRefresh(fetchData, isActive, ['/tasks', '/worklogs', '/users']);
 
   // Live listener for work log / task updates
   useEffect(() => {
     const handleUpdate = () => {
-      fetchData();
+      fetchData(true);
     };
     window.addEventListener('workLogUpdated', handleUpdate);
     window.addEventListener('taskUpdated', handleUpdate);

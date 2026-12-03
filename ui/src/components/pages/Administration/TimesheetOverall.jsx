@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../../../api/client';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import './Reports.css';
 
 const TODAY = new Date().toISOString().split('T')[0];
@@ -114,8 +115,8 @@ export default function TimesheetOverall({ onUserClick, isActive }) {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const { startDate, endDate } = getDateRange(filter, selectedDate);
       const data = await api.get(`/worklogs?startDate=${startDate}&endDate=${endDate}&includeCalls=true`);
@@ -123,7 +124,7 @@ export default function TimesheetOverall({ onUserClick, isActive }) {
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -132,18 +133,12 @@ export default function TimesheetOverall({ onUserClick, isActive }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter, selectedDate]);
 
-  // Re-fetch when tab becomes active
-  useEffect(() => {
-    if (isActive) {
-      fetchData();
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive]);
+  useAutoRefresh(fetchData, isActive, ['/worklogs', '/tasks', '/users']);
 
   // Live listener for work log / task updates
   useEffect(() => {
     const handleUpdate = () => {
-      fetchData();
+      fetchData(true);
     };
     window.addEventListener('workLogUpdated', handleUpdate);
     window.addEventListener('taskUpdated', handleUpdate);
