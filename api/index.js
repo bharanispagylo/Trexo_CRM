@@ -1399,7 +1399,8 @@ app.get('/api/geocode/search', (req, res) => {
 
 app.get('/api/attendance', async (req, res) => {
   try {
-    const { empId, startDate, endDate, month, year } = req.query;
+    const { empId, startDate, endDate, month, year, compact } = req.query;
+    const isCompact = compact === 'true';
     let whereClause = {};
 
     if (empId) {
@@ -1422,6 +1423,25 @@ app.get('/api/attendance', async (req, res) => {
       if (prisma.attendance) {
         const attendance = await prisma.attendance.findMany({
           where: Object.keys(whereClause).length > 0 ? whereClause : undefined,
+          ...(isCompact ? {
+            select: {
+              id: true,
+              name: true,
+              empId: true,
+              role: true,
+              destination: true,
+              date: true,
+              checkIn: true,
+              checkOut: true,
+              breakTime: true,
+              totalWorkingHrs: true,
+              outTimeHrs: true,
+              status: true,
+              location: true,
+              outLocation: true,
+              createdAt: true
+            }
+          } : {}),
           orderBy: { date: 'desc' }
         });
         return res.json(attendance);
@@ -1445,6 +1465,25 @@ app.get('/api/attendance', async (req, res) => {
     }
     list.sort((a, b) => new Date(b.date) - new Date(a.date));
     res.json(list);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/attendance/:id/photo', async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (prisma.attendance) {
+      const rec = await prisma.attendance.findUnique({
+        where: { id },
+        select: { id: true, photoUrl: true, outPhotoUrl: true }
+      });
+      if (rec) return res.json(rec);
+    }
+    const list = getLocalAttendance();
+    const found = list.find(a => a.id === id);
+    if (!found) return res.status(404).json({ error: 'Attendance record not found' });
+    res.json({ id: found.id, photoUrl: found.photoUrl || null, outPhotoUrl: found.outPhotoUrl || null });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1862,17 +1901,38 @@ async function syncLeaveBalancesWithUsersAndLeaves() {
   return draftRows.map(formatLeaveBalanceRow);
 }
 
-// GET /api/leaves/balances
+// GET /api/leaves/balances (1 fast DB read; recomputes only when empty or ?sync=true)
 app.get('/api/leaves/balances', async (req, res) => {
   try {
-    const { userId, email } = req.query;
-    const balances = await syncLeaveBalancesWithUsersAndLeaves();
+    const { userId, email, sync } = req.query;
+    const currentYear = new Date().getFullYear();
+
+    let balances;
+    if (sync === 'true') {
+      balances = await syncLeaveBalancesWithUsersAndLeaves();
+    } else {
+      const existingRows = await prisma.leaveBalance.findMany({
+        where: { year: currentYear },
+        orderBy: { userName: 'asc' }
+      });
+      if (existingRows.length === 0) {
+        balances = await syncLeaveBalancesWithUsersAndLeaves();
+      } else {
+        balances = existingRows.map(formatLeaveBalanceRow);
+      }
+    }
 
     if (userId || email) {
       const emailLower = (email || '').toLowerCase();
-      const match = balances.find(
+      let match = balances.find(
         b => (userId && b.userId === userId) || (emailLower && (b.userEmail || '').toLowerCase() === emailLower)
       );
+      if (!match && sync !== 'true') {
+        const synced = await syncLeaveBalancesWithUsersAndLeaves();
+        match = synced.find(
+          b => (userId && b.userId === userId) || (emailLower && (b.userEmail || '').toLowerCase() === emailLower)
+        );
+      }
       return res.json(match || null);
     }
     res.json(balances);
@@ -2639,6 +2699,31 @@ app.get('/api/tasks', async (req, res) => {
         select: TASK_DASHBOARD_SELECT
       });
       return res.json(tasks);
+    }
+
+    if (scope === 'calendar') {
+      where.dueDate = { not: null };
+      where.OR = [
+        { status: null },
+        { status: { notIn: ['Archived', 'Archive'] } }
+      ];
+      const tasks = await prisma.task.findMany({
+        where,
+        orderBy: { dueDate: 'asc' },
+        select: {
+          id: true,
+          taskNo: true,
+          title: true,
+          status: true,
+          priority: true,
+          dueDate: true,
+          projectRef: { select: { name: true } }
+        }
+      });
+      return res.json(tasks.map(({ projectRef, ...t }) => ({
+        ...t,
+        projectName: projectRef?.name || ''
+      })));
     }
 
     if (status === 'Archived') {

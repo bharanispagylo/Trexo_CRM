@@ -983,24 +983,26 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;
-  padding: 0.85rem 1.5rem;
+  padding: 0.85rem 1.25rem;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 1rem;
+  flex-wrap: nowrap;
+  gap: 0.75rem;
 }
 
 .list-toolbar-left {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .year-title {
-  font-size: 1.1rem;
+  font-size: 1.05rem;
   font-weight: 700;
   color: #0f172a;
+  white-space: nowrap;
 }
 
 .count-pill {
@@ -1010,18 +1012,22 @@
   font-weight: 700;
   padding: 3px 10px;
   border-radius: 12px;
+  white-space: nowrap;
 }
 
 .list-toolbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .cal-search-wrap {
   position: relative;
-  min-width: 200px;
+  width: 190px;
+  min-width: 140px;
+  flex: 0 1 190px;
 }
 
 .cal-search-icon {
@@ -1588,31 +1594,62 @@
   }
 
   .crm-calendar-root {
-    padding: 0.75rem;
+    padding: 0.75rem 0.75rem 5.5rem 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
   }
 
   .calendar-header-card {
-    padding: 1rem;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0.75rem;
+    gap: 0.65rem;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .calendar-header-left,
+  .calendar-export-btn {
+    display: none !important;
+  }
+
+  .calendar-header-right {
+    width: 100%;
+    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
   }
 
   .calendar-view-pills {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
     width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
+    overflow: visible;
   }
 
-  .calendar-view-pills::-webkit-scrollbar {
-    display: none;
+  .calendar-tab-pill {
+    justify-content: center;
+    padding: 7px 4px;
+    font-size: 0.75rem;
+    min-width: 0;
   }
 
   .calendar-actions {
+    display: flex;
+    gap: 0.5rem;
     width: 100%;
-    flex-wrap: wrap;
+    min-width: 0;
   }
 
   .calendar-btn-primary,
   .calendar-btn-secondary {
-    flex: 1 1 110px;
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px;
+    font-size: 0.8rem;
     justify-content: center;
     min-height: 40px;
   }
@@ -1673,16 +1710,20 @@
 
   .holidays-list-toolbar {
     padding: 0.9rem 1rem;
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .list-toolbar-right {
     width: 100%;
+    flex-wrap: wrap;
   }
 
   .cal-search-wrap,
   .list-toolbar-right .cal-year-select,
   .list-toolbar-right .calendar-btn-primary {
     width: 100%;
+    flex: none;
   }
 
   .modal-card {

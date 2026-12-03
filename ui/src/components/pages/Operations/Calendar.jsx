@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { api } from '../../../api/client';
 import './Calendar.css';
 import { useAlert } from '../../../context/AlertContext';
-import ApplyLeaveModal from './ApplyLeaveModal';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import {
   HOLIDAYS_DATABASE,
   isWeekend,
@@ -25,7 +25,7 @@ const MONTH_NAMES = [
 
 const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export default function Calendar({ user, onNavigateToTask }) {
+export default function Calendar({ user, isActive = true, onNavigateToTask }) {
   const today = new Date();
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   const [currentMonth, setCurrentMonth] = useState(today.getMonth()); // 0-11
@@ -37,7 +37,6 @@ export default function Calendar({ user, onNavigateToTask }) {
   // Company holidays from backend (managed by HR / Admin)
   const [customHolidays, setCustomHolidays] = useState([]);
   const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [filterCategory, setFilterCategory] = useState('ALL');
   const [holidaySearch, setHolidaySearch] = useState('');
 
@@ -45,7 +44,6 @@ export default function Calendar({ user, onNavigateToTask }) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingHolidayId, setEditingHolidayId] = useState(null);
   const [deleteTargetHoliday, setDeleteTargetHoliday] = useState(null);
-  const [showApplyLeaveModal, setShowApplyLeaveModal] = useState(false);
   const [newHolidayForm, setNewHolidayForm] = useState({
     date: toDateKey(today.getFullYear(), today.getMonth(), today.getDate()),
     name: '',
@@ -61,25 +59,24 @@ export default function Calendar({ user, onNavigateToTask }) {
   const canManageHolidays = userRole.includes('admin') || userRole.includes('hr');
 
   // ── FETCH COMPANY HOLIDAYS & TASKS ──
-  const fetchCalendarData = async () => {
-    setLoading(true);
+  const fetchCalendarData = useCallback(async () => {
     try {
       const [customRes, tasksRes] = await Promise.all([
         api.get('/holidays').catch(() => []),
-        api.get('/tasks').catch(() => [])
+        api.get('/tasks?scope=calendar').catch(() => [])
       ]);
       setCustomHolidays(customRes || []);
       setTasks(tasksRes || []);
     } catch (err) {
       console.error('Error fetching calendar data:', err);
-    } finally {
-      setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchCalendarData();
-  }, []);
+  }, [fetchCalendarData]);
+
+  useAutoRefresh(fetchCalendarData, isActive, ['/holidays', '/tasks']);
 
   // ── ALL COMPANY HOLIDAYS (HR / ADMIN MANAGED) ──
   const allHolidays = useMemo(() => {
@@ -369,24 +366,7 @@ export default function Calendar({ user, onNavigateToTask }) {
     <div className="crm-calendar-root">
       {/* ── TOP HEADER / TOOLBAR ── */}
       <div className="calendar-header-card">
-        <div className="calendar-header-left">
-          <div className="calendar-icon-badge">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-              <line x1="16" y1="2" x2="16" y2="6"></line>
-              <line x1="8" y1="2" x2="8" y2="6"></line>
-              <line x1="3" y1="10" x2="21" y2="10"></line>
-            </svg>
-          </div>
-          <div>
-            <h2 className="calendar-title">Company Calendar & Holidays</h2>
-            <p className="calendar-subtitle">
-              HR & Admin managed holidays • Sat & Sun weekly off {loading ? '• Syncing...' : ''}
-            </p>
-          </div>
-        </div>
-
-        <div className="calendar-header-right">
+        <div className="calendar-header-right" style={{ width: '100%', justifyContent: 'space-between' }}>
           <div className="calendar-view-pills">
             <button
               className={`calendar-tab-pill ${viewMode === 'month' ? 'active' : ''}`}
@@ -412,41 +392,10 @@ export default function Calendar({ user, onNavigateToTask }) {
               </svg>
               Holidays ({yearHolidays.length})
             </button>
-            <button
-              className={`calendar-tab-pill ${viewMode === 'policy' ? 'active' : ''}`}
-              onClick={() => setViewMode('policy')}
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="12" y1="16" x2="12" y2="12"></line>
-                <line x1="12" y1="8" x2="12.01" y2="8"></line>
-              </svg>
-              Leave Policy
-            </button>
           </div>
 
-          <div className="calendar-actions">
-            <button
-              className="calendar-btn-secondary"
-              onClick={handleExportHolidaysCSV}
-              title="Download holidays as Excel (.xlsx)"
-            >
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" y1="15" x2="12" y2="3"></line>
-              </svg>
-              Export
-            </button>
-            <button
-              className="calendar-btn-secondary"
-              onClick={() => setShowApplyLeaveModal(true)}
-              title="Apply for Leave"
-              style={{ background: '#fef2f2', borderColor: '#fca5a5', color: '#b91c1c', fontWeight: 600 }}
-            >
-              🌴 Apply Leave
-            </button>
-            {canManageHolidays && (
+          {canManageHolidays && (
+            <div className="calendar-actions">
               <button
                 className="calendar-btn-primary"
                 onClick={() => openAddHolidayModal(selectedDateKey)}
@@ -457,8 +406,8 @@ export default function Calendar({ user, onNavigateToTask }) {
                 </svg>
                 Add Holiday
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -467,7 +416,6 @@ export default function Calendar({ user, onNavigateToTask }) {
         <div className="cal-kpi-card">
           <div className="cal-kpi-header">
             <span className="cal-kpi-title">Selected Month</span>
-            <span className="cal-kpi-icon" style={{ background: '#eff6ff', color: '#2563eb' }}>📅</span>
           </div>
           <div className="cal-kpi-val">{MONTH_NAMES[currentMonth]} {currentYear}</div>
           <div className="cal-kpi-meta">{monthStats.workingDays} Working Days • {monthStats.weekendDays} Weekend Offs</div>
@@ -476,31 +424,28 @@ export default function Calendar({ user, onNavigateToTask }) {
         <div className="cal-kpi-card">
           <div className="cal-kpi-header">
             <span className="cal-kpi-title">Holidays in {currentYear}</span>
-            <span className="cal-kpi-icon" style={{ background: '#fef3c7', color: '#d97706' }}>🗓️</span>
           </div>
           <div className="cal-kpi-val">{yearHolidays.length} <span className="kpi-unit">Days</span></div>
-          <div className="cal-kpi-meta">Managed by HR & Admin</div>
+          <div className="cal-kpi-meta">{currentYear} Calendar</div>
         </div>
 
         <div className="cal-kpi-card">
           <div className="cal-kpi-header">
-            <span className="cal-kpi-title">Weekly Off Policy</span>
-            <span className="cal-kpi-icon" style={{ background: '#dcfce7', color: '#16a34a' }}>🏖️</span>
+            <span className="cal-kpi-title">Weekly Off</span>
           </div>
           <div className="cal-kpi-val">Sat & Sun</div>
-          <div className="cal-kpi-meta">Standard weekend offs</div>
+          <div className="cal-kpi-meta">Non-working days</div>
         </div>
 
         <div className="cal-kpi-card">
           <div className="cal-kpi-header">
-            <span className="cal-kpi-title">Next Upcoming Holiday</span>
-            <span className="cal-kpi-icon" style={{ background: '#f3e8ff', color: '#7c3aed' }}>✨</span>
+            <span className="cal-kpi-title">Next Holiday</span>
           </div>
           <div className="cal-kpi-val" style={{ fontSize: '1.15rem', marginTop: '2px' }}>
-            {upcomingHolidays[0] ? `${upcomingHolidays[0].icon || '🎉'} ${upcomingHolidays[0].name}` : 'None scheduled'}
+            {upcomingHolidays[0] ? upcomingHolidays[0].name : 'None'}
           </div>
           <div className="cal-kpi-meta">
-            {upcomingHolidays[0] ? new Date(upcomingHolidays[0].date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: 'short' }) : 'Add holidays in Holidays tab'}
+            {upcomingHolidays[0] ? new Date(upcomingHolidays[0].date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: 'short' }) : 'No upcoming dates'}
           </div>
         </div>
       </div>
@@ -563,7 +508,7 @@ export default function Calendar({ user, onNavigateToTask }) {
                 return (
                   <div key={w} className={`weekday-col-header ${isWknd ? 'weekend-col' : ''}`}>
                     <span>{w}</span>
-                    {isWknd && <span className="off-pill">Leave</span>}
+                    {isWknd && <span className="off-pill">Off</span>}
                   </div>
                 );
               })}
@@ -705,15 +650,13 @@ export default function Calendar({ user, onNavigateToTask }) {
                     </div>
                   ) : selectedDayInfo.isWeekend ? (
                     <div className="weekend-info-card">
-                      <span className="weekend-icon">🏖️</span>
                       <div>
                         <h4>Company Weekly Off</h4>
-                        <p>Saturday & Sunday are non-working days as per company policy.</p>
+                        <p>Saturday & Sunday are non-working days.</p>
                       </div>
                     </div>
                   ) : (
                     <div className="working-day-card">
-                      <span className="work-icon">💼</span>
                       <div>
                         <h4>Regular Working Day</h4>
                         <p>Office hours: <span style={{ whiteSpace: 'nowrap' }}>9:00 AM – 6:00 PM</span></p>
@@ -854,6 +797,15 @@ export default function Calendar({ user, onNavigateToTask }) {
                   ))}
                 </select>
 
+                <button
+                  type="button"
+                  className="calendar-btn-secondary calendar-export-btn"
+                  onClick={handleExportHolidaysCSV}
+                  title="Download holidays as Excel (.xlsx)"
+                >
+                  Export Excel
+                </button>
+
                 {canManageHolidays && (
                   <button
                     type="button"
@@ -981,59 +933,6 @@ export default function Calendar({ user, onNavigateToTask }) {
           </div>
         );
       })()}
-
-      {/* ═══════════════════════════════════════════════════
-          VIEW 3: COMPANY LEAVE POLICY
-          ═══════════════════════════════════════════════════ */}
-      {viewMode === 'policy' && (
-        <div className="leave-policy-container">
-          <div className="policy-hero-card">
-            <div className="policy-hero-badge">🏢 Spagylo Company Leave & Holiday Policy</div>
-            <h3>Workweek & Company Holiday Guidelines</h3>
-            <p>
-              Our company operates on a 5-day work week (Monday to Friday). All company holidays are declared and maintained by HR & Admin in the Holidays directory.
-            </p>
-          </div>
-
-          <div className="policy-cards-grid">
-            <div className="policy-card">
-              <div className="policy-icon-circle" style={{ background: '#dcfce7', color: '#16a34a' }}>🏖️</div>
-              <h4>Weekend Policy (Saturday & Sunday Off)</h4>
-              <p>
-                Every <strong>Saturday and Sunday</strong> is a designated weekly leave for all team members. No work or attendance punches are required on weekends unless approved for emergency support.
-              </p>
-              <ul className="policy-bullets">
-                <li>Regular weekly off every Saturday and Sunday.</li>
-                <li>Approved weekend work is eligible for compensatory off (Comp-Off).</li>
-              </ul>
-            </div>
-
-            <div className="policy-card">
-              <div className="policy-icon-circle" style={{ background: '#eff6ff', color: '#2563eb' }}>🗓️</div>
-              <h4>Company Declared Holidays</h4>
-              <p>
-                Company holidays, festival leaves, and special team events are published directly by HR & Admin:
-              </p>
-              <ul className="policy-bullets">
-                <li>View the complete list for any year in the <strong>Holidays</strong> tab.</li>
-                <li>HR / Admin can add, update, or remove holidays at any time from one place.</li>
-              </ul>
-            </div>
-
-            <div className="policy-card">
-              <div className="policy-icon-circle" style={{ background: '#f3e8ff', color: '#7c3aed' }}>⏰</div>
-              <h4>Standard Working Hours</h4>
-              <p>
-                On regular working days (Monday to Friday):
-              </p>
-              <ul className="policy-bullets">
-                <li><strong>Daily Hours:</strong> 09:00 AM to 06:00 PM (8 working hours + 1 hr break).</li>
-                <li><strong>Attendance:</strong> Log in via the Attendance module in the morning and punch out in the evening.</li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ═══════════════════════════════════════════════════
           MODAL: ADD / EDIT COMPANY HOLIDAY (HR / ADMIN)
@@ -1195,16 +1094,6 @@ export default function Calendar({ user, onNavigateToTask }) {
           </div>
         </div>
       )}
-
-      {/* ── APPLY LEAVE MODAL ── */}
-      <ApplyLeaveModal
-        isOpen={showApplyLeaveModal}
-        onClose={() => setShowApplyLeaveModal(false)}
-        currentUser={user}
-        onLeaveApplied={() => {
-          // Trigger refresh if needed
-        }}
-      />
     </div>
   );
 }

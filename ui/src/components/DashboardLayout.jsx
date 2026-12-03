@@ -87,6 +87,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   const profileDropdownRef = useRef(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [mobileReportsOpen, setMobileReportsOpen] = useState(false);
+  const [mobileAttendanceOpen, setMobileAttendanceOpen] = useState(false);
+  const [attendanceNavRequest, setAttendanceNavRequest] = useState({ subTab: 'punch', action: null, seq: 0 });
   const [projectsKey] = useState(0);
   const [tasksKey] = useState(0);
   const [trackTeamKey] = useState(0);
@@ -877,16 +879,17 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
           }
           return <Reports isActive={isTabActive} user={user} onNavigateToTask={(taskData) => navigateToTaskDetail(taskData, 'reports')} />;
         case 'attendance':
-          return <Attendance user={user} />;
+          return <Attendance user={user} isActive={isTabActive} navRequest={attendanceNavRequest} />;
         case 'calendar':
           return (
             <Calendar
               user={user}
+              isActive={isTabActive}
               onNavigateToTask={(taskData) => navigateToTaskDetail(taskData, 'calendar')}
             />
           );
         case 'leaves':
-          return <Leaves user={user} />;
+          return <Leaves user={user} isActive={isTabActive} />;
         case 'bug-capture':
           return <BugCapture user={user} />;
         default:
@@ -968,6 +971,13 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     setActiveTab(targetTab);
     setSidebarOpen(false);
     setMobileMoreOpen(false);
+    setMobileReportsOpen(false);
+    setMobileAttendanceOpen(false);
+  };
+
+  const openAttendanceFromMobile = (subTab = 'punch', action = null) => {
+    setAttendanceNavRequest(prev => ({ subTab, action, seq: prev.seq + 1 }));
+    navigateToTab('attendance');
   };
 
   const NavItem = ({ id, label, icon }) => (
@@ -987,9 +997,9 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         ? { title: selectedProjectName, back: 'Projects', id: 'ProjectDetail' }
         : { title: 'Projects', back: 'Operations', id: 'Projects' };
       case 'track-team': return { title: 'Track your Team', back: 'Operations', id: 'TrackTeam' };
-      case 'attendance': return { title: 'Attendance & Work Hours', back: 'Operations', id: 'Attendance' };
-      case 'calendar': return { title: 'Company Calendar & Holidays', back: 'Operations', id: 'Calendar' };
-      case 'leaves': return { title: 'Leave Management & Balances', back: 'Operations', id: 'Leaves' };
+      case 'attendance': return { title: 'Attendance & Work Hours', mobileTitle: 'Attendance', back: 'Operations', id: 'Attendance' };
+      case 'calendar': return { title: 'Company Calendar & Holidays', mobileTitle: 'Calendar', back: 'Operations', id: 'Calendar' };
+      case 'leaves': return { title: 'Leave Management & Balances', mobileTitle: 'Leaves', back: 'Operations', id: 'Leaves' };
       case 'estimations': return { title: 'Estimations', back: 'Operations', id: 'Estimations' };
       case 'clients': return { title: 'Clients', back: 'Operations', id: 'Clients' };
       case 'tasks': return (isTaskDetailOpen || selectedTaskId)
@@ -1110,7 +1120,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       {mobileMoreOpen && (
         <div 
           className="saas-mobile-more-backdrop" 
-          onClick={() => { setMobileMoreOpen(false); setMobileReportsOpen(false); }}
+          onClick={() => { setMobileMoreOpen(false); setMobileReportsOpen(false); setMobileAttendanceOpen(false); }}
           style={{
             position: 'fixed',
             top: 0,
@@ -1166,11 +1176,51 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
                   </button>
                 )}
                 {canReport('daily-load-individual') && (
-                  <button onClick={() => { navigateToTab('daily-load-individual'); setMobileReportsOpen(meta => false); }}
+                  <button onClick={() => { navigateToTab('daily-load-individual'); setMobileReportsOpen(false); }}
                     style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: activeTab === 'daily-load-individual' ? '#eff6ff' : 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: activeTab === 'daily-load-individual' ? '700' : '500', color: activeTab === 'daily-load-individual' ? '#2563eb' : '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
                     Daily Load - Individual
                   </button>
                 )}
+              </div>
+            </div>
+          ) : mobileAttendanceOpen ? (
+            /* Attendance sub-menu inside More drawer */
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1.25rem', borderBottom: '1px solid #e2e8f0' }}>
+                <button
+                  onClick={() => setMobileAttendanceOpen(false)}
+                  style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontWeight: '600', fontSize: '0.9rem', padding: 0 }}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                  Back
+                </button>
+                <span style={{ fontWeight: '700', color: '#0f172a', fontSize: '1rem' }}>Attendance</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <button onClick={() => openAttendanceFromMobile('punch')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: activeTab === 'attendance' ? '#eff6ff' : 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '600', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Punch Desk
+                </button>
+                <button onClick={() => openAttendanceFromMobile('weekly')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Weekly Report
+                </button>
+                <button onClick={() => openAttendanceFromMobile('monthly')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Monthly Report
+                </button>
+                <button onClick={() => openAttendanceFromMobile('history')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  All Logs
+                </button>
+                <button onClick={() => openAttendanceFromMobile('manual')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Manual Entry
+                </button>
+                <button onClick={() => openAttendanceFromMobile('history', 'export')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Export Excel
+                </button>
               </div>
             </div>
           ) : (
@@ -1178,7 +1228,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             <div className="more-grid">
               {drawerItems.map(item => (
                 <div key={item.id} className="more-item" onClick={() => {
-                  if (item.id === 'reports') { setMobileReportsOpen(true); }
+                  if (item.id === 'reports') { setMobileReportsOpen(true); setMobileAttendanceOpen(false); }
+                  else if (item.id === 'attendance') { setMobileAttendanceOpen(true); setMobileReportsOpen(false); }
                   else { navigateToTab(item.id); }
                 }}>
                   <div className="more-icon" style={{ background: item.drawerBg }}>
@@ -1200,7 +1251,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         </button>
         <button
           className={`mobile-nav-btn ${activeTab === 'attendance' && !mobileMoreOpen ? 'active' : ''}`}
-          onClick={() => navigateToTab('attendance')}
+          onClick={() => openAttendanceFromMobile('punch')}
         >
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
             <circle cx="12" cy="12" r="10"></circle>
@@ -1230,7 +1281,16 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
             </button>
             <div className="saas-breadcrumbs">
-              <span className="saas-breadcrumb-item active">{header.title}</span>
+              <span className="saas-breadcrumb-item active">
+                {header.mobileTitle ? (
+                  <>
+                    <span className="saas-title-desktop">{header.title}</span>
+                    <span className="saas-title-mobile">{header.mobileTitle}</span>
+                  </>
+                ) : (
+                  header.title
+                )}
+              </span>
             </div>
           </div>
           <div style={{ display: 'none' }}>
@@ -1325,34 +1385,6 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
           <div className="saas-header-right">
             {/* Action Icons Group */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              {/* Quick Check In / Out Shortcut */}
-              <button
-                className="saas-header-quick-punch-btn"
-                title="Go to Attendance & Punch Desk"
-                onClick={() => navigateToTab('attendance')}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '10px',
-                  padding: '7px 14px',
-                  fontSize: '0.825rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  boxShadow: '0 2px 8px rgba(37, 99, 235, 0.25)',
-                  transition: 'all 0.15s ease'
-                }}
-              >
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <polyline points="12 6 12 12 16 14"></polyline>
-                </svg>
-                <span className="quick-punch-header-text">Check In / Out</span>
-              </button>
-
               {/* Notification Bell Icon */}
               <div style={{ position: 'relative' }} ref={notificationDropdownRef}>
                 <button

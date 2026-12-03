@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { api } from '../../../api/client';
 import './Attendance.css';
 import { useAlert } from '../../../context/AlertContext';
-import ApplyLeaveModal from './ApplyLeaveModal';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { exportToXlsx } from '../../../utils/exportExcel';
 
 // Helper to format ISO date YYYY-MM-DD (timezone-safe for ISO date strings)
@@ -82,14 +82,17 @@ export const computeHours = (checkInStr, checkOutStr) => {
   return { formatted, decimal };
 };
 
-export default function Attendance({ user }) {
+export default function Attendance({ user, isActive = true, navRequest }) {
   const [attendance, setAttendance] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
 
   // Views: 'punch' | 'weekly' | 'monthly' | 'history' | 'manual'
   const [activeSubTab, setActiveSubTab] = useState('punch');
-  const [isApplyLeaveOpen, setIsApplyLeaveOpen] = useState(false);
+  const lastNavSeqRef = useRef(0);
+  const exportCsvRef = useRef(null);
   const [selectedPhotoModal, setSelectedPhotoModal] = useState(null);
+  const [photoCacheByRecId, setPhotoCacheByRecId] = useState({});
+  const [loadingPhotoId, setLoadingPhotoId] = useState(null);
 
   const { alert } = useAlert();
 
@@ -536,10 +539,10 @@ export default function Attendance({ user }) {
     }
   }, [user]);
 
-  // ── FETCH ATTENDANCE DATA ──
+  // ── FETCH ATTENDANCE DATA (compact list first; photos loaded on demand) ──
   const fetchAttendance = React.useCallback(async () => {
     try {
-      const data = await api.get('/attendance');
+      const data = await api.get('/attendance?compact=true');
       setAttendance(data || []);
     } catch (error) {
       console.error('Fetch attendance error:', error);
@@ -548,7 +551,36 @@ export default function Attendance({ user }) {
 
   useEffect(() => {
     fetchAttendance();
-  }, [fetchAttendance, activeSubTab]);
+  }, [fetchAttendance]);
+
+  useAutoRefresh(fetchAttendance, isActive, ['/attendance']);
+
+  const openAttendancePhoto = React.useCallback(async (recId, kind = 'in') => {
+    if (!recId) return;
+    const cached = photoCacheByRecId[recId];
+    const cachedUrl = kind === 'out' ? cached?.outPhotoUrl : cached?.photoUrl;
+    if (cachedUrl) {
+      setSelectedPhotoModal(cachedUrl);
+      return;
+    }
+    setLoadingPhotoId(`${recId}_${kind}`);
+    try {
+      const res = await api.get(`/attendance/${encodeURIComponent(recId)}/photo`);
+      if (res) {
+        setPhotoCacheByRecId(prev => ({ ...prev, [recId]: res }));
+        const url = kind === 'out' ? (res.outPhotoUrl || res.photoUrl) : res.photoUrl;
+        if (url) {
+          setSelectedPhotoModal(url);
+        } else {
+          alert('No selfie photo recorded for this entry.', 'info');
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load selfie photo:', err);
+    } finally {
+      setLoadingPhotoId(null);
+    }
+  }, [photoCacheByRecId, alert]);
 
   // Determine current user identity
   const currentUserName = (user?.fullName || user?.firstName || user?.name || '').trim();
@@ -566,6 +598,19 @@ export default function Attendance({ user }) {
         (a.name && a.name.trim().toLowerCase() === currentUserName.toLowerCase());
     });
   }, [attendance, user, currentUserEmpId, currentUserName, todayKey]);
+
+  // Lazily fetch today's 1 selfie thumbnail pair if user punched in today
+  useEffect(() => {
+    if (todayRecord?.id && !todayRecord.photoUrl && !photoCacheByRecId[todayRecord.id]) {
+      api.get(`/attendance/${encodeURIComponent(todayRecord.id)}/photo`)
+        .then(res => {
+          if (res) {
+            setPhotoCacheByRecId(prev => ({ ...prev, [todayRecord.id]: res }));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [todayRecord?.id, todayRecord?.photoUrl, photoCacheByRecId]);
 
   // Automatically track live GPS location whenever user is on Punch tab (for both Punch In & Punch Out)
   useEffect(() => {
@@ -921,6 +966,21 @@ export default function Attendance({ user }) {
     exportToXlsx(`Attendance_Report_${toDateKey(new Date())}.xlsx`, 'Attendance Report', headers, rows);
   };
 
+  exportCsvRef.current = handleExportCSV;
+
+  useEffect(() => {
+    if (!navRequest || !navRequest.seq || navRequest.seq === lastNavSeqRef.current) return;
+    lastNavSeqRef.current = navRequest.seq;
+    if (navRequest.subTab) {
+      setActiveSubTab(navRequest.subTab);
+    }
+    if (navRequest.action === 'export') {
+      setTimeout(() => {
+        if (exportCsvRef.current) exportCsvRef.current();
+      }, 0);
+    }
+  }, [navRequest]);
+
   // ── MANUAL ENTRY FORM ──
   const [manualForm, setManualForm] = useState({
     date: toDateKey(new Date()),
@@ -1040,19 +1100,7 @@ export default function Attendance({ user }) {
     <div className="attendance-module-root">
       {/* ── TOP HEADER / SUB-NAV TABS ── */}
       <div className="attendance-header-card">
-        <div className="attendance-header-left">
-          <div className="attendance-icon-badge">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polyline points="12 6 12 12 16 14"></polyline>
-            </svg>
-          </div>
-          <div>
-            <h2 className="attendance-title">Attendance & Work Hours</h2>
-          </div>
-        </div>
-
-        <div className="attendance-header-right">
+        <div className="attendance-header-right" style={{ width: '100%', justifyContent: 'space-between' }}>
           <div className="attendance-nav-pills">
             <button
               className={`attendance-tab-pill ${activeSubTab === 'punch' ? 'active' : ''}`}
@@ -1100,26 +1148,6 @@ export default function Attendance({ user }) {
 
           <div className="attendance-action-buttons">
             <button
-              className="attendance-btn-secondary"
-              onClick={handleExportCSV}
-              title="Download Excel report (.xlsx)"
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" y1="15" x2="12" y2="3"></line>
-              </svg>
-              Export Excel
-            </button>
-            <button
-              className="attendance-btn-secondary"
-              onClick={() => setIsApplyLeaveOpen(true)}
-              title="Apply for Leave"
-              style={{ fontWeight: 600 }}
-            >
-              🌴 Apply Leave
-            </button>
-            <button
               className="attendance-btn-primary"
               onClick={() => setActiveSubTab('manual')}
             >
@@ -1133,24 +1161,26 @@ export default function Attendance({ user }) {
         </div>
       </div>
 
-      {/* ── ADMIN USER FILTER BAR (when viewing reports) ── */}
-      {isAdmin && activeSubTab !== 'punch' && (
-        <div className="attendance-filter-bar">
-          <div className="filter-item">
-            <label>Filter by Employee:</label>
-            <select
-              value={selectedUserFilter}
-              onChange={e => setSelectedUserFilter(e.target.value)}
-              className="attendance-select"
-            >
-              <option value="ALL">All Employees ({attendance.length} total logs)</option>
-              {adminFilterOptions.map(opt => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* ── MOBILE COMPACT SUB-VIEW BAR (for Reports / Logs / Manual from More menu) ── */}
+      {activeSubTab !== 'punch' && (
+        <div className="attendance-mobile-subbar">
+          <button type="button" className="attendance-mobile-back-btn" onClick={() => setActiveSubTab('punch')}>
+            ← Punch Desk
+          </button>
+          <span className="attendance-mobile-subbar-title">
+            {activeSubTab === 'weekly'
+              ? 'Weekly Report'
+              : activeSubTab === 'monthly'
+                ? 'Monthly Report'
+                : activeSubTab === 'history'
+                  ? 'All Logs'
+                  : 'Manual Entry'}
+          </span>
+          {(activeSubTab === 'weekly' || activeSubTab === 'monthly' || activeSubTab === 'history') && (
+            <button type="button" className="attendance-mobile-export-btn" onClick={handleExportCSV}>
+              Export Excel
+            </button>
+          )}
         </div>
       )}
 
@@ -1408,15 +1438,20 @@ export default function Attendance({ user }) {
                     </div>
                   )}
 
-                  {(todayRecord.photoUrl || todayRecord.outPhotoUrl) && (
+                  {(() => {
+                    const cachedTodayPhotos = photoCacheByRecId[todayRecord.id] || {};
+                    const todayInPhoto = todayRecord.photoUrl || cachedTodayPhotos.photoUrl;
+                    const todayOutPhoto = todayRecord.outPhotoUrl || cachedTodayPhotos.outPhotoUrl;
+                    if (!todayInPhoto && !todayOutPhoto) return null;
+                    return (
                     <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
-                      {todayRecord.photoUrl && (
+                      {todayInPhoto && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <img
-                            src={todayRecord.photoUrl}
+                            src={todayInPhoto}
                             alt="Check in selfie"
                             style={{ width: '48px', height: '48px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #cbd5e1', cursor: 'pointer' }}
-                            onClick={() => setSelectedPhotoModal(todayRecord.photoUrl)}
+                            onClick={() => setSelectedPhotoModal(todayInPhoto)}
                           />
                           <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                             <div>In Selfie</div>
@@ -1424,13 +1459,13 @@ export default function Attendance({ user }) {
                           </div>
                         </div>
                       )}
-                      {todayRecord.outPhotoUrl && (
+                      {todayOutPhoto && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <img
-                            src={todayRecord.outPhotoUrl}
+                            src={todayOutPhoto}
                             alt="Check out selfie"
                             style={{ width: '48px', height: '48px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #cbd5e1', cursor: 'pointer' }}
-                            onClick={() => setSelectedPhotoModal(todayRecord.outPhotoUrl)}
+                            onClick={() => setSelectedPhotoModal(todayOutPhoto)}
                           />
                           <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                             <div>Out Selfie</div>
@@ -1439,7 +1474,8 @@ export default function Attendance({ user }) {
                         </div>
                       )}
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -1470,8 +1506,8 @@ export default function Attendance({ user }) {
                 <span className="metric-label">This Week's Total Hours</span>
                 <span className="metric-icon-wrap" style={{ background: '#fef3c7', color: '#d97706' }}>
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <line x1="12" y1="1" x2="12" y2="23"></line>
-                    <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
                   </svg>
                 </span>
               </div>
@@ -1495,15 +1531,6 @@ export default function Attendance({ user }) {
               <div className="metric-number">{monthlyData.totalWorkingDays} <span style={{ fontSize: '1rem', fontWeight: 500 }}>days</span></div>
               <div className="metric-subtext">
                 Total {monthlyData.totalHoursDecimal} hrs logged this month
-              </div>
-            </div>
-
-            <div className="quick-nav-box">
-              <h4>Reports & Analytics</h4>
-              <p>Review comprehensive work hour breakdowns across days, weeks, and months.</p>
-              <div className="quick-nav-buttons">
-                <button onClick={() => setActiveSubTab('weekly')}>View Weekly Breakdown →</button>
-                <button onClick={() => setActiveSubTab('monthly')}>View Monthly Breakdown →</button>
               </div>
             </div>
           </div>
@@ -1539,8 +1566,31 @@ export default function Attendance({ user }) {
                 Next Week →
               </button>
             </div>
-            <div className="period-range-display">
-              📅 {weeklyData.monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} – {weeklyData.sunday.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <div className="period-range-display">
+                {weeklyData.monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} – {weeklyData.sunday.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+              </div>
+              {isAdmin && (
+                <select
+                  value={selectedUserFilter}
+                  onChange={e => setSelectedUserFilter(e.target.value)}
+                  className="attendance-select"
+                >
+                  <option value="ALL">All Employees</option>
+                  {adminFilterOptions.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                className="attendance-btn-secondary attendance-desktop-export-btn"
+                onClick={handleExportCSV}
+                title="Download Excel report (.xlsx)"
+              >
+                Export Excel
+              </button>
             </div>
           </div>
 
@@ -1611,7 +1661,7 @@ export default function Attendance({ user }) {
                             <td>
                               <div className="emp-cell">
                                 <strong>{rec.name || 'Employee'}</strong>
-                                <span className="emp-id-sub">{rec.empId || 'No ID'}</span>
+                                {rec.empId && <span className="emp-id-sub">{rec.empId}</span>}
                               </div>
                             </td>
                             <td>
@@ -1725,10 +1775,33 @@ export default function Attendance({ user }) {
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>
+              {isAdmin && (
+                <select
+                  value={selectedUserFilter}
+                  onChange={e => setSelectedUserFilter(e.target.value)}
+                  className="attendance-select"
+                >
+                  <option value="ALL">All Employees</option>
+                  {adminFilterOptions.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
-            <div className="period-range-display">
-              📊 {monthlyData.monthName} Report
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+              <div className="period-range-display">
+                {monthlyData.monthName} Report
+              </div>
+              <button
+                className="attendance-btn-secondary attendance-desktop-export-btn"
+                onClick={handleExportCSV}
+                title="Download Excel report (.xlsx)"
+              >
+                Export Excel
+              </button>
             </div>
           </div>
 
@@ -1784,7 +1857,7 @@ export default function Attendance({ user }) {
                       <th>Check Out</th>
                       <th>Total Working Hours</th>
                       <th>Status</th>
-                      <th>Destination / Note</th>
+                      <th>Location</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1799,7 +1872,7 @@ export default function Attendance({ user }) {
                         <td>
                           <div className="emp-cell">
                             <strong>{rec.name || 'Employee'}</strong>
-                            <span className="emp-id-sub">{rec.empId || 'No ID'}</span>
+                            {rec.empId && <span className="emp-id-sub">{rec.empId}</span>}
                           </div>
                         </td>
                         <td>
@@ -1856,6 +1929,21 @@ export default function Attendance({ user }) {
               />
             </div>
 
+            {isAdmin && (
+              <select
+                value={selectedUserFilter}
+                onChange={e => setSelectedUserFilter(e.target.value)}
+                className="attendance-select"
+              >
+                <option value="ALL">All Employees</option>
+                {adminFilterOptions.map(opt => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <div className="history-filter-pills">
               <button
                 className={`filter-btn ${historyDateFilter === 'ALL' ? 'active' : ''}`}
@@ -1876,6 +1964,13 @@ export default function Attendance({ user }) {
                 This Month
               </button>
             </div>
+            <button
+              className="attendance-btn-secondary attendance-desktop-export-btn"
+              onClick={handleExportCSV}
+              title="Download Excel report (.xlsx)"
+            >
+              Export Excel
+            </button>
           </div>
 
           <div className="attendance-table-card">
@@ -1916,18 +2011,27 @@ export default function Attendance({ user }) {
                         <td>
                           <div className="emp-cell">
                             <strong>{rec.name || 'Employee'}</strong>
-                            <span className="emp-id-sub">{rec.empId || 'No ID'}</span>
+                            {rec.empId && <span className="emp-id-sub">{rec.empId}</span>}
                           </div>
                         </td>
                         <td>
-                          {rec.photoUrl ? (
+                          {rec.photoUrl || photoCacheByRecId[rec.id]?.photoUrl ? (
                             <img
-                              src={rec.photoUrl}
+                              src={rec.photoUrl || photoCacheByRecId[rec.id].photoUrl}
                               alt="Punch Selfie"
                               className="history-selfie-thumb"
-                              onClick={() => setSelectedPhotoModal(rec.photoUrl)}
+                              onClick={() => setSelectedPhotoModal(rec.photoUrl || photoCacheByRecId[rec.id].photoUrl)}
                               title="Click to view full selfie photo"
                             />
+                          ) : rec.checkIn ? (
+                            <button
+                              type="button"
+                              onClick={() => openAttendancePhoto(rec.id, 'in')}
+                              disabled={loadingPhotoId === `${rec.id}_in`}
+                              style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '2px 8px', fontSize: '0.72rem', color: '#334155', cursor: 'pointer' }}
+                            >
+                              {loadingPhotoId === `${rec.id}_in` ? 'Loading...' : 'View'}
+                            </button>
                           ) : (
                             <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>--</span>
                           )}
@@ -2106,15 +2210,6 @@ export default function Attendance({ user }) {
           </div>
         </div>
       )}
-      {/* ── APPLY LEAVE MODAL ── */}
-      <ApplyLeaveModal
-        isOpen={isApplyLeaveOpen}
-        onClose={() => setIsApplyLeaveOpen(false)}
-        currentUser={user}
-        usersList={usersList}
-        onLeaveApplied={fetchAttendance}
-      />
-
       {/* ── DIGISME SELFIE PHOTO PREVIEW MODAL ── */}
       {selectedPhotoModal && (
         <div className="photo-modal-overlay" onClick={() => setSelectedPhotoModal(null)}>

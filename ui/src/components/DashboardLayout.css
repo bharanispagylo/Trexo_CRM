@@ -265,6 +265,14 @@
   background: #ffffff;
 }
 
+.saas-title-desktop {
+  display: inline;
+}
+
+.saas-title-mobile {
+  display: none;
+}
+
 .saas-header-left {
   display: flex;
   flex-direction: column;
@@ -890,12 +898,21 @@
     gap: 0.5rem;
   }
 
+  .saas-title-desktop {
+    display: none;
+  }
+
+  .saas-title-mobile {
+    display: inline;
+  }
+
   /* General Page container adjustments */
   .page-container {
-    padding: 1.25rem 1rem;
+    padding: 1rem 0.75rem 5.5rem 0.75rem;
     box-sizing: border-box !important;
     width: 100% !important;
     max-width: 100% !important;
+    overflow-x: hidden;
   }
 
   .page-header {
@@ -910,9 +927,12 @@
     font-size: 1.3rem;
   }
 
-  /* Mobile Grid Dashboard Styles */
   .saas-page-content {
     background-color: #f3f4f6 !important;
+    border-radius: 0 !important;
+    width: 100%;
+    max-width: 100vw;
+    box-sizing: border-box;
   }
 
   .db-overview-page {

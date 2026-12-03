@@ -1,25 +1,25 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { api } from '../../../api/client';
 import './Leaves.css';
 import ApplyLeaveModal from './ApplyLeaveModal';
 import { useAlert } from '../../../context/AlertContext';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { exportToXlsx } from '../../../utils/exportExcel';
 
-export default function Leaves({ user }) {
+export default function Leaves({ user, isActive = true }) {
   const { alert, confirm } = useAlert();
   const userRole = (user?.role || '').toLowerCase();
   const isAdmin = userRole === 'admin';
   const isTeamLead = userRole.includes('team lead') || userRole.includes('lead') || userRole.includes('tl');
   const canViewAllBalances = isAdmin || isTeamLead;
 
-  // Navigation tab: 'my-leaves' | 'directory' | 'approvals' | 'policy'
-  const [activeTab, setActiveTab] = useState('my-leaves');
+  // Navigation tab: 'my-balance' | 'my-history' | 'directory' | 'approvals' | 'policy'
+  const [activeTab, setActiveTab] = useState('my-balance');
 
   // Data states
   const [balances, setBalances] = useState([]);
   const [leaves, setLeaves] = useState([]);
   const [usersList, setUsersList] = useState([]);
-  const [loading, setLoading] = useState(true);
 
   // Filters & Search
   const [directorySearch, setDirectorySearch] = useState('');
@@ -36,28 +36,39 @@ export default function Leaves({ user }) {
   const [rejectReason, setRejectReason] = useState('');
   const [actionLoadingId, setActionLoadingId] = useState(null);
 
-  // ── FETCH INITIAL DATA ──
-  const fetchData = async () => {
-    setLoading(true);
+  const ensureUsersLoaded = useCallback(async () => {
+    if (usersList.length > 0) return;
     try {
-      const [balancesRes, leavesRes, usersRes] = await Promise.all([
+      const usersRes = await api.get('/users').catch(() => []);
+      setUsersList(usersRes || []);
+    } catch (_) {}
+  }, [usersList.length]);
+
+  // ── FETCH INITIAL DATA ──
+  const fetchData = useCallback(async () => {
+    try {
+      const [balancesRes, leavesRes] = await Promise.all([
         api.get('/leaves/balances').catch(() => []),
-        api.get('/leaves').catch(() => []),
-        api.get('/users').catch(() => [])
+        api.get('/leaves').catch(() => [])
       ]);
       setBalances(balancesRes || []);
       setLeaves(leavesRes || []);
-      setUsersList(usersRes || []);
     } catch (err) {
       console.error('Failed to fetch leaves data:', err);
-    } finally {
-      setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchData();
-  }, [user]);
+  }, [user, fetchData]);
+
+  useEffect(() => {
+    if (isApplyModalOpen) {
+      ensureUsersLoaded();
+    }
+  }, [isApplyModalOpen, ensureUsersLoaded]);
+
+  useAutoRefresh(fetchData, isActive, ['/leaves', '/users']);
 
   // Current user's balance (strictly match current user; never fall back to someone else's balance)
   const myBalance = useMemo(() => {
@@ -222,20 +233,53 @@ export default function Leaves({ user }) {
 
   return (
     <div className="lv-container">
-      {/* ── TOP HEADER ── */}
-      <div className="lv-header">
-        <div className="lv-header-left">
-          <div className="lv-header-icon">🌴</div>
-          <div>
-            <h2>Leave Management & Balances</h2>
-            <p>Track employee leave quotas, balances, working-day deductions, and approval workflows {loading ? '• Loading...' : ''}</p>
-          </div>
+      {/* ── SUB NAVIGATION TABS + PRIMARY CTA ── */}
+      <div className="lv-topbar-row">
+        <div className="lv-nav-tabs" style={{ marginBottom: 0, flex: 1 }}>
+          <button
+            className={`lv-tab-btn ${activeTab === 'my-balance' ? 'active' : ''}`}
+            onClick={() => setActiveTab('my-balance')}
+          >
+            <span>Leave Balance</span>
+          </button>
+
+          <button
+            className={`lv-tab-btn ${activeTab === 'my-history' ? 'active' : ''}`}
+            onClick={() => setActiveTab('my-history')}
+          >
+            <span>Leave History</span>
+            {myLeaves.length > 0 && <span className="lv-tab-badge lv-tab-badge-neutral">{myLeaves.length}</span>}
+          </button>
+
+          {canViewAllBalances && (
+            <button
+              className={`lv-tab-btn ${activeTab === 'directory' ? 'active' : ''}`}
+              onClick={() => setActiveTab('directory')}
+            >
+              <span>Team Balances</span>
+              <span className="lv-tab-badge">{balances.length}</span>
+            </button>
+          )}
+
+          {isAdmin && (
+            <button
+              className={`lv-tab-btn ${activeTab === 'approvals' ? 'active' : ''}`}
+              onClick={() => setActiveTab('approvals')}
+            >
+              <span>Approvals</span>
+              {pendingCount > 0 && <span className="lv-tab-badge">{pendingCount}</span>}
+            </button>
+          )}
+
+          <button
+            className={`lv-tab-btn ${activeTab === 'policy' ? 'active' : ''}`}
+            onClick={() => setActiveTab('policy')}
+          >
+            <span>Policy</span>
+          </button>
         </div>
 
         <div className="lv-header-actions">
-          <button className="lv-btn lv-btn-secondary" onClick={handleExportCSV}>
-            <span>📥</span> Export Excel
-          </button>
           <button
             className="lv-btn lv-btn-primary"
             onClick={() => {
@@ -248,55 +292,16 @@ export default function Leaves({ user }) {
         </div>
       </div>
 
-      {/* ── SUB NAVIGATION TABS ── */}
-      <div className="lv-nav-tabs">
-        <button
-          className={`lv-tab-btn ${activeTab === 'my-leaves' ? 'active' : ''}`}
-          onClick={() => setActiveTab('my-leaves')}
-        >
-          <span>👤 My Leaves & Balance</span>
-        </button>
-
-        {canViewAllBalances && (
-          <button
-            className={`lv-tab-btn ${activeTab === 'directory' ? 'active' : ''}`}
-            onClick={() => setActiveTab('directory')}
-          >
-            <span>👥 Employee Balances Directory</span>
-            <span className="lv-tab-badge">{balances.length}</span>
-          </button>
-        )}
-
-        {isAdmin && (
-          <button
-            className={`lv-tab-btn ${activeTab === 'approvals' ? 'active' : ''}`}
-            onClick={() => setActiveTab('approvals')}
-          >
-            <span>📋 Leave Requests & Approvals</span>
-            {pendingCount > 0 && <span className="lv-tab-badge">{pendingCount}</span>}
-          </button>
-        )}
-
-        <button
-          className={`lv-tab-btn ${activeTab === 'policy' ? 'active' : ''}`}
-          onClick={() => setActiveTab('policy')}
-        >
-          <span>📜 Leave Policy & Rules</span>
-        </button>
-      </div>
-
       {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 1: MY LEAVES & BALANCE */}
+      {/* TAB 1: LEAVE BALANCE */}
       {/* ══════════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'my-leaves' && (
-        <>
-          {/* STATS CARDS */}
+      {activeTab === 'my-balance' && (
+          /* STATS CARDS */
           <div className="lv-stats-grid">
             {/* Casual Leave */}
             <div className="lv-stat-card card-cl">
               <div className="lv-stat-header">
                 <span className="lv-stat-title">Casual Leave (CL)</span>
-                <span className="lv-stat-icon">🌴</span>
               </div>
               <div className="lv-stat-numbers">
                 <span className="lv-stat-balance">{myBalance?.casualLeave?.balance ?? 12}</span>
@@ -319,7 +324,6 @@ export default function Leaves({ user }) {
             <div className="lv-stat-card card-ml">
               <div className="lv-stat-header">
                 <span className="lv-stat-title">Medical / Sick Leave (ML)</span>
-                <span className="lv-stat-icon">🏥</span>
               </div>
               <div className="lv-stat-numbers">
                 <span className="lv-stat-balance">{myBalance?.medicalLeave?.balance ?? 12}</span>
@@ -342,7 +346,6 @@ export default function Leaves({ user }) {
             <div className="lv-stat-card card-pl">
               <div className="lv-stat-header">
                 <span className="lv-stat-title">Comp Off (CO)</span>
-                <span className="lv-stat-icon">⭐</span>
               </div>
               <div className="lv-stat-numbers">
                 <span className="lv-stat-balance">{myBalance?.compOff?.balance ?? 2}</span>
@@ -365,7 +368,6 @@ export default function Leaves({ user }) {
             <div className="lv-stat-card card-lop">
               <div className="lv-stat-header">
                 <span className="lv-stat-title">Loss of Pay (LOP)</span>
-                <span className="lv-stat-icon">⏳</span>
               </div>
               <div className="lv-stat-numbers">
                 <span className="lv-stat-balance">{myBalance?.lossOfPay?.totalDays ?? 0}</span>
@@ -386,7 +388,6 @@ export default function Leaves({ user }) {
             <div className="lv-stat-card card-total">
               <div className="lv-stat-header">
                 <span className="lv-stat-title">Total Available</span>
-                <span className="lv-stat-icon">📊</span>
               </div>
               <div className="lv-stat-numbers">
                 <span className="lv-stat-balance">
@@ -407,27 +408,17 @@ export default function Leaves({ user }) {
               </div>
             </div>
           </div>
+      )}
 
-          {/* MY RECENT LEAVE APPLICATIONS */}
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* TAB 2: LEAVE HISTORY */}
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'my-history' && (
           <div className="lv-section-card">
-            <div className="lv-section-header">
-              <h3>My Leave Applications History</h3>
-              <button
-                className="lv-btn lv-btn-primary lv-btn-sm"
-                onClick={() => {
-                  setApplyForUserId(user?.id);
-                  setIsApplyModalOpen(true);
-                }}
-              >
-                + New Application
-              </button>
-            </div>
-
             {myLeaves.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '3rem 1rem', color: '#6b7280' }}>
-                <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🌴</div>
+              <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#6b7280' }}>
                 <h4 style={{ margin: '0 0 0.25rem 0', color: '#374151' }}>No leave applications yet</h4>
-                <p style={{ margin: 0, fontSize: '0.85rem' }}>Click "Apply Leave" above whenever you plan time off!</p>
+                <p style={{ margin: 0, fontSize: '0.85rem' }}>Use "+ Apply Leave" above to submit a request.</p>
               </div>
             ) : (
               <div className="lv-table-wrapper">
@@ -435,20 +426,19 @@ export default function Leaves({ user }) {
                   <thead>
                     <tr>
                       <th>Leave Type</th>
-                      <th>Dates & Duration</th>
+                      <th>Dates</th>
                       <th>Days</th>
                       <th>Reason</th>
-                      <th>Applied On</th>
+                      <th>Applied</th>
                       <th>Status</th>
-                      <th>Actions</th>
+                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
                     {myLeaves.map(l => (
                       <tr key={l.id}>
                         <td>
-                          <span style={{ fontWeight: 600 }}>
-                            {l.leaveType === 'Casual Leave' ? '🌴 ' : l.leaveType === 'Medical Leave' ? '🏥 ' : '⭐ '}
+                          <span style={{ fontWeight: 600, color: '#111827' }}>
                             {l.leaveType}
                           </span>
                         </td>
@@ -470,22 +460,23 @@ export default function Leaves({ user }) {
                           )}
                         </td>
                         <td style={{ fontSize: '0.8rem', color: '#6b7280' }}>
-                          {l.appliedOn ? new Date(l.appliedOn).toLocaleDateString() : '--'}
+                          {l.appliedOn ? new Date(l.appliedOn).toLocaleDateString() : '—'}
                         </td>
                         <td>
                           <span className={`lv-status-badge lv-status-${(l.status || 'pending').toLowerCase()}`}>
-                            {l.status === 'Approved' ? '✓ ' : l.status === 'Rejected' ? '✕ ' : '⏳ '}
                             {l.status}
                           </span>
                         </td>
                         <td>
-                          {l.status === 'Pending' && (
+                          {l.status === 'Pending' ? (
                             <button
                               className="lv-btn lv-btn-danger lv-btn-sm"
                               onClick={() => handleCancelLeave(l.id)}
                             >
                               Cancel
                             </button>
+                          ) : (
+                            <span style={{ color: '#9ca3af' }}>—</span>
                           )}
                         </td>
                       </tr>
@@ -495,28 +486,22 @@ export default function Leaves({ user }) {
               </div>
             )}
           </div>
-        </>
       )}
 
       {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 2: EMPLOYEE BALANCES DIRECTORY */}
+      {/* TAB 3: EMPLOYEE BALANCES DIRECTORY */}
       {/* ══════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'directory' && (
         <div className="lv-section-card">
           <div className="lv-section-header">
-            <div>
-              <h3>Office Employees Leave Balances & Usage Directory</h3>
-              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.85rem', color: '#6b7280' }}>
-                Complete breakdown of Casual, Medical, Paid and LOP leaves for all {balances.length} team members
-              </p>
-            </div>
+            <h3>Team Balances ({filteredBalances.length})</h3>
 
             <div className="lv-filters-bar">
               <div className="lv-search-box">
                 <span className="lv-search-icon">🔍</span>
                 <input
                   type="text"
-                  placeholder="Search employee by name, role or email..."
+                  placeholder="Search employee..."
                   value={directorySearch}
                   onChange={e => setDirectorySearch(e.target.value)}
                 />
@@ -531,6 +516,10 @@ export default function Leaves({ user }) {
                 <option value="Admin">Admin</option>
                 <option value="Employee">Employee</option>
               </select>
+
+              <button className="lv-btn lv-btn-secondary lv-export-btn" onClick={handleExportCSV}>
+                Export Excel
+              </button>
             </div>
           </div>
 
@@ -539,12 +528,12 @@ export default function Leaves({ user }) {
               <thead>
                 <tr>
                   <th>Employee</th>
-                  <th>Casual Leave (12)</th>
-                  <th>Medical Leave (12)</th>
+                  <th>Casual Leave</th>
+                  <th>Medical Leave</th>
                   <th>Comp Off</th>
                   <th>Loss of Pay</th>
                   <th>Total Balance</th>
-                  {isAdmin && <th>Admin Actions</th>}
+                  {isAdmin && <th>Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -671,7 +660,7 @@ export default function Leaves({ user }) {
                                   setIsApplyModalOpen(true);
                                 }}
                               >
-                                + Apply
+                                Apply
                               </button>
                               <button
                                 className="lv-btn lv-btn-secondary lv-btn-sm"
@@ -685,7 +674,7 @@ export default function Leaves({ user }) {
                                   });
                                 }}
                               >
-                                ⚙️ Quota
+                                Edit Quota
                               </button>
                             </div>
                           </td>
@@ -706,19 +695,14 @@ export default function Leaves({ user }) {
       {activeTab === 'approvals' && (
         <div className="lv-section-card">
           <div className="lv-section-header">
-            <div>
-              <h3>Leave Applications & Team Approval Queue</h3>
-              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.85rem', color: '#6b7280' }}>
-                Review incoming leave submissions from employees with 1-click Approval & Rejection
-              </p>
-            </div>
+            <h3>Leave Requests ({filteredApprovals.length})</h3>
 
             <div className="lv-filters-bar">
               <div className="lv-search-box">
                 <span className="lv-search-icon">🔍</span>
                 <input
                   type="text"
-                  placeholder="Search by employee, leave type or reason..."
+                  placeholder="Search employee or reason..."
                   value={approvalsSearch}
                   onChange={e => setApprovalsSearch(e.target.value)}
                 />
@@ -743,20 +727,22 @@ export default function Leaves({ user }) {
                 <tr>
                   <th>Employee</th>
                   <th>Leave Type</th>
-                  <th>Dates & Duration</th>
-                  <th>Working Days</th>
+                  <th>Dates</th>
+                  <th>Days</th>
                   <th>Reason</th>
-                  <th>Applied On</th>
+                  <th>Applied</th>
                   <th>Status</th>
-                  <th>Actions</th>
+                  {approvalsStatusFilter !== 'Approved' && approvalsStatusFilter !== 'Rejected' && <th>Actions</th>}
                 </tr>
               </thead>
               <tbody>
                 {filteredApprovals.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: 'center', padding: '3rem 1rem', color: '#6b7280' }}>
-                      <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>✓</div>
-                      <div>No leave requests found for the selected filter.</div>
+                    <td
+                      colSpan={approvalsStatusFilter !== 'Approved' && approvalsStatusFilter !== 'Rejected' ? 8 : 7}
+                      style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#6b7280' }}
+                    >
+                      No leave requests found for the selected filter.
                     </td>
                   </tr>
                 ) : (
@@ -777,8 +763,7 @@ export default function Leaves({ user }) {
 
                       {/* Leave Type */}
                       <td>
-                        <span style={{ fontWeight: 600 }}>
-                          {req.leaveType === 'Casual Leave' ? '🌴 ' : req.leaveType === 'Medical Leave' ? '🏥 ' : '⭐ '}
+                        <span style={{ fontWeight: 600, color: '#111827' }}>
                           {req.leaveType}
                         </span>
                       </td>
@@ -791,7 +776,7 @@ export default function Leaves({ user }) {
                         <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>{req.dayType || 'Full Day'}</div>
                       </td>
 
-                      {/* Working Days */}
+                      {/* Days */}
                       <td>
                         <strong>{req.totalDays}</strong> {req.totalDays === 1 ? 'day' : 'days'}
                       </td>
@@ -806,51 +791,50 @@ export default function Leaves({ user }) {
                         )}
                       </td>
 
-                      {/* Applied On */}
+                      {/* Applied */}
                       <td style={{ fontSize: '0.8rem', color: '#6b7280', whiteSpace: 'nowrap' }}>
-                        {req.appliedOn ? new Date(req.appliedOn).toLocaleDateString() : '--'}
+                        {req.appliedOn ? new Date(req.appliedOn).toLocaleDateString() : '—'}
                       </td>
 
                       {/* Status */}
                       <td>
                         <span className={`lv-status-badge lv-status-${(req.status || 'pending').toLowerCase()}`}>
-                          {req.status === 'Approved' ? '✓ ' : req.status === 'Rejected' ? '✕ ' : '⏳ '}
                           {req.status}
                         </span>
                         {req.actionBy && (
-                          <div style={{ fontSize: '0.7rem', color: '#6b7280', marginTop: '0.2rem' }}>
+                          <div style={{ fontSize: '0.72rem', color: '#6b7280', marginTop: '0.25rem' }}>
                             by {req.actionBy}
                           </div>
                         )}
                       </td>
 
-                      {/* Actions */}
-                      <td>
-                        {req.status === 'Pending' ? (
-                          <div style={{ display: 'flex', gap: '0.4rem' }}>
-                            <button
-                              className="lv-btn lv-btn-success lv-btn-sm"
-                              disabled={actionLoadingId === req.id}
-                              onClick={() => handleApproveLeave(req)}
-                              title="Approve Leave"
-                            >
-                              ✓ Approve
-                            </button>
-                            <button
-                              className="lv-btn lv-btn-danger lv-btn-sm"
-                              disabled={actionLoadingId === req.id}
-                              onClick={() => handleRejectLeave(req)}
-                              title="Reject Leave"
-                            >
-                              ✕ Reject
-                            </button>
-                          </div>
-                        ) : (
-                          <div style={{ fontSize: '0.8rem', color: '#6b7280' }}>
-                            {req.status === 'Approved' ? 'Recorded' : 'Closed'}
-                          </div>
-                        )}
-                      </td>
+                      {/* Actions (only shown on Pending / All views) */}
+                      {approvalsStatusFilter !== 'Approved' && approvalsStatusFilter !== 'Rejected' && (
+                        <td>
+                          {req.status === 'Pending' ? (
+                            <div style={{ display: 'flex', gap: '0.4rem' }}>
+                              <button
+                                className="lv-btn lv-btn-success lv-btn-sm"
+                                disabled={actionLoadingId === req.id}
+                                onClick={() => handleApproveLeave(req)}
+                                title="Approve Leave"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                className="lv-btn lv-btn-danger lv-btn-sm"
+                                disabled={actionLoadingId === req.id}
+                                onClick={() => handleRejectLeave(req)}
+                                title="Reject Leave"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span style={{ color: '#9ca3af' }}>—</span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -865,18 +849,9 @@ export default function Leaves({ user }) {
       {/* ══════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'policy' && (
         <div className="lv-section-card">
-          <div className="lv-section-header">
-            <div>
-              <h3>Company Leave Policy & Guidelines</h3>
-              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.85rem', color: '#6b7280' }}>
-                Official Spagylo CRM holiday and leave entitlement rules for Indian & Tamil Nadu operations
-              </p>
-            </div>
-          </div>
-
           <div className="lv-policy-grid">
             <div className="lv-policy-card">
-              <h4>🌴 Casual Leave (CL) · 12 Days/Year</h4>
+              <h4>Casual Leave (CL) · 12 Days/Year</h4>
               <ul>
                 <li>Entitlement: 12 days per calendar year (Jan 1 – Dec 31).</li>
                 <li>Credited at 1 day per month or available upfront for permanent employees.</li>
@@ -887,7 +862,7 @@ export default function Leaves({ user }) {
             </div>
 
             <div className="lv-policy-card">
-              <h4>🏥 Medical / Sick Leave (ML) · 12 Days/Year</h4>
+              <h4>Medical / Sick Leave (ML) · 12 Days/Year</h4>
               <ul>
                 <li>Entitlement: 12 days per calendar year.</li>
                 <li>Intended for sudden illness, doctor consultations, recovery, or hospitalization.</li>
@@ -897,7 +872,7 @@ export default function Leaves({ user }) {
             </div>
 
             <div className="lv-policy-card">
-              <h4>⭐ Paid / Privilege Leave (PL) · 6 Days/Year</h4>
+              <h4>Paid / Privilege Leave (PL) · 6 Days/Year</h4>
               <ul>
                 <li>Entitlement: 6 days per calendar year.</li>
                 <li>Can be combined with weekends or public holidays for extended annual vacations.</li>
@@ -906,11 +881,11 @@ export default function Leaves({ user }) {
             </div>
 
             <div className="lv-policy-card">
-              <h4>📅 Weekend & Holiday Calculation Rule</h4>
+              <h4>Weekend & Holiday Calculation Rule</h4>
               <ul>
                 <li><strong>Saturdays & Sundays are permanent weekly offs</strong> for all company staff.</li>
                 <li>Weekends falling inside a leave range are automatically excluded from leave deductions (e.g., Friday to Monday = only 2 leave days deducted, not 4).</li>
-                <li>Official Indian & Tamil Nadu Public Holidays (Pongal, Diwali, Independence Day, etc.) are paid company holidays and not deducted from employee leave balances.</li>
+                <li>Official public holidays are paid company holidays and not deducted from employee leave balances.</li>
               </ul>
             </div>
           </div>

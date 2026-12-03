@@ -402,7 +402,11 @@
 /* RESPONSIVE DESIGN */
 @media (max-width: 768px) {
   .roles-page {
-    padding: 1rem;
+    padding: 0.85rem 0.75rem 5.5rem 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
   }
 
   .roles-header {

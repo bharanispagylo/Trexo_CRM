@@ -189,18 +189,21 @@
 /* RESPONSIVE DESIGN */
 @media (max-width: 768px) {
   .add-user-page {
-    padding: 1rem;
-    padding-bottom: 2rem;
+    padding: 0.85rem 0.75rem 5.5rem 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
   }
 
   .add-user-page .form-grid {
-    grid-template-columns: 1fr 1fr !important;
+    grid-template-columns: 1fr !important;
     column-gap: 0.75rem !important;
-    row-gap: 1rem !important;
+    row-gap: 0.85rem !important;
   }
 
   .add-user-page .saas-field.full-width {
-    grid-column: span 2 !important;
+    grid-column: span 1 !important;
   }
 
   .add-user-page .saas-input,

@@ -911,11 +911,15 @@
   }
 
   .projects-page {
-    padding: 1rem;
+    padding: 0.85rem 0.75rem 5.5rem 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
   }
 
   .projects-page.page-container {
-    padding: 1.25rem 1rem !important;
+    padding: 1rem 0.75rem 5.5rem 0.75rem !important;
     box-sizing: border-box !important;
     width: 100% !important;
     max-width: 100% !important;
