@@ -1,7 +1,7 @@
 /* eslint-disable no-unused-vars */
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../../../api/client';
-import { TaskDetailView, TaskTitleTooltip, getDisplayId, formatDDMonDate } from './Tasks';
+import { TaskDetailView, TaskTitleTooltip, getDisplayId, formatDDMonDate, validateTaskTitle, sanitizeTaskTitleInput, handleTaskTitlePaste, MAX_TASK_TITLE_LENGTH } from './Tasks';
 import './Projects.css';
 import './Tasks.css';
 import { usePermissions } from '../../../hooks/usePermissions';
@@ -283,15 +283,7 @@ export default function Projects({ user, isActive = true, initialSelectedProject
   const [statusFilter, setStatusFilter] = useState('All');
   const [clientFilter, setClientFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [expandedSubtasks, setExpandedSubtasks] = useState({});
-  const [inlineSubtaskParentId, setInlineSubtaskParentId] = useState(null);
-  const [inlineSubtaskTitle, setInlineSubtaskTitle] = useState('');
-  const [inlineSubtaskSaving, setInlineSubtaskSaving] = useState(false);
   const [isAddingList, setIsAddingList] = useState(false);
-  const [subtaskTitle, setSubtaskTitle] = useState('');
-  const [subtaskAssignee, setSubtaskAssignee] = useState('');
-  const [subtaskDueDate, setSubtaskDueDate] = useState('');
-  const [subtaskPriority, setSubtaskPriority] = useState('Medium');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -330,11 +322,12 @@ export default function Projects({ user, isActive = true, initialSelectedProject
 
   const submitInlineAdd = async () => {
     if (isSavingInline) return;
-    const title = inlineTitle.trim();
-    if (!title) {
-      toast('Task name is required', 'warning');
+    const titleError = validateTaskTitle(inlineTitle);
+    if (titleError) {
+      toast(titleError, 'warning');
       return;
     }
+    const title = inlineTitle.trim();
     if (!inlineAssignee?.trim()) {
       toast('Assignee is required', 'warning');
       return;
@@ -936,8 +929,13 @@ export default function Projects({ user, isActive = true, initialSelectedProject
   };
 
   const handleSaveTask = async () => {
-    if (!taskFormFields.title?.trim() || !taskFormFields.description?.trim()) {
-      alert('Task title and description are required.', 'warning', 'Required Fields');
+    const titleError = validateTaskTitle(taskFormFields.title);
+    if (titleError) {
+      alert(titleError, 'warning', 'Validation Error');
+      return;
+    }
+    if (!taskFormFields.description?.trim()) {
+      alert('Task description is required.', 'warning', 'Required Fields');
       return;
     }
     if (taskFormFields.status === 'Delivered' && (!taskFormFields.deliveredDate || !taskFormFields.deliveredDate.trim())) {
@@ -995,51 +993,6 @@ export default function Projects({ user, isActive = true, initialSelectedProject
         alert('Failed to move task to Archive', 'error', 'Error');
       }
     }, 'Delete Task');
-  };
-
-  const handleInlineSubtaskSave = async (parentTask, listId) => {
-    if (inlineSubtaskSaving) return;
-    const title = subtaskTitle.trim();
-    if (!title) {
-      alert('Subtask title is required', 'warning', 'Validation Error');
-      return;
-    }
-    if (!subtaskAssignee) {
-      alert('Assignee is required', 'warning', 'Validation Error');
-      return;
-    }
-    setInlineSubtaskSaving(true);
-    try {
-      const payload = {
-        title,
-        parentId: parentTask.id,
-        projectId: selectedProject.id,
-        projectName: selectedProject.name,
-        clientId: selectedProject.clientId,
-        taskListId: listId,
-        status: 'To Do',
-        priority: subtaskPriority || 'Medium',
-        assignees: subtaskAssignee || '',
-        assignedDate: new Date().toISOString(),
-        dueDate: subtaskDueDate ? new Date(subtaskDueDate).toISOString() : null,
-        description: '',
-        createdBy: user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.name || user?.email || 'User'
-      };
-      await api.post('/tasks', payload);
-      toast('Subtask created successfully!', 'success');
-      setSubtaskTitle('');
-      setSubtaskAssignee('');
-      setSubtaskDueDate('');
-      setSubtaskPriority('Medium');
-      setInlineSubtaskParentId(null);
-      setExpandedSubtasks(prev => ({ ...prev, [parentTask.id]: true }));
-      fetchData(true);
-    } catch (error) {
-      console.error('Create inline subtask error:', error);
-      alert('Failed to create subtask: ' + error.message, 'error', 'Error');
-    } finally {
-      setInlineSubtaskSaving(false);
-    }
   };
 
   const handleOpenCreateQueryModal = () => {
@@ -2054,75 +2007,20 @@ export default function Projects({ user, isActive = true, initialSelectedProject
                                         </thead>
                                         <tbody>
                                           {(() => {
-                                            const mainTasks = statusTasks.filter(t => !t.parentId || !statusTasks.some(p => p.id === t.parentId));
-                                            const sortedMainTasks = sortProjectTasks(mainTasks);
+                                            const sortedMainTasks = sortProjectTasks(statusTasks);
 
-                                            const renderedTasks = sortedMainTasks.flatMap(task => {
-                                              const subTasks = sortProjectTasks(allTasks.filter(t => t.parentId === task.id));
-                                              const isExpanded = !!expandedSubtasks[task.id];
+                                            const renderedTasks = sortedMainTasks.map(task => {
                                               const relDate = formatRelativeDueDate(task.dueDate);
                                               const assignees = task.assignees ? task.assignees.split(',').map(a => a.trim()).filter(Boolean) : [];
 
-                                              const parentRow = (
+                                              return (
                                                 <tr key={task.id} className="cu-row" onClick={() => { window.history.pushState({ fromApp: true, prevTab: 'projects', projectName: selectedProject.name }, '', `/tasks/${getDisplayId(task)}`); window.dispatchEvent(new Event('popstate')); }} style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer', transition: 'background 0.15s' }}>
                                                   <td className="cu-td cu-td-name">
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: 1, minWidth: 0 }}>
-                                                      {subTasks.length > 0 && (
-                                                        <button
-                                                          style={{ background: 'none', border: 'none', padding: '0.25rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                                                          onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            setExpandedSubtasks(prev => ({ ...prev, [task.id]: !prev[task.id] }));
-                                                          }}
-                                                          title={isExpanded ? "Collapse Subtasks" : "Expand Subtasks"}
-                                                        >
-                                                          <svg viewBox="0 0 10 6" width="8" height="8" fill="currentColor" style={{ transform: isExpanded ? "none" : "rotate(-90deg)", transition: "transform 0.15s", color: "#64748b" }}><path d="M0 0l5 6 5-6z"/></svg>
-                                                        </button>
-                                                      )}
                                                       <TaskTitleTooltip text={`${getDisplayId(task)} ${task.title || 'Untitled Task'}`}>
                                                         <span className="cu-task-id-prefix">{getDisplayId(task)}</span>
                                                         <span className="cu-task-title" style={{ fontSize: '12px', fontWeight: 400, color: '#0f172a' }}>{task.title || 'Untitled Task'}</span>
                                                       </TaskTitleTooltip>
-                                                      {subTasks.length > 0 && (
-                                                        <span 
-                                                          style={{ 
-                                                            display: 'inline-flex', 
-                                                            alignItems: 'center', 
-                                                            gap: '4px', 
-                                                            marginLeft: '8px', 
-                                                            fontSize: '0.7rem', 
-                                                            fontWeight: '700', 
-                                                            color: '#2563eb', 
-                                                            background: '#eff6ff', 
-                                                            padding: '2px 6px', 
-                                                            borderRadius: '4px',
-                                                            border: '1px solid #bfdbfe'
-                                                          }}
-                                                          title={`${subTasks.length} Subtasks`}
-                                                        >
-                                                          {subTasks.length}
-                                                        </span>
-                                                      )}
-                                                      {can('tasks', 'create') && (
-                                                        <button
-                                                          className="cu-hover-subtask-btn"
-                                                          onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            setExpandedSubtasks(prev => ({ ...prev, [task.id]: true }));
-                                                            setInlineSubtaskParentId(task.id);
-                                                            setSubtaskTitle('');
-                                                            setSubtaskAssignee('');
-                                                            setSubtaskDueDate('');
-                                                            setSubtaskPriority('Medium');
-                                                          }}
-                                                          title="Add Subtask"
-                                                        >
-                                                          <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                                                            <line x1="12" y1="5" x2="12" y2="19"></line>
-                                                            <line x1="5" y1="12" x2="19" y2="12"></line>
-                                                          </svg>
-                                                        </button>
-                                                      )}
                                                     </div>
                                                   </td>
                                                   <td className="cu-td cu-td-delivery" onClick={e => e.stopPropagation()} style={{ padding: '0.85rem 1.25rem', textAlign: 'center' }}>
@@ -2210,175 +2108,6 @@ export default function Projects({ user, isActive = true, initialSelectedProject
                                                    </td>
                                                 </tr>
                                               );
-
-                                              const rows = [parentRow];
-
-                                              if (isExpanded) {
-                                                const sortedSubtasks = sortProjectTasks(subTasks);
-
-                                                sortedSubtasks.forEach(sub => {
-                                                  const subRelDate = formatRelativeDueDate(sub.dueDate);
-
-                                                  rows.push(
-                                                    <tr key={sub.id} className="cu-row cu-subtask-row" onClick={() => { window.history.pushState({ fromApp: true, prevTab: 'projects', projectName: selectedProject.name }, '', `/tasks/${getDisplayId(sub)}`); window.dispatchEvent(new Event('popstate')); }} style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer', transition: 'background 0.15s', background: '#f8fafc' }}>
-                                                      <td className="cu-td cu-td-name" style={{paddingLeft: '2.5rem' }}>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: 1, minWidth: 0 }}>
-                                                          <span className="cu-subtask-indicator" style={{ color: '#94a3b8', marginRight: '4px', fontSize: '1rem', fontWeight: 'bold' }}>↳</span>
-                                                          <TaskTitleTooltip text={`${getDisplayId(sub)} ${sub.title || 'Untitled Subtask'}`}>
-                                                            <span className="cu-task-id-prefix">{getDisplayId(sub)}</span>
-                                                            <span className="cu-task-title" style={{ fontSize: '12px', fontWeight: 400, color: '#475569' }}>{sub.title || 'Untitled Subtask'}</span>
-                                                          </TaskTitleTooltip>
-                                                        </div>
-                                                      </td>
-                                                      <td className="cu-td cu-td-delivery" onClick={e => e.stopPropagation()} style={{ padding: '0.85rem 1.25rem', textAlign: 'center' }}>
-                                                         <div className="cu-inline-field-wrapper cu-date-cell" style={{ cursor: canEditTask(sub) ? 'pointer' : 'default', justifyContent: 'center' }}>
-                                                           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke={sub.status === 'Delivered' ? '#16a34a' : subRelDate?.isOverdue ? '#ea580c' : '#64748b'} strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                                                           <span className="cu-date-text" style={{ color: sub.status === 'Delivered' ? '#16a34a' : subRelDate?.isOverdue ? '#ea580c' : '#475569', fontSize: '0.75rem' }}>{sub.dueDate ? formatDDMonDate(sub.dueDate) : '-'}</span>
-                                                           <input 
-                                                             type="date" 
-                                                             className="cu-date-hidden-input" 
-                                                             value={sub.dueDate ? new Date(sub.dueDate).toISOString().split('T')[0] : ''} 
-                                                             disabled={!canEditTask(sub)} 
-                                                             onClick={(e) => { e.stopPropagation(); if (canEditTask(sub)) { try { e.target.showPicker(); } catch (err) {} } }} 
-                                                             onChange={(e) => { 
-                                                               e.stopPropagation(); 
-                                                               const val = e.target.value; 
-                                                               const newDueDate = val ? new Date(val).toISOString() : null;
-                                                               updateProjectTaskOptimistically(sub.id, { dueDate: newDueDate });
-                                                               api.put(`/tasks/${sub.id}`, { dueDate: newDueDate }).catch(err => console.error(err));
-                                                             }} 
-                                                             style={{ cursor: canEditTask(sub) ? 'pointer' : 'default' }} 
-                                                           />
-                                                         </div>
-                                                       </td>
-                                                      <td className="cu-td cu-td-actions" onClick={e => e.stopPropagation()} style={{ padding: '0.85rem 0.75rem', minWidth: '145px', whiteSpace: 'nowrap' }}>
-                                                        <div className="cu-row-actions" style={{ display: 'flex', gap: '0.45rem', justifyContent: 'flex-end', alignItems: 'center', whiteSpace: 'nowrap', flexWrap: 'nowrap' }}>
-                                                          {(() => {
-                                                            const assignVal = sub.assignees || '';
-                                                            const uObj = assignVal ? users.find(u => u.id === assignVal) : null;
-                                                            const fullName = uObj ? (uObj.fullName || `${uObj.firstName || ''} ${uObj.lastName || ''}`.trim()) : '';
-                                                            const init = fullName ? initials(fullName) : '';
-                                                            return (
-                                                              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-                                                                {init ? (
-                                                                  <span className="card-clickup-avatar" style={{ fontSize: '12px', fontWeight: '700', color: '#1e293b', background: '#f1f5f9', width: '24px', height: '24px', borderRadius: '50%', border: '1px solid #cbd5e1', boxShadow: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: '6px', marginLeft: 0, flexShrink: 0 }} title={fullName}>{init}</span>
-                                                                ) : (
-                                                                  <span className="card-clickup-avatar" style={{ fontSize: '12px', fontWeight: '700', color: '#94a3b8', background: '#f1f5f9', width: '24px', height: '24px', borderRadius: '50%', border: '1.5px dashed #cbd5e1', boxShadow: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: '6px', marginLeft: 0, flexShrink: 0 }} title="Unassigned">?</span>
-                                                                )}
-                                                                {canEditTask(sub) && (
-                                                                  <select value={sub.assignees || ''} onClick={e => e.stopPropagation()} onChange={(e) => { e.stopPropagation(); const val = e.target.value; const updatedByName = user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.name || user?.email || 'User'; updateProjectTaskOptimistically(sub.id, { assignees: val }); api.put(`/tasks/${sub.id}`, { assignees: val, updatedBy: updatedByName }).catch(err => console.error(err)); }} style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer', border: 'none', outline: 'none' }}>
-                                                                    <option value="">Unassigned</option>
-                                                                    {getFilteredUsersForProject().map(u => { const n = u.firstName || u.fullName?.split(' ')[0] || 'Unknown'; return <option key={u.id} value={u.id}>{n}</option>; })}
-                                                                  </select>
-                                                                )}
-                                                              </div>
-                                                            );
-                                                          })()}
-                                                          <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-                                                            <PriorityFlag priority={sub.priority} />
-                                                            {canEditTask(sub) && (
-                                                              <select
-                                                                value={sub.priority || 'Medium'}
-                                                                onClick={e => e.stopPropagation()}
-                                                                onChange={(e) => {
-                                                                  e.stopPropagation();
-                                                                  const newPriority = e.target.value;
-                                                                  const updatedByName = user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.name || user?.email || 'User';
-                                                                  updateProjectTaskOptimistically(sub.id, { priority: newPriority });
-                                                                  api.put(`/tasks/${sub.id}`, { priority: newPriority, updatedBy: updatedByName }).catch(err => console.error(err));
-                                                                }}
-                                                                style={{
-                                                                  position: 'absolute',
-                                                                  top: 0,
-                                                                  left: 0,
-                                                                  width: '100%',
-                                                                  height: '100%',
-
-                                                                  opacity: 0,
-                                                                  cursor: 'pointer',
-                                                                  border: 'none',
-                                                                  outline: 'none'
-                                                                }}
-                                                              >
-                                                                {Object.keys(PRIORITY_FLAGS).map(p => (
-                                                                  <option key={p} value={p}>{p}</option>
-                                                                ))}
-                                                              </select>
-                                                            )}
-                                                          </div>
-                                                          {canDeleteTask(sub) && (
-                                                            <button className="cu-act-btn danger" onClick={() => handleDeleteTask(sub.id)} title="Delete" style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.25rem' }}>
-                                                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                                                            </button>
-                                                          )}
-                                                        </div>
-                                                      </td>
-                                                    </tr>
-                                                  );
-                                                });
-                                              }
-
-                                              // Inline subtask creation row
-                                              if (inlineSubtaskParentId === task.id) {
-                                                rows.push(
-                                                  <tr key={`add-sub-${task.id}`} className="cu-inline-row animate-fade-in" style={{ background: '#f8fafc' }}>
-                                                    <td colSpan="3" style={{ paddingLeft: '2.5rem' }}>
-                                                      <div className="new-task-inline-bar" style={{ borderLeft: '2px solid #2563eb', paddingLeft: '8px' }} onClick={e => e.stopPropagation()}>
-                                                        <div className="ntib-left">
-                                                          <span className="ntib-dotted-circle"></span>
-                                                          <input
-                                                            type="text"
-                                                            placeholder="Subtask Name or type '/' for commands"
-                                                            value={subtaskTitle}
-                                                            onChange={e => setSubtaskTitle(e.target.value)}
-                                                            onKeyDown={e => { if (e.key === 'Enter' && !inlineSubtaskSaving) handleInlineSubtaskSave(task, list.id); if (e.key === 'Escape') setInlineSubtaskParentId(null); }}
-                                                            autoFocus
-                                                            className="ntib-input"
-                                                          />
-                                                        </div>
-                                                        <div className="ntib-right">
-                                                          <div className="ntib-dropdown-wrapper">
-                                                            <button type="button" className="ntib-btn-icon" title="Assignee">
-                                                              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-                                                            </button>
-                                                            <select className="ntib-hidden-select" value={subtaskAssignee} onChange={e => setSubtaskAssignee(e.target.value)}>
-                                                              <option value="">Assignee</option>
-                                                              {getFilteredUsersForProject().map(u => { const n = u.fullName || `${u.firstName||''} ${u.lastName||''}`.trim() || 'Unknown'; return <option key={u.id} value={u.id}>{n}</option>; })}
-                                                            </select>
-                                                            {subtaskAssignee && <span className="ntib-badge">{initials((users.find(u => u.id === subtaskAssignee) || {}).fullName || subtaskAssignee)}</span>}
-                                                          </div>
-                                                          
-                                                          <div className="ntib-dropdown-wrapper ntib-hide-mobile">
-                                                            <button type="button" className="ntib-btn-icon" title="Due Date">
-                                                              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                                                            </button>
-                                                            <input type="date" className="ntib-hidden-date" value={subtaskDueDate} onChange={e => setSubtaskDueDate(e.target.value)} />
-                                                            {subtaskDueDate && <span className="ntib-badge">{new Date(subtaskDueDate).toLocaleDateString(undefined, {month:'short', day:'numeric'})}</span>}
-                                                          </div>
-                                                          
-                                                          <div className="ntib-dropdown-wrapper ntib-hide-mobile">
-                                                            <button type="button" className="ntib-btn-icon" title="Priority">
-                                                              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>
-                                                            </button>
-                                                            <select className="ntib-hidden-select" value={subtaskPriority} onChange={e => setSubtaskPriority(e.target.value)}>
-                                                              <option value="Critical">Critical Priority</option>
-                                                              <option value="High">High Priority</option>
-                                                              <option value="Medium">Medium Priority</option>
-                                                              <option value="Low">Low Priority</option>
-                                                            </select>
-                                                            {subtaskPriority && <span className="ntib-badge priority-color">{subtaskPriority}</span>}
-                                                          </div>
-                                                          
-                                                          <button type="button" className="ntib-cancel-btn" onClick={() => setInlineSubtaskParentId(null)}>Cancel</button>
-                                                          <button type="button" className="ntib-save-btn" disabled={inlineSubtaskSaving} onClick={() => handleInlineSubtaskSave(task, list.id)}>{inlineSubtaskSaving ? 'Saving...' : 'Save ↵'}</button>
-                                                        </div>
-                                                      </div>
-                                                    </td>
-                                                  </tr>
-                                                );
-                                              }
-
-                                              return rows;
                                             });
 
                                             const isInline = inlineAdd && inlineAdd.taskListId === list.id && inlineAdd.statusId === col.id;
@@ -2394,8 +2123,10 @@ export default function Projects({ user, isActive = true, initialSelectedProject
                                                           ref={inlineInputRef}
                                                           type="text"
                                                           placeholder="Task Name or type '/' for commands"
+                                                          maxLength={MAX_TASK_TITLE_LENGTH}
                                                           value={inlineTitle}
-                                                          onChange={e => setInlineTitle(e.target.value)}
+                                                          onChange={e => setInlineTitle(sanitizeTaskTitleInput(e.target.value))}
+                                                          onPaste={e => handleTaskTitlePaste(e, inlineTitle, setInlineTitle)}
                                                           onKeyDown={e => { if (e.key === 'Enter' && !isSavingInline) submitInlineAdd(); if (e.key === 'Escape') closeInlineAdd(); }}
                                                           autoFocus
                                                           className="ntib-input"
@@ -2532,56 +2263,21 @@ export default function Projects({ user, isActive = true, initialSelectedProject
                                 </thead>
                                 <tbody>
                                   {(() => {
-                                    const mainTasks = statusTasks.filter(t => !t.parentId || !statusTasks.some(p => p.id === t.parentId));
-                                    const sortedMainTasks = sortProjectTasks(mainTasks);
+                                    const sortedMainTasks = sortProjectTasks(statusTasks);
 
-                                    return sortedMainTasks.flatMap(task => {
-                                      const subTasks = sortProjectTasks(allProjectTasks.filter(t => t.parentId === task.id));
-                                      const isExpanded = !!expandedSubtasks[task.id];
+                                    return sortedMainTasks.map(task => {
                                       const relDate = formatRelativeDueDate(task.dueDate);
                                       const listObj = selectedProject.taskLists?.find(l => (l.tasks || []).some(t => t.id === task.id));
                                       const listName = listObj ? listObj.name : '-';
 
-                                      const parentRow = (
+                                      return (
                                         <tr key={task.id} className="cu-row" onClick={() => { window.history.pushState({ fromApp: true, prevTab: 'projects', projectName: selectedProject.name }, '', `/tasks/${getDisplayId(task)}`); window.dispatchEvent(new Event('popstate')); }} style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer', transition: 'background 0.15s' }}>
                                           <td className="cu-td cu-td-name">
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: 1, minWidth: 0 }}>
-                                              {subTasks.length > 0 && (
-                                                <button
-                                                  style={{ background: 'none', border: 'none', padding: '0.25rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setExpandedSubtasks(prev => ({ ...prev, [task.id]: !prev[task.id] }));
-                                                  }}
-                                                  title={isExpanded ? "Collapse Subtasks" : "Expand Subtasks"}
-                                                >
-                                                  <svg viewBox="0 0 10 6" width="8" height="8" fill="currentColor" style={{ transform: isExpanded ? "none" : "rotate(-90deg)", transition: "transform 0.15s", color: "#64748b" }}><path d="M0 0l5 6 5-6z"/></svg>
-                                                </button>
-                                              )}
                                               <TaskTitleTooltip text={`${getDisplayId(task)} ${task.title || 'Untitled Task'}`}>
                                                 <span className="cu-task-id-prefix">{getDisplayId(task)}</span>
                                                 <span className="cu-task-title" style={{ fontSize: '12px', fontWeight: 400, color: '#0f172a' }}>{task.title || 'Untitled Task'}</span>
                                               </TaskTitleTooltip>
-                                              {subTasks.length > 0 && (
-                                                <span 
-                                                  style={{ 
-                                                    display: 'inline-flex', 
-                                                    alignItems: 'center', 
-                                                    gap: '4px', 
-                                                    marginLeft: '8px', 
-                                                    fontSize: '0.7rem', 
-                                                    fontWeight: '700', 
-                                                    color: '#2563eb', 
-                                                    background: '#eff6ff', 
-                                                    padding: '2px 6px', 
-                                                    borderRadius: '4px',
-                                                    border: '1px solid #bfdbfe'
-                                                  }}
-                                                  title={`${subTasks.length} Subtasks`}
-                                                >
-                                                  {subTasks.length}
-                                                </span>
-                                              )}
                                             </div>
                                           </td>
                                           <td className="cu-td cu-td-tg" style={{ padding: '0.85rem 1.25rem', textAlign: 'left', fontSize: '12px', color: '#334155', fontWeight: '400' }}>
@@ -2753,203 +2449,6 @@ export default function Projects({ user, isActive = true, initialSelectedProject
                                           </td>
                                         </tr>
                                       );
-
-                                      const rows = [parentRow];
-
-                                      if (isExpanded) {
-                                        const sortedSubtasks = [...subTasks].sort((a, b) => {
-                                          if (!a.dueDate) return 1;
-                                          if (!b.dueDate) return -1;
-                                          return new Date(a.dueDate) - new Date(b.dueDate);
-                                        });
-
-                                        sortedSubtasks.forEach(sub => {
-                                          const subRelDate = formatRelativeDueDate(sub.dueDate);
-
-                                          rows.push(
-                                            <tr key={sub.id} className="cu-row cu-subtask-row" onClick={() => { window.history.pushState({ fromApp: true, prevTab: 'projects', projectName: selectedProject.name }, '', `/tasks/${getDisplayId(sub)}`); window.dispatchEvent(new Event('popstate')); }} style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer', transition: 'background 0.15s', background: '#f8fafc' }}>
-                                              <td className="cu-td cu-td-name" style={{paddingLeft: '2.5rem' }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: 1, minWidth: 0 }}>
-                                                  <span className="cu-subtask-indicator" style={{ color: '#94a3b8', marginRight: '4px', fontSize: '1rem', fontWeight: 'bold' }}>↳</span>
-                                                  <TaskTitleTooltip text={`${getDisplayId(sub)} ${sub.title || 'Untitled Subtask'}`}>
-                                                    <span className="cu-task-id-prefix">{getDisplayId(sub)}</span>
-                                                    <span className="cu-task-title" style={{ fontSize: '12px', fontWeight: 400, color: '#475569' }}>{sub.title || 'Untitled Subtask'}</span>
-                                                  </TaskTitleTooltip>
-                                                </div>
-                                              </td>
-                                              <td className="cu-td cu-td-tg" style={{ padding: '0.85rem 1.25rem', textAlign: 'left', fontSize: '12px', color: '#334155', fontWeight: '400' }}>
-                                                {listName}
-                                              </td>
-                                              <td className="cu-td cu-td-delivery" onClick={e => e.stopPropagation()} style={{ padding: '0.85rem 1.25rem', textAlign: 'center' }}>
-                                                <div className="cu-inline-field-wrapper cu-date-cell" style={{ cursor: canEditTask(sub) ? 'pointer' : 'default', justifyContent: 'center' }}>
-                                                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke={sub.status === 'Delivered' ? '#16a34a' : subRelDate?.isOverdue ? '#ea580c' : '#64748b'} strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                                                  <span className="cu-date-text" style={{ color: sub.status === 'Delivered' ? '#16a34a' : subRelDate?.isOverdue ? '#ea580c' : '#475569', fontSize: '12px' }}>{sub.dueDate ? formatDDMonDate(sub.dueDate) : '-'}</span>
-                                                  <input 
-                                                    type="date" 
-                                                    className="cu-date-hidden-input" 
-                                                    value={sub.dueDate ? new Date(sub.dueDate).toISOString().split('T')[0] : ''} 
-                                                    disabled={!canEditTask(sub)} 
-                                                    onClick={(e) => { e.stopPropagation(); if (canEditTask(sub)) { try { e.target.showPicker(); } catch (err) {} } }} 
-                                                    onChange={(e) => { 
-                                                      e.stopPropagation(); 
-                                                      const val = e.target.value; 
-                                                      const newDueDate = val ? new Date(val).toISOString() : null;
-                                                      updateProjectTaskOptimistically(sub.id, { dueDate: newDueDate });
-                                                      api.put(`/tasks/${sub.id}`, { dueDate: newDueDate }).catch(err => console.error(err));
-                                                    }} 
-                                                    style={{ cursor: canEditTask(sub) ? 'pointer' : 'default' }} 
-                                                  />
-                                                </div>
-                                              </td>
-                                              <td className="cu-td cu-td-actions" onClick={e => e.stopPropagation()} style={{ padding: '0.85rem 0.75rem', minWidth: '145px', whiteSpace: 'nowrap' }}>
-                                                {(() => {
-                                                  const assignVal = sub.assignees || '';
-                                                  const uObj = assignVal ? users.find(u => u.id === assignVal) : null;
-                                                  const fullName = uObj ? (uObj.fullName || `${uObj.firstName || ''} ${uObj.lastName || ''}`.trim()) : '';
-                                                  const getInitialsForAvatar = (name) => {
-                                                    if (!name) return '';
-                                                    const parts = name.split(' ').filter(Boolean);
-                                                    if (parts.length >= 2) {
-                                                      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase().substring(0, 2);
-                                                    }
-                                                    return parts[0].substring(0, 2).toUpperCase();
-                                                  };
-                                                  const init = fullName ? getInitialsForAvatar(fullName) : '';
-                                                  return (
-                                                    <div className="cu-row-actions" style={{ display: 'flex', gap: '0.45rem', justifyContent: 'flex-end', alignItems: 'center', whiteSpace: 'nowrap', flexWrap: 'nowrap' }}>
-                                                      <span 
-                                                        style={{ fontSize: '12px', fontWeight: '600', color: '#0f172a', cursor: 'default', userSelect: 'none', marginRight: '4px', flexShrink: 0, whiteSpace: 'nowrap' }} 
-                                                        title="Billable"
-                                                      >
-                                                        {sub.approvedHours !== undefined && sub.approvedHours !== null ? sub.approvedHours : 0}
-                                                      </span>
-                                                      <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-                                                        {init ? (
-                                                          <span 
-                                                            className="card-clickup-avatar" 
-                                                            style={{ 
-                                                              fontSize: '12px', 
-                                                              fontWeight: '700', 
-                                                              color: '#1e293b', 
-                                                              background: '#f1f5f9',
-                                                              width: '24px',
-                                                              height: '24px',
-                                                              borderRadius: '50%',
-                                                              border: '1px solid #cbd5e1',
-                                                              boxShadow: 'none',
-                                                              display: 'inline-flex',
-                                                              alignItems: 'center',
-                                                              justifyContent: 'center',
-                                                              marginRight: '6px',
-                                                              marginLeft: 0,
-                                                              flexShrink: 0
-                                                            }}
-                                                            title={fullName}
-                                                          >
-                                                            {init}
-                                                          </span>
-                                                        ) : (
-                                                          <span 
-                                                            className="card-clickup-avatar" 
-                                                            style={{ 
-                                                              fontSize: '12px', 
-                                                              fontWeight: '700', 
-                                                              color: '#94a3b8', 
-                                                              background: '#f1f5f9',
-                                                              width: '24px',
-                                                              height: '24px',
-                                                              borderRadius: '50%',
-                                                              border: '1.5px dashed #cbd5e1',
-                                                              boxShadow: 'none',
-                                                              display: 'inline-flex',
-                                                              alignItems: 'center',
-                                                              justifyContent: 'center',
-                                                              marginRight: '6px',
-                                                              marginLeft: 0,
-                                                              flexShrink: 0
-                                                            }}
-                                                            title="Unassigned"
-                                                          >
-                                                            ?
-                                                          </span>
-                                                        )}
-                                                        {canEditTask(sub) && (
-                                                          <select
-                                                            value={sub.assignees || ''}
-                                                            onClick={e => e.stopPropagation()}
-                                                            onChange={(e) => {
-                                                              e.stopPropagation();
-                                                              const val = e.target.value;
-                                                              const updatedByName = user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.name || user?.email || 'User';
-                                                              updateProjectTaskOptimistically(sub.id, { assignees: val });
-                                                              api.put(`/tasks/${sub.id}`, { assignees: val, updatedBy: updatedByName }).catch(err => console.error(err));
-                                                            }}
-                                                            style={{
-                                                              position: 'absolute',
-                                                              top: 0,
-                                                              left: 0,
-                                                              width: '100%',
-                                                              height: '100%',
-                                                              opacity: 0,
-                                                              cursor: 'pointer',
-                                                              border: 'none',
-                                                              outline: 'none'
-                                                            }}
-                                                          >
-                                                            <option value="">Unassigned</option>
-                                                            {getFilteredUsersForProject().map(u => {
-                                                              const n = u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || 'Unknown';
-                                                              return <option key={u.id} value={u.id}>{n}</option>;
-                                                            })}
-                                                          </select>
-                                                        )}
-                                                      </div>
-                                                      <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-                                                        <PriorityFlag priority={sub.priority} />
-                                                        {canEditTask(sub) && (
-                                                          <select
-                                                            value={sub.priority || 'Medium'}
-                                                            onClick={e => e.stopPropagation()}
-                                                            onChange={(e) => {
-                                                              e.stopPropagation();
-                                                              const newPriority = e.target.value;
-                                                              const updatedByName = user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.name || user?.email || 'User';
-                                                              updateProjectTaskOptimistically(sub.id, { priority: newPriority });
-                                                              api.put(`/tasks/${sub.id}`, { priority: newPriority, updatedBy: updatedByName }).catch(err => console.error(err));
-                                                            }}
-                                                            style={{
-                                                              position: 'absolute',
-                                                              top: 0,
-                                                              left: 0,
-                                                              width: '100%',
-                                                              height: '100%',
-                                                              opacity: 0,
-                                                              cursor: 'pointer',
-                                                              border: 'none',
-                                                              outline: 'none'
-                                                            }}
-                                                          >
-                                                            {Object.keys(PRIORITY_FLAGS).map(p => (
-                                                              <option key={p} value={p}>{p}</option>
-                                                            ))}
-                                                          </select>
-                                                        )}
-                                                      </div>
-                                                      {canDeleteTask(sub) && (
-                                                        <button className="cu-act-btn danger" onClick={() => handleDeleteTask(sub.id)} title="Delete" style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.25rem' }}>
-                                                          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                                                        </button>
-                                                      )}
-                                                    </div>
-                                                  );
-                                                })()}
-                                              </td>
-                                            </tr>
-                                          );
-                                        });
-                                      }
-
-                                      return rows;
                                     });
                                   })()}
                                 </tbody>

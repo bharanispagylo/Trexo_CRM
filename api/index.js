@@ -2830,10 +2830,23 @@ app.get('/api/tasks/:idOrDisplayId', async (req, res) => {
   }
 });
 
+function getTaskTitleError(rawTitle) {
+  const trimmed = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+  if (!trimmed) return 'Title is required';
+  if (trimmed.length < 3 || trimmed.length > 100) return 'Title must be 3-100 characters';
+  return null;
+}
+
 app.post('/api/tasks', async (req, res) => {
   try {
     console.log('POST /api/tasks body:', req.body);
     let { id, comments, createdAt, createdBy: createdByName, ...taskData } = req.body;
+
+    const titleErr = getTaskTitleError(taskData.title);
+    if (titleErr) {
+      return res.status(400).json({ error: titleErr });
+    }
+    taskData.title = taskData.title.trim();
     
     // Resolve creator ID, creator name, and check duplicate taskNo in parallel
     const userIdFromHeader = req.headers['x-user-id'];
@@ -3043,6 +3056,14 @@ app.put('/api/tasks/:id', async (req, res) => {
   try {
     console.log('PUT /api/tasks body:', req.body);
     let { id, createdAt, comments, updatedBy: updatedByName, ...taskData } = req.body;
+
+    if (taskData.title !== undefined) {
+      const titleErr = getTaskTitleError(taskData.title);
+      if (titleErr) {
+        return res.status(400).json({ error: titleErr });
+      }
+      taskData.title = taskData.title.trim();
+    }
     
     const userIdFromHeader = req.headers['x-user-id'];
     let finalUpdaterName = updatedByName || null;
