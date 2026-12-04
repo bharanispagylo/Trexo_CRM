@@ -35,6 +35,12 @@ const { PrismaClient } = require('@prisma/client');
 const { sendNotificationEmail, sendOtpEmail } = require('./emailSender');
 const { hashPassword, verifyPassword } = require('./cryptoUtils');
 const jwt = require('jsonwebtoken');
+const {
+  DEFAULT_REQUIRED_DOCUMENTS,
+  ensureEmployeeDocumentSchema,
+  addRequiredDocumentsForEmployee,
+  registerEmployeeDocumentRoutes
+} = require('./employeeDocuments');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'spagylo-browser-ext-secret-2024';
 const JWT_EXPIRES_IN = '30d';
@@ -813,7 +819,27 @@ app.get('/api/users', async (req, res) => {
 app.post('/api/users', async (req, res) => {
   try {
     clearApiCache('users');
-    const { fullName, firstName, lastName, workLogs, ...rest } = req.body;
+    const { fullName, firstName, lastName, workLogs, requiredDocuments, ...rest } = req.body;
+
+    // Validate Admin JWT if requiredDocuments are being assigned during employee creation
+    let creatorAdminId = null;
+    const hasRequiredDocs = Array.isArray(requiredDocuments) && requiredDocuments.length > 0;
+    if (hasRequiredDocs) {
+      const authHeader = req.headers['authorization'];
+      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ error: 'Admin authentication required to assign required documents.' });
+      }
+      try {
+        const payload = jwt.verify(authHeader.slice(7).trim(), JWT_SECRET);
+        const creator = payload?.userId ? await prisma.user.findUnique({ where: { id: payload.userId } }) : null;
+        if (!creator || creator.status !== 'Active' || (creator.role || '').toLowerCase() !== 'admin') {
+          return res.status(403).json({ error: 'Only active Admins can assign document requirements.' });
+        }
+        creatorAdminId = creator.id;
+      } catch (_) {
+        return res.status(401).json({ error: 'Invalid or expired session token. Please sign in again.' });
+      }
+    }
     
     // Determine names
     let finalFullName = fullName || `${firstName || ''} ${lastName || ''}`.trim();
@@ -829,15 +855,52 @@ app.post('/api/users', async (req, res) => {
       sanitizedRest.password = await hashPassword(sanitizedRest.password);
     }
 
-    const user = await prisma.user.create({
-      data: {
-        firstName: finalFirstName,
-        lastName: finalLastName,
-        fullName: finalFullName,
-        ...sanitizedRest
+    let user;
+    try {
+      user = await prisma.user.create({
+        data: {
+          firstName: finalFirstName,
+          lastName: finalLastName,
+          fullName: finalFullName,
+          ...sanitizedRest
+        }
+      });
+    } catch (createErr) {
+      // Legacy `public.users` tables may have a NOT NULL `name` column not mapped in schema.prisma
+      if (createErr?.code === 'P2011') {
+        const { randomUUID } = require('crypto');
+        const newId = randomUUID();
+        const fallbackName = finalFullName || sanitizedRest.email || 'User';
+        await prisma.$executeRaw`
+          INSERT INTO "public"."users" (
+            "id", "name", "email", "password", "role", "emp_id", "designation",
+            "phone_no", "emergency_no", "type", "projectStatus", "status",
+            "profile_image", "firstName", "lastName", "fullName"
+          ) VALUES (
+            ${newId}, ${fallbackName}, ${sanitizedRest.email}, ${sanitizedRest.password || null},
+            ${sanitizedRest.role || 'User'}, ${sanitizedRest.empId || null}, ${sanitizedRest.designation || null},
+            ${sanitizedRest.phoneNo || null}, ${sanitizedRest.emergencyNo || null}, ${sanitizedRest.type || 'Employee'},
+            ${sanitizedRest.projectStatus || 'Inactive'}, ${sanitizedRest.status || 'Active'},
+            ${sanitizedRest.profileImage || null}, ${finalFirstName}, ${finalLastName}, ${finalFullName}
+          )
+        `;
+        user = await prisma.user.findUnique({ where: { id: newId } });
+      } else {
+        throw createErr;
       }
+    }
+
+    let createdRequirements = [];
+    if (hasRequiredDocs) {
+      createdRequirements = await addRequiredDocumentsForEmployee(prisma, user.id, requiredDocuments, creatorAdminId);
+    } else if (requiredDocuments === undefined) {
+      createdRequirements = await addRequiredDocumentsForEmployee(prisma, user.id, DEFAULT_REQUIRED_DOCUMENTS, creatorAdminId);
+    }
+
+    res.json({
+      ...omitPassword(user),
+      requiredDocumentsCount: createdRequirements.length
     });
-    res.json(omitPassword(user));
   } catch (error) {
     console.error('POST /api/users error:', error);
     // Return the specific error message to the frontend for debugging
@@ -884,7 +947,10 @@ app.post('/api/login', async (req, res) => {
         return res.status(403).json({ error: 'Your account is pending admin approval or has been deactivated.' });
       }
 
-      return res.json(omitPassword(user));
+      return res.json({
+        ...omitPassword(user),
+        token: signBrowserToken(user)
+      });
     }
 
     // ── FALLBACK FOR LOCAL DEVELOPMENT (When local PostgreSQL is offline) ──
@@ -898,7 +964,10 @@ app.post('/api/login', async (req, res) => {
       if (prodRes.ok) {
         const prodUser = await prodRes.json();
         console.log('[Login] Production remote authentication succeeded for:', prodUser.email);
-        return res.json(omitPassword(prodUser));
+        return res.json({
+          ...omitPassword(prodUser),
+          token: prodUser.token || signBrowserToken(prodUser)
+        });
       }
       // If user typed bharanidharan@gmail.com, retry with bharani@spagylo.com
       if (inputEmail.includes('bharani')) {
@@ -910,7 +979,10 @@ app.post('/api/login', async (req, res) => {
         if (retryRes.ok) {
           const retryUser = await retryRes.json();
           console.log('[Login] Production remote authentication succeeded for alias:', retryUser.email);
-          return res.json(omitPassword(retryUser));
+          return res.json({
+            ...omitPassword(retryUser),
+            token: retryUser.token || signBrowserToken(retryUser)
+          });
         }
       }
     } catch (remoteErr) {
@@ -5432,6 +5504,8 @@ async function fixDuplicateTaskNumbers() {
   }
 }
 
+registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET });
+
 app.post('/api/admin/fix-duplicate-task-nos', async (req, res) => {
   const fixed = await fixDuplicateTaskNumbers();
   res.json({ success: true, fixedCount: fixed });
@@ -5440,6 +5514,7 @@ app.post('/api/admin/fix-duplicate-task-nos', async (req, res) => {
 app.listen(PORT, async () => {
   console.log(`Server is running on http://localhost:${PORT}`);
   await ensureLeaveSchema();
+  await ensureEmployeeDocumentSchema(prisma);
   await syncLeaveBalancesWithUsersAndLeaves();
   await cleanupExpiredAttendancePhotos(true);
   await fixDuplicateTaskNumbers();

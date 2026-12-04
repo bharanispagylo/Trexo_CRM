@@ -1,12 +1,13 @@
 /* ── LEAVE MANAGEMENT ROOT (Unified CRM Theme) ── */
 .lv-container {
-  padding: 1.5rem;
+  padding: 2rem 3rem;
   width: 100%;
-  min-height: calc(100vh - 80px);
+  min-height: calc(100vh - 72px);
   background: #f8fafc;
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--saas-font-main, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
   color: #0f172a;
   box-sizing: border-box;
+  animation: fadeIn 0.25s ease-out;
 }
 
 .lv-container * {
@@ -20,8 +21,8 @@
   justify-content: space-between;
   gap: 1rem;
   border-bottom: 1px solid #e2e8f0;
-  margin-bottom: 1.25rem;
-  padding-bottom: 0.25rem;
+  margin-bottom: 1.5rem;
+  padding: 0 0.25rem;
   flex-wrap: wrap;
 }
 
@@ -106,27 +107,26 @@
 .lv-btn-primary:hover {
   background: #1d4ed8;
   border-color: #1d4ed8;
-  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.2);
 }
 
 .lv-btn-secondary {
   background: #ffffff;
-  color: #475569;
-  border-color: #cbd5e1;
+  color: #334155;
+  border-color: #e2e8f0;
 }
 
 .lv-btn-secondary:hover {
   background: #f8fafc;
-  border-color: #94a3b8;
+  border-color: #cbd5e1;
   color: #0f172a;
 }
 
 .lv-btn-success {
-  background: #10b981;
+  background: #16a34a;
   color: #ffffff;
 }
 .lv-btn-success:hover {
-  background: #059669;
+  background: #15803d;
 }
 
 .lv-btn-danger {
@@ -147,7 +147,7 @@
 /* ── TAB NAV ── */
 .lv-nav-tabs {
   display: flex;
-  gap: 0.25rem;
+  gap: 1.5rem;
   border-bottom: 1px solid #e2e8f0;
   margin-bottom: 1.25rem;
   overflow-x: auto;
@@ -162,22 +162,22 @@
 .lv-tab-btn {
   background: none;
   border: none;
-  padding: 0.65rem 1rem;
+  padding: 0.75rem 0.25rem;
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
-  color: #64748b;
+  color: #475569;
   cursor: pointer;
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  transition: all 0.2s;
+  transition: color 0.15s ease;
   white-space: nowrap;
 }
 
 .lv-tab-btn:hover {
-  color: #0f172a;
+  color: #2563eb;
 }
 
 .lv-tab-btn.active {
@@ -195,48 +195,38 @@
 }
 
 .lv-tab-badge {
-  background: #2563eb;
-  color: #ffffff;
+  background: #eff6ff;
+  color: #2563eb;
   font-size: 11px;
-  padding: 0.1rem 0.4rem;
+  padding: 0.1rem 0.45rem;
   border-radius: 9999px;
   font-weight: 700;
+}
+
+.lv-tab-badge-neutral {
+  background: #f1f5f9;
+  color: #475569;
 }
 
 /* ── STATS CARDS GRID (MY LEAVES) ── */
 .lv-stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 1.25rem;
-  margin-bottom: 1.75rem;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
 }
 
 .lv-stat-card {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 1.25rem;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   display: flex;
   flex-direction: column;
   position: relative;
   overflow: hidden;
 }
-
-.lv-stat-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 4px;
-}
-
-.lv-stat-card.card-cl::before { background: #3b82f6; }
-.lv-stat-card.card-ml::before { background: #10b981; }
-.lv-stat-card.card-pl::before { background: #8b5cf6; }
-.lv-stat-card.card-lop::before { background: #f59e0b; }
-.lv-stat-card.card-total::before { background: #ef4444; }
 
 .lv-stat-header {
   display: flex;
@@ -246,11 +236,9 @@
 }
 
 .lv-stat-title {
-  font-size: 0.85rem;
+  font-size: 12px;
   font-weight: 600;
-  color: #4b5563;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  color: #64748b;
 }
 
 .lv-stat-icon {
@@ -265,20 +253,20 @@
 }
 
 .lv-stat-balance {
-  font-size: 1.9rem;
-  font-weight: 800;
-  color: #111827;
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: #0f172a;
 }
 
 .lv-stat-subtext {
-  font-size: 0.85rem;
-  color: #6b7280;
+  font-size: 12px;
+  color: #64748b;
 }
 
 .lv-progress-bar-bg {
   width: 100%;
   height: 6px;
-  background: #f3f4f6;
+  background: #f1f5f9;
   border-radius: 9999px;
   overflow: hidden;
   margin-top: auto;
@@ -290,10 +278,10 @@
   transition: width 0.3s ease;
 }
 
-.card-cl .lv-progress-bar-fill { background: #3b82f6; }
-.card-ml .lv-progress-bar-fill { background: #10b981; }
-.card-pl .lv-progress-bar-fill { background: #8b5cf6; }
-.card-lop .lv-progress-bar-fill { background: #f59e0b; }
+.card-cl .lv-progress-bar-fill { background: #2563eb; }
+.card-ml .lv-progress-bar-fill { background: #16a34a; }
+.card-pl .lv-progress-bar-fill { background: #4f46e5; }
+.card-lop .lv-progress-bar-fill { background: #d97706; }
 .card-total .lv-progress-bar-fill { background: #2563eb; }
 
 /* ── SECTION CARD ── */
@@ -364,12 +352,18 @@
   box-sizing: border-box;
   flex-shrink: 0;
   height: 34px;
-  padding: 0 0.75rem;
+  padding: 0 2.2rem 0 0.75rem;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   font-family: inherit;
   font-size: 12px;
-  background: #ffffff;
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2364748b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 0.85rem;
+  appearance: none;
+  -webkit-appearance: none;
   color: #334155;
 }
 
@@ -386,20 +380,20 @@
 }
 
 .lv-table th {
-  background: #fafbfc;
-  padding: 0.65rem 1rem;
+  background: #f8fafc;
+  padding: 0.6rem 1rem;
   font-size: 12px;
-  color: #94a3b8;
+  color: #1e293b;
   font-weight: 600;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
   white-space: nowrap;
 }
 
 .lv-table td {
-  padding: 0.65rem 1rem;
+  padding: 0.6rem 1rem;
   font-size: 12px;
   border-bottom: 1px solid #f1f5f9;
-  color: #1e293b;
+  color: #334155;
   vertical-align: middle;
 }
 
@@ -453,12 +447,12 @@
 
 .lv-status-pending {
   background: #fef3c7;
-  color: #b45309;
+  color: #d97706;
 }
 
 .lv-status-approved {
-  background: #d1fae5;
-  color: #065f46;
+  background: #dcfce7;
+  color: #16a34a;
 }
 
 .lv-status-rejected {
@@ -483,7 +477,7 @@
 .lv-table-metric-bar {
   width: 100%;
   height: 4px;
-  background: #e5e7eb;
+  background: #e2e8f0;
   border-radius: 2px;
   overflow: hidden;
 }
@@ -500,7 +494,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(17, 24, 39, 0.5);
+  background: rgba(15, 23, 42, 0.5);
   backdrop-filter: blur(4px);
   z-index: 9999;
   display: flex;
@@ -511,18 +505,18 @@
 
 .lv-modal-card {
   background: #ffffff;
-  border-radius: 16px;
+  border-radius: 12px;
   width: 100%;
   max-width: 620px;
   max-height: 90vh;
   overflow-y: auto;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-  border: 1px solid #e5e7eb;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12);
+  border: 1px solid #e2e8f0;
 }
 
 .lv-modal-header {
-  padding: 1.25rem 1.5rem;
-  border-bottom: 1px solid #e5e7eb;
+  padding: 1.15rem 1.5rem;
+  border-bottom: 1px solid #e2e8f0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -540,29 +534,29 @@
 
 .lv-modal-header h3 {
   margin: 0;
-  font-size: 1.2rem;
-  color: #111827;
+  font-size: 1.1rem;
+  color: #0f172a;
   font-weight: 700;
 }
 
 .lv-modal-header p {
   margin: 0.15rem 0 0 0;
   font-size: 0.8rem;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .lv-modal-close-btn {
   background: none;
   border: none;
   font-size: 1.2rem;
-  color: #9ca3af;
+  color: #94a3b8;
   cursor: pointer;
   padding: 0.25rem;
   line-height: 1;
 }
 
 .lv-modal-close-btn:hover {
-  color: #111827;
+  color: #0f172a;
 }
 
 .lv-modal-form {
@@ -579,9 +573,9 @@
 }
 
 .lv-form-group label {
-  font-size: 0.85rem;
+  font-size: 12px;
   font-weight: 600;
-  color: #374151;
+  color: #475569;
 }
 
 .lv-req {
@@ -590,10 +584,11 @@
 
 .lv-input {
   padding: 0.6rem 0.8rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   font-size: 0.875rem;
-  color: #111827;
+  color: #0f172a;
+  background: #ffffff;
   outline: none;
   transition: border-color 0.2s;
 }
@@ -657,25 +652,25 @@
 
 .lv-type-info strong {
   font-size: 0.85rem;
-  color: #111827;
+  color: #0f172a;
 }
 
 .lv-type-info span {
   font-size: 0.7rem;
-  color: #6b7280;
+  color: #64748b;
 }
 
 /* ── BALANCE PREVIEW IN MODAL ── */
 .lv-balance-preview-box {
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   padding: 0.75rem 1rem;
 }
 
 .lv-balance-preview-title {
   font-size: 0.8rem;
-  color: #4b5563;
+  color: #475569;
   margin-bottom: 0.4rem;
 }
 
@@ -689,15 +684,15 @@
   font-size: 0.75rem;
   padding: 0.2rem 0.6rem;
   background: #ffffff;
-  border: 1px solid #d1d5db;
+  border: 1px solid #e2e8f0;
   border-radius: 9999px;
-  color: #4b5563;
+  color: #475569;
 }
 
 .lv-pill.active {
-  background: #fee2e2;
-  border-color: #fca5a5;
-  color: #b91c1c;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #2563eb;
   font-weight: 600;
 }
 
@@ -710,7 +705,7 @@
   background: #eff6ff;
   border: 1px solid #bfdbfe;
   border-radius: 8px;
-  color: #1e40af;
+  color: #2563eb;
 }
 
 .lv-calc-number {
@@ -728,8 +723,8 @@
   display: flex;
   justify-content: flex-end;
   gap: 0.75rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid #e5e7eb;
+  padding-top: 0.75rem;
+  border-top: 1px solid #e2e8f0;
 }
 
 /* ── POLICY ACCORDION / CARDS ── */
@@ -740,15 +735,15 @@
 }
 
 .lv-policy-card {
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 10px;
   padding: 1.25rem;
 }
 
 .lv-policy-card h4 {
   margin: 0 0 0.5rem 0;
-  color: #111827;
+  color: #0f172a;
   font-size: 1rem;
   display: flex;
   align-items: center;
@@ -758,16 +753,16 @@
 .lv-policy-card ul {
   margin: 0;
   padding-left: 1.25rem;
-  color: #4b5563;
+  color: #475569;
   font-size: 0.85rem;
   line-height: 1.6;
 }
 
 .lv-rate-chip {
   font-size: 11px;
-  font-weight: 700;
-  color: #475569;
-  background: #f1f5f9;
+  font-weight: 600;
+  color: #2563eb;
+  background: #eff6ff;
   padding: 2px 8px;
   border-radius: 9999px;
 }
@@ -777,7 +772,7 @@
 .lv-accrual-table td {
   padding: 0.6rem 0.65rem;
   font-size: 12px;
-  border-bottom: 1px solid #eef2f6;
+  border-bottom: 1px solid #f1f5f9;
 }
 
 .lv-accrual-group-row th {
@@ -785,45 +780,45 @@
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: #334155;
+  color: #1e293b;
   padding: 0.55rem 0.65rem;
   background: #f8fafc;
   border-bottom: 1px solid #e2e8f0;
 }
 
 .lv-accrual-group-row th.lv-group-cl {
-  background: #ecfdf3;
-  color: #166534;
+  background: #eff6ff;
+  color: #2563eb;
 }
 
 .lv-accrual-group-row th.lv-group-sl {
-  background: #fef7e8;
-  color: #92400e;
+  background: #f1f5f9;
+  color: #334155;
 }
 
 .lv-accrual-sub-row th {
   font-size: 11px;
   font-weight: 600;
-  color: #475569;
-  background: #fafbfc;
+  color: #1e293b;
+  background: #f8fafc;
 }
 
 .lv-accrual-table th.lv-col-cl,
 .lv-accrual-table td.lv-col-cl {
-  background: #f1fbf2;
+  background: #f8fafc;
 }
 
 .lv-accrual-table th.lv-col-sl,
 .lv-accrual-table td.lv-col-sl {
-  background: #fdf6e9;
+  background: #ffffff;
 }
 
 .lv-accrual-table tbody tr:hover td.lv-col-cl {
-  background: #e5f7e7;
+  background: #eff6ff;
 }
 
 .lv-accrual-table tbody tr:hover td.lv-col-sl {
-  background: #faeed7;
+  background: #f8fafc;
 }
 
 .lv-code-cell {
@@ -862,11 +857,11 @@
 
 .lv-page-form-card {
   background: #ffffff;
-  border-radius: 16px;
+  border-radius: 12px;
   width: 100%;
   max-width: 640px;
   border: 1px solid #e2e8f0;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .lv-page-back-btn {

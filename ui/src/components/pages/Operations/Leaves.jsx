@@ -305,7 +305,7 @@ export default function Leaves({ user, isActive = true }) {
               </button>
             </div>
             <form onSubmit={handleSaveQuota} className="lv-modal-form">
-              <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>
+              <p style={{ margin: 0, fontSize: '0.85rem', color: '#475569' }}>
                 Adjust Join Date and Bring Forward (BF) balance for <strong>{editingBalanceUser.userName}</strong>:
               </p>
 
@@ -369,7 +369,7 @@ export default function Leaves({ user, isActive = true }) {
               </button>
             </div>
             <form onSubmit={handleSaveSettings} className="lv-modal-form">
-              <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>
+              <p style={{ margin: 0, fontSize: '0.85rem', color: '#475569' }}>
                 Set the monthly leave credit for all employees (default: 0.5 day/month each = 6.00 days/year). Change to 1.0 anytime if company policy changes.
               </p>
 
@@ -427,7 +427,7 @@ export default function Leaves({ user, isActive = true }) {
               </button>
             </div>
             <form onSubmit={confirmRejectLeave} className="lv-modal-form">
-              <p style={{ margin: 0, fontSize: '0.88rem', color: '#4b5563', lineHeight: 1.5 }}>
+              <p style={{ margin: 0, fontSize: '0.88rem', color: '#475569', lineHeight: 1.5 }}>
                 Provide a rejection reason for <strong>{rejectTargetLeave.userName}</strong> ({rejectTargetLeave.leaveType} • {rejectTargetLeave.totalDays} day{rejectTargetLeave.totalDays === 1 ? '' : 's'}):
               </p>
 
@@ -608,8 +608,8 @@ export default function Leaves({ user, isActive = true }) {
               <h3>My Leave History ({myLeaves.length})</h3>
             </div>
             {myLeaves.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#6b7280' }}>
-                <h4 style={{ margin: '0 0 0.25rem 0', color: '#374151' }}>No leave applications yet</h4>
+              <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#64748b' }}>
+                <h4 style={{ margin: '0 0 0.25rem 0', color: '#334155' }}>No leave applications yet</h4>
                 <p style={{ margin: 0, fontSize: '0.85rem' }}>Use "+ Apply Leave" above to submit a request.</p>
               </div>
             ) : (
@@ -630,7 +630,7 @@ export default function Leaves({ user, isActive = true }) {
                     {myLeaves.map(l => (
                       <tr key={l.id}>
                         <td>
-                          <span style={{ fontWeight: 600, color: '#111827' }}>
+                          <span style={{ fontWeight: 600, color: '#0f172a' }}>
                             {l.leaveType}
                           </span>
                         </td>
@@ -638,12 +638,12 @@ export default function Leaves({ user, isActive = true }) {
                           <div style={{ fontWeight: 500 }}>
                             {l.startDate} {l.endDate && l.endDate !== l.startDate ? `to ${l.endDate}` : ''}
                           </div>
-                          <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>{l.dayType || 'Full Day'}</div>
+                          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{l.dayType || 'Full Day'}</div>
                         </td>
                         <td>
                           <strong>{l.totalDays}</strong> {l.totalDays === 1 ? 'day' : 'days'}
                         </td>
-                        <td style={{ maxWidth: '280px', color: '#4b5563' }}>
+                        <td style={{ maxWidth: '280px', color: '#475569' }}>
                           <div>{l.reason}</div>
                           {l.rejectionReason && (
                             <div style={{ fontSize: '0.75rem', color: '#dc2626', marginTop: '0.2rem' }}>
@@ -651,7 +651,7 @@ export default function Leaves({ user, isActive = true }) {
                             </div>
                           )}
                         </td>
-                        <td style={{ fontSize: '0.8rem', color: '#6b7280' }}>
+                        <td style={{ fontSize: '0.8rem', color: '#64748b' }}>
                           {l.appliedOn ? new Date(l.appliedOn).toLocaleDateString() : '—'}
                         </td>
                         <td>
@@ -668,7 +668,7 @@ export default function Leaves({ user, isActive = true }) {
                               Cancel
                             </button>
                           ) : (
-                            <span style={{ color: '#9ca3af' }}>—</span>
+                            <span style={{ color: '#94a3b8' }}>—</span>
                           )}
                         </td>
                       </tr>
@@ -774,7 +774,7 @@ export default function Leaves({ user, isActive = true }) {
               <tbody>
                 {filteredBalances.length === 0 ? (
                   <tr>
-                    <td colSpan={isAdmin ? 17 : 16} style={{ textAlign: 'center', padding: '2rem', color: '#6b7280' }}>
+                    <td colSpan={isAdmin ? 17 : 16} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                       No matching employee records found.
                     </td>
                   </tr>
@@ -904,7 +904,7 @@ export default function Leaves({ user, isActive = true }) {
                   <tr>
                     <td
                       colSpan={approvalsStatusFilter !== 'Approved' && approvalsStatusFilter !== 'Rejected' ? 8 : 7}
-                      style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#6b7280' }}
+                      style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#64748b' }}
                     >
                       No leave requests found for the selected filter.
                     </td>
@@ -927,7 +927,7 @@ export default function Leaves({ user, isActive = true }) {
 
                       {/* Leave Type */}
                       <td>
-                        <span style={{ fontWeight: 600, color: '#111827' }}>
+                        <span style={{ fontWeight: 600, color: '#0f172a' }}>
                           {req.leaveType}
                         </span>
                       </td>
@@ -937,7 +937,7 @@ export default function Leaves({ user, isActive = true }) {
                         <div style={{ fontWeight: 600 }}>
                           {req.startDate} {req.endDate && req.endDate !== req.startDate ? `to ${req.endDate}` : ''}
                         </div>
-                        <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>{req.dayType || 'Full Day'}</div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{req.dayType || 'Full Day'}</div>
                       </td>
 
                       {/* Days */}
@@ -946,7 +946,7 @@ export default function Leaves({ user, isActive = true }) {
                       </td>
 
                       {/* Reason */}
-                      <td style={{ maxWidth: '280px', color: '#4b5563' }}>
+                      <td style={{ maxWidth: '280px', color: '#475569' }}>
                         <div>{req.reason}</div>
                         {req.rejectionReason && (
                           <div style={{ fontSize: '0.75rem', color: '#dc2626', marginTop: '0.2rem' }}>
@@ -956,7 +956,7 @@ export default function Leaves({ user, isActive = true }) {
                       </td>
 
                       {/* Applied */}
-                      <td style={{ fontSize: '0.8rem', color: '#6b7280', whiteSpace: 'nowrap' }}>
+                      <td style={{ fontSize: '0.8rem', color: '#64748b', whiteSpace: 'nowrap' }}>
                         {req.appliedOn ? new Date(req.appliedOn).toLocaleDateString() : '—'}
                       </td>
 
@@ -966,7 +966,7 @@ export default function Leaves({ user, isActive = true }) {
                           {req.status}
                         </span>
                         {req.actionBy && (
-                          <div style={{ fontSize: '0.72rem', color: '#6b7280', marginTop: '0.25rem' }}>
+                          <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.25rem' }}>
                             by {req.actionBy}
                           </div>
                         )}
@@ -995,7 +995,7 @@ export default function Leaves({ user, isActive = true }) {
                               </button>
                             </div>
                           ) : (
-                            <span style={{ color: '#9ca3af' }}>—</span>
+                            <span style={{ color: '#94a3b8' }}>—</span>
                           )}
                         </td>
                       )}

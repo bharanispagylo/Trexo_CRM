@@ -13,6 +13,9 @@ const getHeaders = (customHeaders = {}) => {
     if (user && user.id) {
       headers['x-user-id'] = user.id;
     }
+    if (user && user.token) {
+      headers['Authorization'] = `Bearer ${user.token}`;
+    }
   } catch (error) {
     console.error('Error reading user from localStorage:', error);
   }
@@ -90,6 +93,23 @@ export const api = {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({}));
+      throw new Error(errorData.details || errorData.error || `POST ${route} failed: ${res.status}`);
+    }
+    const data = await res.json();
+    notifyDataChanged('POST', route);
+    return data;
+  },
+
+  async postForm(route, formData) {
+    pendingRequests.clear();
+    clientCache.clear();
+    const res = await fetch(`${BASE_URL}${route}`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: formData,
     });
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));

@@ -36,6 +36,8 @@ export function PermissionProvider({ children, userRole }) {
             users: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
             roles: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
             archive: { view: 'All', restore: 'All', delete: 'All' },
+            employeeDocuments: { create: 'All', view: 'All', edit: 'All', delete: 'All' },
+            myDocuments: { create: 'Self', view: 'Self', edit: 'Self', delete: 'Self' },
           });
         } else {
           // Default empty permissions for others
@@ -57,7 +59,8 @@ export function PermissionProvider({ children, userRole }) {
 
     const modPerms = permissions[module];
     if (!modPerms) {
-      if (module === 'attendance' || module === 'calendar' || module === 'leaves') return true; // Default access for all logged-in users
+      if (module === 'attendance' || module === 'calendar' || module === 'leaves' || module === 'myDocuments') return true; // Default access for all logged-in users
+      if (module === 'employeeDocuments') return false;
       return false;
     }
 

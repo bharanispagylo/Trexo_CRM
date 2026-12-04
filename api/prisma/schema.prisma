@@ -244,6 +244,7 @@ model User {
   workLogs     WorkLog[]
   comments     Comment[]
   notifications Notification[]
+  employeeDocuments EmployeeDocument[]
 
   @@map("users")
 }
@@ -380,5 +381,60 @@ model LeaveSettings {
 
   @@map("leave_settings")
 }
+
+model EmployeeDocument {
+  id              String   @id @default(uuid())
+  employeeId      String   @map("employee_id")
+  employee        User     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  documentName    String   @map("document_name")
+  isRequired      Boolean  @default(true) @map("is_required")
+  isCustom        Boolean  @default(false) @map("is_custom")
+  status          String   @default("Not Uploaded") // Not Uploaded | Pending Verification | Verified | Rejected
+  currentVersion  Int      @default(0) @map("current_version")
+  fileName        String?  @map("file_name")
+  mimeType        String?  @map("mime_type")
+  fileSize        Int?     @map("file_size")
+  storageProvider String?  @map("storage_provider")
+  storagePath     String?  @map("storage_path")
+  uploadedById    String?  @map("uploaded_by_id")
+  uploadedAt      DateTime? @map("uploaded_at")
+  reviewedById    String?  @map("reviewed_by_id")
+  reviewedByName  String?  @map("reviewed_by_name")
+  reviewedAt      DateTime? @map("reviewed_at")
+  rejectionReason String?  @map("rejection_reason") @db.Text
+  createdById     String?  @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  versions        EmployeeDocumentVersion[]
+
+  @@index([employeeId])
+  @@map("employee_documents")
+}
+
+model EmployeeDocumentVersion {
+  id              String   @id @default(uuid())
+  documentId      String   @map("document_id")
+  document        EmployeeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  employeeId      String   @map("employee_id")
+  versionNumber   Int      @map("version_number")
+  fileName        String   @map("file_name")
+  mimeType        String?  @map("mime_type")
+  fileSize        Int?     @map("file_size")
+  storageProvider String   @map("storage_provider")
+  storagePath     String   @map("storage_path")
+  status          String   @default("Pending Verification") // Pending Verification | Verified | Rejected | Superseded | Deleted
+  rejectionReason String?  @map("rejection_reason") @db.Text
+  uploadedById    String?  @map("uploaded_by_id")
+  uploadedAt      DateTime @default(now()) @map("uploaded_at")
+  reviewedById    String?  @map("reviewed_by_id")
+  reviewedByName  String?  @map("reviewed_by_name")
+  reviewedAt      DateTime? @map("reviewed_at")
+
+  @@index([documentId])
+  @@index([employeeId])
+  @@map("employee_document_versions")
+}
+
 
 

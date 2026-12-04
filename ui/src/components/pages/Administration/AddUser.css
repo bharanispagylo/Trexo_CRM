@@ -243,3 +243,154 @@
     text-align: center;
   }
 }
+
+/* Required Documents Checklist in AddUser */
+.add-user-page .doc-req-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.add-user-page .doc-req-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.add-user-page .doc-req-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.add-user-page .doc-req-link-btn:hover {
+  text-decoration: underline;
+}
+
+.add-user-page .doc-req-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.add-user-page .doc-req-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.add-user-page .doc-req-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.75rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.add-user-page .doc-req-item:hover {
+  border-color: #cbd5e1;
+}
+
+.add-user-page .doc-req-item.checked {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #2563eb;
+  font-weight: 600;
+}
+
+.add-user-page .doc-req-item input[type="checkbox"] {
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.add-user-page .doc-req-custom-row {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.add-user-page .doc-req-custom-input {
+  flex: 1;
+  background: #ffffff !important;
+  height: 38px !important;
+}
+
+.add-user-page .doc-req-add-btn {
+  padding: 0 1rem;
+  height: 38px;
+  background: #ffffff;
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.add-user-page .doc-req-add-btn:hover {
+  background: #eff6ff;
+}
+
+.add-user-page .doc-req-custom-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.add-user-page .doc-req-custom-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.6rem;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #2563eb;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.add-user-page .doc-req-custom-tag button {
+  background: none;
+  border: none;
+  color: #64748b;
+  cursor: pointer;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.add-user-page .doc-req-custom-tag button:hover {
+  color: #dc2626;
+}
+
+.add-user-page .doc-req-summary {
+  font-size: 12px;
+  color: #64748b;
+}
+
+@media (max-width: 640px) {
+  .add-user-page .doc-req-grid {
+    grid-template-columns: 1fr;
+  }
+  .add-user-page .doc-req-custom-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

@@ -527,7 +527,7 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
                     background: '#dc2626',
                     border: 'none',
                     color: '#ffffff',
-                    borderRadius: '10px',
+                    borderRadius: '8px',
                     padding: '8px 18px',
                     fontSize: '0.85rem',
                     fontWeight: 600,
@@ -544,35 +544,39 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
 
       {!isCalendarSubPageOpen && (
       <>
-      {/* ── TOP HEADER / TOOLBAR ── */}
-      <div className="calendar-header-card">
-        <div className="calendar-header-right" style={{ width: '100%', justifyContent: 'space-between' }}>
-          <div className="calendar-view-pills">
-            <button
-              className={`calendar-tab-pill ${viewMode === 'month' ? 'active' : ''}`}
-              onClick={() => setViewMode('month')}
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-                <path d="M3 9h18M9 21V9"></path>
-              </svg>
-              Month View
-            </button>
-            <button
-              className={`calendar-tab-pill ${viewMode === 'list' ? 'active' : ''}`}
-              onClick={() => setViewMode('list')}
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                <line x1="8" y1="6" x2="21" y2="6"></line>
-                <line x1="8" y1="12" x2="21" y2="12"></line>
-                <line x1="8" y1="18" x2="21" y2="18"></line>
-                <line x1="3" y1="6" x2="3.01" y2="6"></line>
-                <line x1="3" y1="12" x2="3.01" y2="12"></line>
-                <line x1="3" y1="18" x2="3.01" y2="18"></line>
-              </svg>
-              Holidays ({yearHolidays.length})
-            </button>
-          </div>
+      {/* ── TOP HEADER / SUB-NAV TABS ── */}
+      <div className="calendar-topbar-row">
+        <div className="calendar-nav-tabs" role="tablist" aria-label="Calendar views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'month'}
+            className={`calendar-tab-btn ${viewMode === 'month' ? 'active' : ''}`}
+            onClick={() => setViewMode('month')}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+              <path d="M3 9h18M9 21V9"></path>
+            </svg>
+            Month View
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'list'}
+            className={`calendar-tab-btn ${viewMode === 'list' ? 'active' : ''}`}
+            onClick={() => setViewMode('list')}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="8" y1="6" x2="21" y2="6"></line>
+              <line x1="8" y1="12" x2="21" y2="12"></line>
+              <line x1="8" y1="18" x2="21" y2="18"></line>
+              <line x1="3" y1="6" x2="3.01" y2="6"></line>
+              <line x1="3" y1="12" x2="3.01" y2="12"></line>
+              <line x1="3" y1="18" x2="3.01" y2="18"></line>
+            </svg>
+            Holidays ({yearHolidays.length})
+          </button>
         </div>
       </div>
 

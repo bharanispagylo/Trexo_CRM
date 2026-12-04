@@ -3,6 +3,17 @@ import { api } from '../../../api/client';
 import './AddUser.css';
 import { useAlert } from '../../../context/AlertContext';
 
+const PREDEFINED_DOCUMENTS = [
+  'Aadhaar Card',
+  'PAN Card',
+  'Educational Certificates',
+  'Passport',
+  'Experience / Relieving Letter',
+  'Passport Size Photo',
+  'Bank Account / Passbook',
+  'Resume / CV'
+];
+
 export default function AddUser({ onBack }) {
   const [roles, setRoles] = useState(['Admin', 'Employee']);
   const [loading, setLoading] = useState(false);
@@ -10,6 +21,9 @@ export default function AddUser({ onBack }) {
   const [errors, setErrors] = useState({});
   const [existingUsers, setExistingUsers] = useState([]);
   const [showPassword, setShowPassword] = useState(false);
+  const [selectedDocs, setSelectedDocs] = useState([...PREDEFINED_DOCUMENTS]);
+  const [customDocInput, setCustomDocInput] = useState('');
+  const [customDocs, setCustomDocs] = useState([]);
   const { alert } = useAlert();
 
 
@@ -42,6 +56,30 @@ export default function AddUser({ onBack }) {
       lastName: val,
       fullName: `${prev.firstName || ''} ${val}`.trim()
     }));
+  };
+
+  const togglePredefinedDoc = (docName) => {
+    setSelectedDocs(prev =>
+      prev.includes(docName) ? prev.filter(d => d !== docName) : [...prev, docName]
+    );
+  };
+
+  const handleAddCustomDoc = () => {
+    const clean = customDocInput.trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    const existsPredefined = PREDEFINED_DOCUMENTS.find(d => d.toLowerCase() === lower);
+    if (existsPredefined) {
+      if (!selectedDocs.includes(existsPredefined)) {
+        setSelectedDocs(prev => [...prev, existsPredefined]);
+      }
+      setCustomDocInput('');
+      return;
+    }
+    if (!customDocs.some(d => d.toLowerCase() === lower)) {
+      setCustomDocs(prev => [...prev, clean]);
+    }
+    setCustomDocInput('');
   };
 
   useEffect(() => {
@@ -186,7 +224,14 @@ export default function AddUser({ onBack }) {
     setErrors({});
     setLoading(true);
     try {
-      await api.post('/users', form);
+      const requiredDocuments = [
+        ...selectedDocs.map(name => ({ documentName: name, isCustom: false })),
+        ...customDocs.map(name => ({ documentName: name, isCustom: true }))
+      ];
+      await api.post('/users', {
+        ...form,
+        requiredDocuments
+      });
       alert('User added successfully!', 'success', 'User Created');
       onBack();
     } catch (error) {
@@ -359,6 +404,93 @@ export default function AddUser({ onBack }) {
                   <button className="remove-img-btn" onClick={() => setForm({...form, profileImage: ''})}>✕</button>
                 </div>
               )}
+            </div>
+          </div>
+
+          <div className="saas-field full-width">
+            <div className="doc-req-header">
+              <label className="saas-label">Required Documents Checklist</label>
+              <div className="doc-req-quick-actions">
+                <button
+                  type="button"
+                  className="doc-req-link-btn"
+                  onClick={() => setSelectedDocs([...PREDEFINED_DOCUMENTS])}
+                >
+                  Select All
+                </button>
+                <span style={{ color: '#cbd5e1' }}>•</span>
+                <button
+                  type="button"
+                  className="doc-req-link-btn"
+                  onClick={() => { setSelectedDocs([]); setCustomDocs([]); }}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div className="doc-req-card">
+              <div className="doc-req-grid">
+                {PREDEFINED_DOCUMENTS.map(docName => {
+                  const checked = selectedDocs.includes(docName);
+                  return (
+                    <label key={docName} className={`doc-req-item ${checked ? 'checked' : ''}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => togglePredefinedDoc(docName)}
+                      />
+                      <span>{docName}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="doc-req-custom-row">
+                <input
+                  type="text"
+                  className="saas-input doc-req-custom-input"
+                  placeholder="Add custom document name (e.g. Police Clearance Certificate)"
+                  value={customDocInput}
+                  onChange={e => setCustomDocInput(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomDoc();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="doc-req-add-btn"
+                  onClick={handleAddCustomDoc}
+                >
+                  + Add Custom
+                </button>
+              </div>
+
+              {customDocs.length > 0 && (
+                <div className="doc-req-custom-tags">
+                  {customDocs.map(cDoc => (
+                    <span key={cDoc} className="doc-req-custom-tag">
+                      <span>{cDoc}</span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomDocs(prev => prev.filter(d => d !== cDoc))}
+                        title="Remove"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="doc-req-summary">
+                {selectedDocs.length + customDocs.length === 0
+                  ? 'No required documents selected yet. You can also add required documents later from Employee Documents.'
+                  : `${selectedDocs.length + customDocs.length} required document${selectedDocs.length + customDocs.length > 1 ? 's' : ''} will be assigned to this employee.`}
+              </div>
             </div>
           </div>
         </div>
