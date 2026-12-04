@@ -1651,6 +1651,42 @@
   background: #1d4ed8;
 }
 
+/* ── INLINE PAGE FORMS (No Popup Overlay) ── */
+.cal-page-form-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 0.25rem 0 1.5rem 0;
+}
+
+.cal-page-form-card {
+  background: #ffffff;
+  border-radius: 16px;
+  width: 100%;
+  max-width: 620px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.cal-page-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: #eff6ff;
+  color: #2563eb;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cal-page-back-btn:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
 /* ── RESPONSIVE DESIGN (TABLET & MOBILE) ── */
 @media (max-width: 1120px) {
   .calendar-kpi-grid {

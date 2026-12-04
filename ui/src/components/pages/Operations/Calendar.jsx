@@ -379,8 +379,171 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
     return 'cat-general';
   };
 
+  const isCalendarSubPageOpen = !!(showAddModal || deleteTargetHoliday);
+
   return (
     <div className="crm-calendar-root">
+      {/* ── INLINE PAGES: DECLARE / EDIT / DELETE HOLIDAY ── */}
+      {showAddModal ? (
+        <div className="cal-page-form-wrap">
+          <div className="cal-page-form-card">
+            <div className="modal-header">
+              <div>
+                <h3>{editingHolidayId ? 'Edit Company Holiday' : 'Declare Company Holiday'}</h3>
+                <p>{editingHolidayId ? 'Update holiday details on the company calendar' : 'Declare a company holiday, festival leave, or team event'}</p>
+              </div>
+              <button
+                type="button"
+                className="cal-page-back-btn"
+                onClick={() => {
+                  setShowAddModal(false);
+                  setEditingHolidayId(null);
+                }}
+              >
+                ← Back
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveHoliday} className="modal-form">
+              <div className="form-field">
+                <label>Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={newHolidayForm.date}
+                  onChange={e => setNewHolidayForm({ ...newHolidayForm, date: e.target.value })}
+                />
+              </div>
+
+              <div className="form-field">
+                <label>Holiday / Event Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Spagylo Annual Day, Founder's Day, Floater Holiday"
+                  value={newHolidayForm.name}
+                  onChange={e => setNewHolidayForm({ ...newHolidayForm, name: e.target.value })}
+                />
+              </div>
+
+              <div className="form-grid-2">
+                <div className="form-field">
+                  <label>Category</label>
+                  <select
+                    value={newHolidayForm.category}
+                    onChange={e => setNewHolidayForm({ ...newHolidayForm, category: e.target.value })}
+                  >
+                    <option value="Company Holiday">Company Holiday</option>
+                    <option value="Festival Holiday">Festival Holiday</option>
+                    <option value="Team Event">Team Event / Outing</option>
+                    <option value="Public Holiday">Public Holiday</option>
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label>Icon / Emoji</label>
+                  <select
+                    value={newHolidayForm.icon}
+                    onChange={e => setNewHolidayForm({ ...newHolidayForm, icon: e.target.value })}
+                  >
+                    <option value="🏢">🏢 Company Event</option>
+                    <option value="🎉">🎉 Celebration</option>
+                    <option value="🪔">🪔 Festival / Lights</option>
+                    <option value="🌾">🌾 Harvest / Tamil Fest</option>
+                    <option value="🌴">🌴 Outing / Picnic</option>
+                    <option value="✨">✨ Special Holiday</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="form-field">
+                <label>Description / Details</label>
+                <textarea
+                  rows="3"
+                  placeholder="Additional notes about this holiday..."
+                  value={newHolidayForm.description}
+                  onChange={e => setNewHolidayForm({ ...newHolidayForm, description: e.target.value })}
+                ></textarea>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-modal-cancel"
+                  onClick={() => {
+                    setShowAddModal(false);
+                    setEditingHolidayId(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-modal-submit"
+                  disabled={isSaving}
+                >
+                  {isSaving ? 'Saving...' : (editingHolidayId ? 'Save Changes' : 'Declare Holiday')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : deleteTargetHoliday ? (
+        <div className="cal-page-form-wrap">
+          <div className="cal-page-form-card" style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <div>
+                <h3>Delete Holiday</h3>
+                <p>This action cannot be undone</p>
+              </div>
+              <button
+                type="button"
+                className="cal-page-back-btn"
+                disabled={isSaving}
+                onClick={() => setDeleteTargetHoliday(null)}
+              >
+                ← Back
+              </button>
+            </div>
+
+            <div className="modal-form" style={{ gap: '0.75rem' }}>
+              <p style={{ margin: 0, fontSize: '0.9rem', color: '#334155', lineHeight: 1.5 }}>
+                Are you sure you want to remove <strong>{deleteTargetHoliday.name}</strong> from the company holiday calendar?
+              </p>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-modal-cancel"
+                  disabled={isSaving}
+                  onClick={() => setDeleteTargetHoliday(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={confirmDeleteHoliday}
+                  style={{
+                    background: '#dc2626',
+                    border: 'none',
+                    color: '#ffffff',
+                    borderRadius: '10px',
+                    padding: '8px 18px',
+                    fontSize: '0.85rem',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {isSaving ? 'Deleting...' : 'Delete Holiday'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {!isCalendarSubPageOpen && (
+      <>
       {/* ── TOP HEADER / TOOLBAR ── */}
       <div className="calendar-header-card">
         <div className="calendar-header-right" style={{ width: '100%', justifyContent: 'space-between' }}>
@@ -917,166 +1080,7 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
           </div>
         );
       })()}
-
-      {/* ═══════════════════════════════════════════════════
-          MODAL: ADD / EDIT COMPANY HOLIDAY (HR / ADMIN)
-          ═══════════════════════════════════════════════════ */}
-      {showAddModal && (
-        <div className="modal-overlay">
-          <div className="modal-card">
-            <div className="modal-header">
-              <div>
-                <h3>{editingHolidayId ? 'Edit Company Holiday' : 'Declare Company Holiday'}</h3>
-                <p>{editingHolidayId ? 'Update holiday details on the company calendar' : 'Declare a company holiday, festival leave, or team event'}</p>
-              </div>
-              <button
-                className="btn-modal-close"
-                onClick={() => {
-                  setShowAddModal(false);
-                  setEditingHolidayId(null);
-                }}
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveHoliday} className="modal-form">
-              <div className="form-field">
-                <label>Date *</label>
-                <input
-                  type="date"
-                  required
-                  value={newHolidayForm.date}
-                  onChange={e => setNewHolidayForm({ ...newHolidayForm, date: e.target.value })}
-                />
-              </div>
-
-              <div className="form-field">
-                <label>Holiday / Event Name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Spagylo Annual Day, Founder's Day, Floater Holiday"
-                  value={newHolidayForm.name}
-                  onChange={e => setNewHolidayForm({ ...newHolidayForm, name: e.target.value })}
-                />
-              </div>
-
-              <div className="form-grid-2">
-                <div className="form-field">
-                  <label>Category</label>
-                  <select
-                    value={newHolidayForm.category}
-                    onChange={e => setNewHolidayForm({ ...newHolidayForm, category: e.target.value })}
-                  >
-                    <option value="Company Holiday">Company Holiday</option>
-                    <option value="Festival Holiday">Festival Holiday</option>
-                    <option value="Team Event">Team Event / Outing</option>
-                    <option value="Public Holiday">Public Holiday</option>
-                  </select>
-                </div>
-                <div className="form-field">
-                  <label>Icon / Emoji</label>
-                  <select
-                    value={newHolidayForm.icon}
-                    onChange={e => setNewHolidayForm({ ...newHolidayForm, icon: e.target.value })}
-                  >
-                    <option value="🏢">🏢 Company Event</option>
-                    <option value="🎉">🎉 Celebration</option>
-                    <option value="🪔">🪔 Festival / Lights</option>
-                    <option value="🌾">🌾 Harvest / Tamil Fest</option>
-                    <option value="🌴">🌴 Outing / Picnic</option>
-                    <option value="✨">✨ Special Holiday</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="form-field">
-                <label>Description / Details</label>
-                <textarea
-                  rows="3"
-                  placeholder="Additional notes about this holiday..."
-                  value={newHolidayForm.description}
-                  onChange={e => setNewHolidayForm({ ...newHolidayForm, description: e.target.value })}
-                ></textarea>
-              </div>
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn-modal-cancel"
-                  onClick={() => setShowAddModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-modal-submit"
-                  disabled={isSaving}
-                >
-                  {isSaving ? 'Saving...' : (editingHolidayId ? 'Save Changes' : 'Declare Holiday')}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-      {/* ═══════════════════════════════════════════════════
-          MODAL: DELETE HOLIDAY CONFIRMATION POPUP
-          ═══════════════════════════════════════════════════ */}
-      {deleteTargetHoliday && (
-        <div className="modal-overlay" onClick={() => !isSaving && setDeleteTargetHoliday(null)}>
-          <div className="modal-card" style={{ maxWidth: '420px' }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h3>Delete Holiday</h3>
-                <p>This action cannot be undone</p>
-              </div>
-              <button
-                type="button"
-                className="btn-modal-close"
-                disabled={isSaving}
-                onClick={() => setDeleteTargetHoliday(null)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="modal-form" style={{ gap: '0.75rem' }}>
-              <p style={{ margin: 0, fontSize: '0.9rem', color: '#334155', lineHeight: 1.5 }}>
-                Are you sure you want to remove <strong>{deleteTargetHoliday.name}</strong> from the company holiday calendar?
-              </p>
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn-modal-cancel"
-                  disabled={isSaving}
-                  onClick={() => setDeleteTargetHoliday(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={confirmDeleteHoliday}
-                  style={{
-                    background: '#dc2626',
-                    border: 'none',
-                    color: '#ffffff',
-                    borderRadius: '10px',
-                    padding: '8px 18px',
-                    fontSize: '0.85rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {isSaving ? 'Deleting...' : 'Delete Holiday'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      </>
       )}
     </div>
   );

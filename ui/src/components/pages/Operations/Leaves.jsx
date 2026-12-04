@@ -278,8 +278,195 @@ export default function Leaves({ user, isActive = true }) {
     exportToXlsx(`Spagylo_Employee_Leave_Balances_${selectedYear}.xlsx`, `${selectedYear} Leave Balances`, headers, rows);
   };
 
+  const isSubPageOpen = !!(isApplyModalOpen || editingBalanceUser || isSettingsModalOpen || rejectTargetLeave);
+
   return (
     <div className="lv-container">
+      {/* ── INLINE FORM PAGES (Apply Leave, Edit Balance, Settings, Reject) ── */}
+      {isApplyModalOpen ? (
+        <ApplyLeaveModal
+          isOpen={isApplyModalOpen}
+          onClose={() => setIsApplyModalOpen(false)}
+          currentUser={user}
+          usersList={usersList}
+          balances={balances}
+          leaves={leaves}
+          holidays={holidays}
+          initialUserId={applyForUserId}
+          onLeaveApplied={fetchData}
+        />
+      ) : editingBalanceUser ? (
+        <div className="lv-page-form-wrap">
+          <div className="lv-page-form-card" style={{ maxWidth: '520px' }}>
+            <div className="lv-modal-header">
+              <h3>Edit Leave Balance ({selectedYear})</h3>
+              <button type="button" className="lv-page-back-btn" onClick={() => setEditingBalanceUser(null)}>
+                ← Back
+              </button>
+            </div>
+            <form onSubmit={handleSaveQuota} className="lv-modal-form">
+              <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>
+                Adjust Join Date and Bring Forward (BF) balance for <strong>{editingBalanceUser.userName}</strong>:
+              </p>
+
+              <div className="lv-form-group">
+                <label>Join Date</label>
+                <input
+                  type="date"
+                  className="lv-input"
+                  value={editQuotaForm.joinDate}
+                  onChange={e => setEditQuotaForm({ ...editQuotaForm, joinDate: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="lv-form-group">
+                <label>Casual Leave BF (Brought Forward)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="60"
+                  className="lv-input"
+                  value={editQuotaForm.casualBf}
+                  onChange={e => setEditQuotaForm({ ...editQuotaForm, casualBf: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="lv-form-group">
+                <label>Sick Leave BF (Brought Forward)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="60"
+                  className="lv-input"
+                  value={editQuotaForm.medicalBf}
+                  onChange={e => setEditQuotaForm({ ...editQuotaForm, medicalBf: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="lv-modal-footer">
+                <button type="button" className="lv-btn lv-btn-secondary" onClick={() => setEditingBalanceUser(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="lv-btn lv-btn-primary">
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : isSettingsModalOpen ? (
+        <div className="lv-page-form-wrap">
+          <div className="lv-page-form-card" style={{ maxWidth: '500px' }}>
+            <div className="lv-modal-header">
+              <h3>Monthly Leave Accrual Settings</h3>
+              <button type="button" className="lv-page-back-btn" onClick={() => setIsSettingsModalOpen(false)}>
+                ← Back
+              </button>
+            </div>
+            <form onSubmit={handleSaveSettings} className="lv-modal-form">
+              <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>
+                Set the monthly leave credit for all employees (default: 0.5 day/month each = 6.00 days/year). Change to 1.0 anytime if company policy changes.
+              </p>
+
+              <div className="lv-form-group">
+                <label>Casual Leave per Month (days)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="5"
+                  className="lv-input"
+                  value={settingsForm.casualPerMonth}
+                  onChange={e => setSettingsForm({ ...settingsForm, casualPerMonth: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="lv-form-group">
+                <label>Sick Leave per Month (days)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="5"
+                  className="lv-input"
+                  value={settingsForm.sickPerMonth}
+                  onChange={e => setSettingsForm({ ...settingsForm, sickPerMonth: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="lv-modal-footer">
+                <button type="button" className="lv-btn lv-btn-secondary" onClick={() => setIsSettingsModalOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="lv-btn lv-btn-primary">
+                  Save Settings
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : rejectTargetLeave ? (
+        <div className="lv-page-form-wrap">
+          <div className="lv-page-form-card" style={{ maxWidth: '520px' }}>
+            <div className="lv-modal-header">
+              <h3>Reject Leave Request</h3>
+              <button
+                type="button"
+                className="lv-page-back-btn"
+                disabled={!!actionLoadingId}
+                onClick={() => setRejectTargetLeave(null)}
+              >
+                ← Back
+              </button>
+            </div>
+            <form onSubmit={confirmRejectLeave} className="lv-modal-form">
+              <p style={{ margin: 0, fontSize: '0.88rem', color: '#4b5563', lineHeight: 1.5 }}>
+                Provide a rejection reason for <strong>{rejectTargetLeave.userName}</strong> ({rejectTargetLeave.leaveType} • {rejectTargetLeave.totalDays} day{rejectTargetLeave.totalDays === 1 ? '' : 's'}):
+              </p>
+
+              <div className="lv-form-group">
+                <label>Rejection Reason</label>
+                <textarea
+                  rows="3"
+                  className="lv-input"
+                  placeholder="Optional reason (e.g., Project deadline overlap)..."
+                  value={rejectReason}
+                  onChange={e => setRejectReason(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div className="lv-modal-footer">
+                <button
+                  type="button"
+                  className="lv-btn lv-btn-secondary"
+                  disabled={!!actionLoadingId}
+                  onClick={() => setRejectTargetLeave(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="lv-btn lv-btn-danger"
+                  disabled={!!actionLoadingId}
+                >
+                  {actionLoadingId ? 'Rejecting...' : 'Reject Leave'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {!isSubPageOpen && (
+      <>
       {/* ── SUB NAVIGATION TABS + PRIMARY CTA ── */}
       <div className="lv-topbar-row">
         <div className="lv-nav-tabs" style={{ marginBottom: 0, flex: 1 }}>
@@ -866,191 +1053,7 @@ export default function Leaves({ user, isActive = true }) {
           </div>
         </div>
       )}
-
-      {/* ── APPLY LEAVE MODAL ── */}
-      <ApplyLeaveModal
-        isOpen={isApplyModalOpen}
-        onClose={() => setIsApplyModalOpen(false)}
-        currentUser={user}
-        usersList={usersList}
-        balances={balances}
-        leaves={leaves}
-        holidays={holidays}
-        initialUserId={applyForUserId}
-        onLeaveApplied={fetchData}
-      />
-
-      {/* ── ADMIN: EDIT JOIN DATE & BRING FORWARD (BF) MODAL ── */}
-      {editingBalanceUser && (
-        <div className="lv-modal-backdrop" onClick={() => setEditingBalanceUser(null)}>
-          <div className="lv-modal-card" style={{ maxWidth: '440px' }} onClick={e => e.stopPropagation()}>
-            <div className="lv-modal-header">
-              <h3>Edit Leave Balance ({selectedYear})</h3>
-              <button className="lv-modal-close-btn" onClick={() => setEditingBalanceUser(null)}>✕</button>
-            </div>
-            <form onSubmit={handleSaveQuota} className="lv-modal-form">
-              <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>
-                Adjust Join Date and Bring Forward (BF) balance for <strong>{editingBalanceUser.userName}</strong>:
-              </p>
-
-              <div className="lv-form-group">
-                <label>Join Date</label>
-                <input
-                  type="date"
-                  className="lv-input"
-                  value={editQuotaForm.joinDate}
-                  onChange={e => setEditQuotaForm({ ...editQuotaForm, joinDate: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="lv-form-group">
-                <label>Casual Leave BF (Brought Forward)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="60"
-                  className="lv-input"
-                  value={editQuotaForm.casualBf}
-                  onChange={e => setEditQuotaForm({ ...editQuotaForm, casualBf: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="lv-form-group">
-                <label>Sick Leave BF (Brought Forward)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="60"
-                  className="lv-input"
-                  value={editQuotaForm.medicalBf}
-                  onChange={e => setEditQuotaForm({ ...editQuotaForm, medicalBf: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="lv-modal-footer">
-                <button type="button" className="lv-btn lv-btn-secondary" onClick={() => setEditingBalanceUser(null)}>
-                  Cancel
-                </button>
-                <button type="submit" className="lv-btn lv-btn-primary">
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── ADMIN: GLOBAL MONTHLY LEAVE ACCRUAL SETTINGS MODAL ── */}
-      {isSettingsModalOpen && (
-        <div className="lv-modal-backdrop" onClick={() => setIsSettingsModalOpen(false)}>
-          <div className="lv-modal-card" style={{ maxWidth: '420px' }} onClick={e => e.stopPropagation()}>
-            <div className="lv-modal-header">
-              <h3>Monthly Leave Accrual Settings</h3>
-              <button className="lv-modal-close-btn" onClick={() => setIsSettingsModalOpen(false)}>✕</button>
-            </div>
-            <form onSubmit={handleSaveSettings} className="lv-modal-form">
-              <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>
-                Set the monthly leave credit for all employees (default: 0.5 day/month each = 6.00 days/year). Change to 1.0 anytime if company policy changes.
-              </p>
-
-              <div className="lv-form-group">
-                <label>Casual Leave per Month (days)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="5"
-                  className="lv-input"
-                  value={settingsForm.casualPerMonth}
-                  onChange={e => setSettingsForm({ ...settingsForm, casualPerMonth: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="lv-form-group">
-                <label>Sick Leave per Month (days)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="5"
-                  className="lv-input"
-                  value={settingsForm.sickPerMonth}
-                  onChange={e => setSettingsForm({ ...settingsForm, sickPerMonth: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="lv-modal-footer">
-                <button type="button" className="lv-btn lv-btn-secondary" onClick={() => setIsSettingsModalOpen(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="lv-btn lv-btn-primary">
-                  Save Settings
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── MODAL: REJECT LEAVE REASON POPUP ── */}
-      {rejectTargetLeave && (
-        <div className="lv-modal-overlay" onClick={() => !actionLoadingId && setRejectTargetLeave(null)}>
-          <div className="lv-modal-card" style={{ maxWidth: '460px' }} onClick={e => e.stopPropagation()}>
-            <div className="lv-modal-header">
-              <h3>Reject Leave Request</h3>
-              <button
-                type="button"
-                className="lv-modal-close-btn"
-                disabled={!!actionLoadingId}
-                onClick={() => setRejectTargetLeave(null)}
-              >
-                ✕
-              </button>
-            </div>
-            <form onSubmit={confirmRejectLeave} className="lv-modal-form">
-              <p style={{ margin: 0, fontSize: '0.88rem', color: '#4b5563', lineHeight: 1.5 }}>
-                Provide a rejection reason for <strong>{rejectTargetLeave.userName}</strong> ({rejectTargetLeave.leaveType} • {rejectTargetLeave.totalDays} day{rejectTargetLeave.totalDays === 1 ? '' : 's'}):
-              </p>
-
-              <div className="lv-form-group">
-                <label>Rejection Reason</label>
-                <textarea
-                  rows="3"
-                  className="lv-input"
-                  placeholder="Optional reason (e.g., Project deadline overlap)..."
-                  value={rejectReason}
-                  onChange={e => setRejectReason(e.target.value)}
-                  autoFocus
-                />
-              </div>
-
-              <div className="lv-modal-footer">
-                <button
-                  type="button"
-                  className="lv-btn lv-btn-secondary"
-                  disabled={!!actionLoadingId}
-                  onClick={() => setRejectTargetLeave(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="lv-btn lv-btn-danger"
-                  disabled={!!actionLoadingId}
-                >
-                  {actionLoadingId ? 'Rejecting...' : 'Reject Leave'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      </>
       )}
     </div>
   );

@@ -1629,6 +1629,104 @@ export default function Attendance({ user, isActive = true, navRequest }) {
 
   return (
     <div className="attendance-module-root">
+      {/* ── ATTENDANCE ROW DETAILS PAGE (LOCATION & SELFIE IMAGES) ── */}
+      {selectedRowModal ? (
+        <div className="att-row-detail-page">
+          <div className="att-detail-topbar">
+            <button
+              type="button"
+              className="att-page-back-btn"
+              onClick={() => setSelectedRowModal(null)}
+            >
+              ← Back
+            </button>
+            {selectedRowModal.reason && (
+              <span className={`status-pill ${getReasonClass(selectedRowModal.reason)}`}>
+                {selectedRowModal.reason}
+              </span>
+            )}
+          </div>
+
+          <div className="att-detail-header">
+            <div>
+              <h3>{selectedRowModal.employeeName}</h3>
+              <p>{selectedRowModal.formattedDate} · {selectedRowModal.dayName}</p>
+            </div>
+          </div>
+
+          <div className="att-detail-summary-grid">
+            <div className="att-detail-stat">
+              <span>Punch In</span>
+              <strong>{selectedRowModal.checkIn}</strong>
+            </div>
+            <div className="att-detail-stat">
+              <span>Punch Out</span>
+              <strong>{selectedRowModal.checkOut}</strong>
+            </div>
+            <div className="att-detail-stat">
+              <span>Working Hours</span>
+              <strong>{selectedRowModal.workingHrs}</strong>
+            </div>
+          </div>
+
+          <div className="att-detail-punches-grid">
+            <div className="att-detail-punch-box">
+              <div className="att-detail-box-title">Punch In Verification</div>
+              <div className="att-detail-location-text">
+                {selectedRowModal.location || 'No location recorded'}
+              </div>
+              <div className="att-detail-photo-frame">
+                {selectedRowModal.photoLoading ? (
+                  <span className="att-detail-photo-empty">Loading selfie...</span>
+                ) : selectedRowModal.photoUrl ? (
+                  <img
+                    src={selectedRowModal.photoUrl}
+                    alt="Punch In Selfie"
+                    onClick={() => setSelectedPhotoModal(selectedRowModal.photoUrl)}
+                    title="Click to enlarge"
+                  />
+                ) : (
+                  <span className="att-detail-photo-empty">
+                    {selectedRowModal.photoExpired
+                      ? 'Verification photo expired (kept for 7 days)'
+                      : 'No Punch In photo recorded'}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="att-detail-punch-box">
+              <div className="att-detail-box-title">Punch Out Verification</div>
+              <div className="att-detail-location-text">
+                {selectedRowModal.outLocation || 'No punch out location recorded'}
+              </div>
+              <div className="att-detail-photo-frame">
+                {selectedRowModal.photoLoading ? (
+                  <span className="att-detail-photo-empty">Loading selfie...</span>
+                ) : selectedRowModal.outPhotoUrl ? (
+                  <img
+                    src={selectedRowModal.outPhotoUrl}
+                    alt="Punch Out Selfie"
+                    onClick={() => setSelectedPhotoModal(selectedRowModal.outPhotoUrl)}
+                    title="Click to enlarge"
+                  />
+                ) : (
+                  <span className="att-detail-photo-empty">
+                    {selectedRowModal.photoExpired
+                      ? 'Verification photo expired (kept for 7 days)'
+                      : 'No Punch Out photo recorded'}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="att-detail-footer">
+            <span className="att-detail-retention-note">Selfie photos are automatically deleted after 7 days.</span>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* ── TOP HEADER / SUB-NAV TABS ── */}
       <div className="attendance-header-card">
         <div className="attendance-header-right" style={{ width: '100%', justifyContent: 'space-between' }}>
@@ -2310,10 +2408,10 @@ export default function Attendance({ user, isActive = true, navRequest }) {
       )}
 
       {/* ═══════════════════════════════════════════════════
-          SUB-TAB 4: MANUAL ENTRY MODAL / VIEW
+          SUB-TAB 4: MANUAL ENTRY INLINE PAGE VIEW
           ═══════════════════════════════════════════════════ */}
       {activeSubTab === 'manual' && (
-        <div className="manual-entry-overlay">
+        <div className="manual-entry-page">
           <div className="manual-entry-card">
             <div className="manual-card-header">
               <div>
@@ -2321,10 +2419,11 @@ export default function Attendance({ user, isActive = true, navRequest }) {
                 <p>Record a missed shift or add an outdoor assignment punch</p>
               </div>
               <button
-                className="btn-close-manual"
+                type="button"
+                className="att-page-back-btn"
                 onClick={() => setActiveSubTab('punch')}
               >
-                ✕
+                ← Back
               </button>
             </div>
 
@@ -2449,111 +2548,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
           </div>
         </div>
       )}
-      {/* ── ATTENDANCE ROW DETAILS MODAL (LOCATION & SELFIE IMAGES) ── */}
-      {selectedRowModal && (
-        <div className="photo-modal-overlay" onClick={() => setSelectedRowModal(null)}>
-          <div className="att-row-detail-modal" onClick={e => e.stopPropagation()}>
-            <div className="att-detail-header">
-              <div>
-                <h3>{selectedRowModal.employeeName}</h3>
-                <p>{selectedRowModal.formattedDate} · {selectedRowModal.dayName}</p>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                {selectedRowModal.reason && (
-                  <span className={`status-pill ${getReasonClass(selectedRowModal.reason)}`}>
-                    {selectedRowModal.reason}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="att-detail-close-x"
-                  onClick={() => setSelectedRowModal(null)}
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            <div className="att-detail-summary-grid">
-              <div className="att-detail-stat">
-                <span>Punch In</span>
-                <strong>{selectedRowModal.checkIn}</strong>
-              </div>
-              <div className="att-detail-stat">
-                <span>Punch Out</span>
-                <strong>{selectedRowModal.checkOut}</strong>
-              </div>
-              <div className="att-detail-stat">
-                <span>Working Hours</span>
-                <strong>{selectedRowModal.workingHrs}</strong>
-              </div>
-            </div>
-
-            <div className="att-detail-punches-grid">
-              <div className="att-detail-punch-box">
-                <div className="att-detail-box-title">Punch In Verification</div>
-                <div className="att-detail-location-text">
-                  {selectedRowModal.location || 'No location recorded'}
-                </div>
-                <div className="att-detail-photo-frame">
-                  {selectedRowModal.photoLoading ? (
-                    <span className="att-detail-photo-empty">Loading selfie...</span>
-                  ) : selectedRowModal.photoUrl ? (
-                    <img
-                      src={selectedRowModal.photoUrl}
-                      alt="Punch In Selfie"
-                      onClick={() => setSelectedPhotoModal(selectedRowModal.photoUrl)}
-                      title="Click to enlarge"
-                    />
-                  ) : (
-                    <span className="att-detail-photo-empty">
-                      {selectedRowModal.photoExpired
-                        ? 'Verification photo expired (kept for 7 days)'
-                        : 'No Punch In photo recorded'}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="att-detail-punch-box">
-                <div className="att-detail-box-title">Punch Out Verification</div>
-                <div className="att-detail-location-text">
-                  {selectedRowModal.outLocation || 'No punch out location recorded'}
-                </div>
-                <div className="att-detail-photo-frame">
-                  {selectedRowModal.photoLoading ? (
-                    <span className="att-detail-photo-empty">Loading selfie...</span>
-                  ) : selectedRowModal.outPhotoUrl ? (
-                    <img
-                      src={selectedRowModal.outPhotoUrl}
-                      alt="Punch Out Selfie"
-                      onClick={() => setSelectedPhotoModal(selectedRowModal.outPhotoUrl)}
-                      title="Click to enlarge"
-                    />
-                  ) : (
-                    <span className="att-detail-photo-empty">
-                      {selectedRowModal.photoExpired
-                        ? 'Verification photo expired (kept for 7 days)'
-                        : 'No Punch Out photo recorded'}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="att-detail-footer">
-              <span className="att-detail-retention-note">Selfie photos are automatically deleted after 7 days.</span>
-              <button
-                type="button"
-                className="photo-modal-close-btn"
-                style={{ width: 'auto', padding: '7px 16px' }}
-                onClick={() => setSelectedRowModal(null)}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+      </>
       )}
 
       {/* ── DIGISME SELFIE PHOTO PREVIEW MODAL ── */}

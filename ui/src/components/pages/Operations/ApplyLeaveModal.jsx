@@ -205,8 +205,8 @@ export default function ApplyLeaveModal({
   };
 
   return (
-    <div className="lv-modal-backdrop" onClick={onClose}>
-      <div className="lv-modal-card" onClick={e => e.stopPropagation()}>
+    <div className="lv-page-form-wrap">
+      <div className="lv-page-form-card">
         <div className="lv-modal-header">
           <div className="lv-modal-title-group">
             <div className="lv-modal-icon">🌴</div>
@@ -214,7 +214,9 @@ export default function ApplyLeaveModal({
               <h3>Apply for Leave</h3>
             </div>
           </div>
-          <button className="lv-modal-close-btn" onClick={onClose} title="Close">✕</button>
+          <button type="button" className="lv-page-back-btn" onClick={onClose}>
+            ← Back
+          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="lv-modal-form">
