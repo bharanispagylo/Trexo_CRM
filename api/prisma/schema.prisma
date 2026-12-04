@@ -46,6 +46,7 @@ model Project {
   actualHours     Float?   @default(0) @map("actual_hours")
   billableHours   Float?   @default(0) @map("billable_hours")
   members         String?  @default("")       // Comma-separated names or IDs
+  favoritedBy     String?  @default("") @map("favorited_by")
   createdAt       DateTime @default(now()) @map("created_at")
   taskLists       TaskList[]
   queries         ProjectQuery[]

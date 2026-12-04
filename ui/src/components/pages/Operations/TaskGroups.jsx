@@ -179,20 +179,10 @@ export default function TaskGroups({ user, isActive = true, onBack }) {
   const scrollInterval = useRef(null);
   const autoScrollRef = useRef({ boardEl: null, speed: 0 });
   const toggleStatusSection = (listId, statusId) => {
-    setExpandedStatusSections(prev => {
-      const current = prev[listId];
-      let defaultActive = null;
-      if (current === undefined) {
-        const list = taskLists.find(l => l.id === listId);
-        const allTasks = (list?.tasks || []).filter(t => (t.taskType || '').toLowerCase() !== 'calls/meetings' && t.taskType !== 'Recurring Task' && !t.recurringTemplateId);
-        defaultActive = COLUMNS.find(c => allTasks.some(t => (t.status || 'To Do') === c.id))?.id || null;
-      }
-      const active = current !== undefined ? current : defaultActive;
-      return {
-        ...prev,
-        [listId]: active === statusId ? null : statusId
-      };
-    });
+    setExpandedStatusSections(prev => ({
+      ...prev,
+      [listId]: prev[listId] === statusId ? null : statusId
+    }));
   };
 
   const { alert, confirm, toast } = useAlert();
@@ -942,16 +932,13 @@ export default function TaskGroups({ user, isActive = true, onBack }) {
 
         {!isCollapsed && !isGroupLoading && (hasTasks || isAddingInGroup) && (() => {
           const allTasks = (list.tasks || []).filter(t => (t.taskType || '').toLowerCase() !== 'calls/meetings' && t.taskType !== 'Recurring Task' && !t.recurringTemplateId);
-          const firstStatusWithTasks = COLUMNS.find(c => allTasks.some(t => (t.status || 'To Do') === c.id))?.id || null;
 
           return (
             <div className="cu-list-root task-group-sections" style={{ marginTop: '0.5rem', marginBottom: '1.5rem' }}>
               {COLUMNS.map(col => {
                 const meta = STATUS_HEADER_META[col.id] || { bg: '#f1f5f9', fg: '#475569', dotColor: '#94a3b8', isDone: false };
                 const statusTasks = allTasks.filter(t => (t.status || 'To Do') === col.id);
-                const isStatusExpanded = expandedStatusSections[list.id] !== undefined
-                  ? expandedStatusSections[list.id] === col.id
-                  : firstStatusWithTasks === col.id;
+                const isStatusExpanded = expandedStatusSections[list.id] === col.id;
                 const isStatusCollapsed = !isStatusExpanded;
 
                 return (
