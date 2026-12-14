@@ -331,7 +331,7 @@ export default function TaskGroups({ user, isActive = true, onBack }) {
     setIsSavingInline(true);
     try {
       if (inlineAssignee) localStorage.setItem('lastTaskAssignee', inlineAssignee);
-      const createdTask = await api.post('/tasks', {
+      await api.post('/tasks', {
         title,
         status: statusId,
         projectName: projName || '',
@@ -351,9 +351,6 @@ export default function TaskGroups({ user, isActive = true, onBack }) {
       fetchTaskListsOnly();
       if (taskListId) fetchGroupTasks(taskListId);
       closeInlineAdd();
-      if (createdTask) {
-        openTaskDetail(createdTask, true);
-      }
     } catch (err) {
       console.error('Inline add failed:', err);
       toast('Failed to create task: ' + err.message, 'error');

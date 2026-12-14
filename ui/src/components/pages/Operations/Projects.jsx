@@ -332,7 +332,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
     setIsSavingInline(true);
     try {
       if (inlineAssignee) localStorage.setItem('lastTaskAssignee', inlineAssignee);
-      const createdTask = await api.post('/tasks', {
+      await api.post('/tasks', {
         title,
         status: statusId,
         projectName: selectedProject?.name || '',
@@ -351,11 +351,6 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
       toast('Task created successfully!', 'success');
       fetchData(true);
       closeInlineAdd();
-      if (createdTask) {
-        setEditingTask(createdTask);
-        setTaskFormType('edit');
-        setShowTaskFormModal(true);
-      }
     } catch (err) {
       console.error('Inline add failed:', err);
       toast('Failed to create task: ' + (err?.message || 'Unknown error'), 'error');
