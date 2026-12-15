@@ -298,13 +298,18 @@
 
 .cal-month-select:hover,
 .cal-year-select:hover {
-  background: #f8fafc;
+  background-color: #f8fafc;
 }
 
 .cal-month-select:focus,
 .cal-year-select:focus {
   border-color: #2563eb;
-  background: #ffffff;
+  background-color: #ffffff;
+}
+
+.calendar-btn-primary.calendar-add-holiday-btn {
+  flex: 0 0 auto;
+  margin-bottom: 0.45rem;
 }
 
 /* WEEKDAYS HEADER */
@@ -725,19 +730,6 @@
   line-height: 1.45;
 }
 
-.long-weekend-banner {
-  margin-top: 0.75rem;
-  background: #fef3c7;
-  color: #d97706;
-  font-size: 0.75rem;
-  font-weight: 600;
-  padding: 6px 10px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .inspector-hol-actions {
   display: flex;
   gap: 8px;
@@ -905,8 +897,7 @@
 }
 
 /* TASKS ON DAY SECTION */
-.inspector-tasks-section,
-.inspector-upcoming-section {
+.inspector-tasks-section {
   padding-top: 0.9rem;
   border-top: 1px solid #f1f5f9;
 }
@@ -974,54 +965,6 @@
 .task-proj-tag {
   font-size: 0.7rem;
   color: #64748b;
-}
-
-/* UPCOMING LIST IN DRAWER */
-.upcoming-mini-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.upcoming-item-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #f1f5f9;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.upcoming-item-card:hover {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-}
-
-.upcoming-icon {
-  font-size: 1.25rem;
-}
-
-.upcoming-text {
-  flex: 1;
-}
-
-.upcoming-title {
-  font-size: 0.825rem;
-  font-weight: 600;
-  color: #0f172a;
-}
-
-.upcoming-date {
-  font-size: 0.725rem;
-  color: #64748b;
-}
-
-.upcoming-arrow {
-  font-size: 0.85rem;
-  color: #94a3b8;
 }
 
 /* ═══════════════════════════════════════════════════
@@ -1128,11 +1071,40 @@
   border-collapse: collapse;
   text-align: left;
   font-size: 12px;
+  table-layout: fixed;
+}
+
+/* Even columns; the side padding lines up with the title bar above the table */
+.cal-holidays-table .col-date,
+.cal-holidays-table .col-day {
+  width: 22%;
+}
+
+.cal-holidays-table .col-actions {
+  width: 20%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cal-holidays-table .col-name {
+  overflow-wrap: anywhere;
+}
+
+/* Without the Actions column the table is narrower and centred on the page */
+.holidays-table-card.is-compact {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.is-compact .cal-holidays-table .col-date,
+.is-compact .cal-holidays-table .col-day {
+  width: 30%;
 }
 
 .cal-holidays-table thead th {
   background: #f8fafc;
-  padding: 0.6rem 1rem;
+  padding: 0.75rem 20px;
   font-size: 12px;
   font-weight: 600;
   color: #1e293b;
@@ -1142,8 +1114,13 @@
   white-space: nowrap;
 }
 
+/* Centres the title over the Edit / Delete buttons */
+.cal-holidays-table thead .col-actions {
+  padding-right: 56px;
+}
+
 .cal-holidays-table tbody td {
-  padding: 0.6rem 1rem;
+  padding: 0.75rem 20px;
   font-size: 12px;
   border-bottom: 1px solid #f1f5f9;
   color: #334155;
@@ -1198,11 +1175,9 @@
   color: #0f172a;
 }
 
-.hol-lw-hint {
-  font-size: 0.72rem;
-  color: #d97706;
-  font-weight: 600;
-  margin-top: 2px;
+.hol-notes-text {
+  color: #64748b;
+  font-size: 12px;
 }
 
 .col-desc {
@@ -1244,6 +1219,33 @@
 
 .hol-btn-delete:hover {
   background: #fee2e2;
+}
+
+@media (max-width: 640px) {
+  .cal-holidays-table {
+    table-layout: auto;
+  }
+
+  .is-compact .cal-holidays-table .col-date,
+  .is-compact .cal-holidays-table .col-day,
+  .cal-holidays-table .col-date,
+  .cal-holidays-table .col-day,
+  .cal-holidays-table .col-actions {
+    width: 1%;
+  }
+
+  .cal-holidays-table thead th,
+  .cal-holidays-table tbody td {
+    padding: 0.65rem 8px;
+  }
+
+  .cal-holidays-table thead .col-actions {
+    padding-right: 16px;
+  }
+
+  .hol-row-actions {
+    flex-direction: column;
+  }
 }
 
 .holidays-empty-state {

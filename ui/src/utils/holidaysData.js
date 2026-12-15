@@ -1,19 +1,15 @@
 /**
  * holidaysData.js
  * Company holidays are managed dynamically by HR / Admin via the Holidays directory.
- * Company Policy: Saturdays & Sundays are weekly offs.
+ * Sunday is the default weekly off; Saturday is a regular working day.
  */
 
 export const HOLIDAYS_DATABASE = [];
 
 /**
- * Check if a given date is a weekend (Saturday or Sunday)
+ * Check if a given date is the default weekly off (Sunday)
  */
-export const isWeekend = (dateObj) => {
-  const d = new Date(dateObj);
-  const day = d.getDay();
-  return day === 0 || day === 6; // 0 = Sunday, 6 = Saturday
-};
+export const isWeeklyOff = (dateObj) => new Date(dateObj).getDay() === 0;
 
 /**
  * Get holiday entry for a specific date (YYYY-MM-DD) from HR/Admin managed holidays

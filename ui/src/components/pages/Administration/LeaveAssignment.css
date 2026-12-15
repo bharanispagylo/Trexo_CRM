@@ -1,0 +1,346 @@
+.leave-assignment-page {
+  --assignment-ink: #1b2b2a;
+  --assignment-muted: #657775;
+  --assignment-line: #dce5e2;
+  --assignment-green: #137c68;
+  min-height: 100%;
+  padding: 2rem clamp(1.25rem, 4vw, 3.5rem) 3rem;
+  color: var(--assignment-ink);
+  background-color: #f3f7f5;
+  background-image: linear-gradient(110deg, rgba(255,255,255,.85), rgba(235,245,240,.68)), repeating-linear-gradient(0deg, transparent, transparent 39px, rgba(19,124,104,.045) 40px);
+}
+
+.leave-assignment-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.5rem;
+  max-width: 1280px;
+  margin: 0 auto 2rem;
+  animation: assignment-enter .35s ease-out both;
+}
+
+.leave-assignment-eyebrow {
+  margin: 0 0 .65rem;
+  color: var(--assignment-green);
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+}
+
+.leave-assignment-header h1 {
+  margin: 0;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 2rem;
+  font-weight: 600;
+}
+
+.leave-assignment-header > div > p:last-child {
+  margin: .55rem 0 0;
+  color: var(--assignment-muted);
+  font-size: .94rem;
+}
+
+.leave-assignment-status {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  padding-bottom: .35rem;
+  color: var(--assignment-muted);
+  font-size: .82rem;
+  white-space: nowrap;
+}
+
+.assignment-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #d99a45;
+}
+
+.assignment-status-dot.active {
+  background: #27836d;
+}
+
+.la-panel {
+  max-width: 1280px;
+  margin: 0 auto;
+  background: rgba(255,255,255,.94);
+  border: 1px solid var(--assignment-line);
+  border-radius: 6px;
+  animation: assignment-enter .45s ease-out both;
+}
+
+.la-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 1.5rem;
+  padding: 0 1.25rem;
+  border-bottom: 1px solid var(--assignment-line);
+}
+
+.la-tabs {
+  display: flex;
+  gap: 1.25rem;
+}
+
+.la-tabs button {
+  padding: 1rem 0 .85rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--assignment-muted);
+  font: inherit;
+  font-size: .86rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.la-tabs button.active {
+  border-bottom-color: var(--assignment-green);
+  color: var(--assignment-ink);
+}
+
+.la-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem;
+  padding: .6rem 0;
+}
+
+.la-input {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: 38px;
+  padding: 0 .65rem;
+  border: 1px solid #bdcbc6;
+  border-radius: 4px;
+  background: #fff;
+  color: #1b2b2a;
+  font: inherit;
+  font-size: .84rem;
+}
+
+.la-input[type="search"] {
+  width: 220px;
+}
+
+.la-btn {
+  min-height: 32px;
+  padding: 0 .75rem;
+  border: 1px solid #bdcbc6;
+  border-radius: 4px;
+  background: #fff;
+  color: #1b2b2a;
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.la-btn:hover:not(:disabled) {
+  border-color: #137c68;
+}
+
+.la-btn:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.la-btn-primary {
+  min-height: 38px;
+  border-color: #137c68;
+  background: #137c68;
+  color: #fff;
+}
+
+.la-btn-primary:hover:not(:disabled) {
+  background: #0e6757;
+}
+
+.la-form {
+  padding: 1.25rem;
+  border-bottom: 1px solid var(--assignment-line);
+  background: #f8fbf9;
+}
+
+.la-form h2 {
+  margin: 0 0 1rem;
+  font-size: 1rem;
+  font-weight: 750;
+}
+
+.la-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 1rem;
+}
+
+.la-form-grid label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: .4rem;
+  color: #334542;
+  font-size: .8rem;
+  font-weight: 700;
+}
+
+.la-form-grid .la-input {
+  width: 100%;
+  font-weight: 500;
+}
+
+.la-hint {
+  max-width: 75ch;
+  margin: .9rem 0 0;
+  color: var(--assignment-muted);
+  font-size: .8rem;
+  line-height: 1.5;
+}
+
+.la-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: .6rem;
+  margin-top: 1rem;
+}
+
+.la-form-actions .la-btn {
+  min-height: 38px;
+}
+
+.la-table-wrap {
+  overflow-x: auto;
+}
+
+.la-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: #334542;
+  font-size: .8rem;
+  text-align: left;
+}
+
+.la-table th,
+.la-table td {
+  padding: .7rem 1rem;
+  border-bottom: 1px solid #e8eeec;
+  vertical-align: middle;
+}
+
+.la-table th {
+  background: #f8fbf9;
+  color: #1b2b2a;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.la-table .la-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.la-table .la-strong {
+  color: #1b2b2a;
+  font-weight: 700;
+}
+
+.la-table .la-negative {
+  color: #a64c38;
+}
+
+.la-nowrap {
+  white-space: nowrap;
+}
+
+.la-details {
+  min-width: 200px;
+}
+
+.la-details small {
+  display: block;
+  margin-top: .2rem;
+  color: #657775;
+  font-size: .74rem;
+  overflow-wrap: anywhere;
+}
+
+.la-row-actions {
+  display: flex;
+  gap: .4rem;
+}
+
+.la-unassigned {
+  color: #95601a;
+  font-weight: 700;
+}
+
+.la-source {
+  display: inline-block;
+  padding: .15rem .5rem;
+  border-radius: 4px;
+  font-size: .72rem;
+  font-weight: 700;
+}
+
+.la-source-auto {
+  background: #e2f2ec;
+  color: #176f5e;
+}
+
+.la-source-manual {
+  background: #fae9e3;
+  color: #a64c38;
+}
+
+.la-empty {
+  margin: 0;
+  padding: 2.5rem 1rem;
+  color: #657775;
+  font-size: .86rem;
+  text-align: center;
+}
+
+.la-show-more {
+  display: block;
+  margin: 1rem auto;
+}
+
+@keyframes assignment-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 640px) {
+  .leave-assignment-page {
+    padding: 1.35rem 1rem 2rem;
+  }
+
+  .leave-assignment-header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: .8rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .leave-assignment-header h1 {
+    font-size: 1.65rem;
+  }
+
+  .la-tabs {
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .leave-assignment-header,
+  .la-panel {
+    animation: none;
+  }
+}

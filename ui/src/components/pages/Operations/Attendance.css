@@ -2845,3 +2845,193 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── ATTENDANCE BY INDIVIDUAL (Admin) ── */
+.att-ind-current {
+  min-height: 1.4em;
+  margin: 0 0 0.75rem;
+  color: #334155;
+  font-size: 14px;
+  text-align: right;
+}
+
+.att-ind-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.att-ind-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem 1.5rem;
+  margin: 0 1.25rem;
+  padding: 1.25rem 0;
+}
+
+.att-ind-field {
+  position: relative;
+  width: 200px;
+}
+
+.att-ind-employee {
+  width: 260px;
+}
+
+.att-ind-label {
+  display: block;
+  margin-bottom: 0.4rem;
+  color: #1e293b;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.att-ind-field select,
+.att-ind-field input {
+  display: block;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background-color: #ffffff;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.att-ind-field select {
+  padding: 0 4rem 0 1rem;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%2364748b'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  background-size: 10px 6px;
+  text-overflow: ellipsis;
+}
+
+.att-ind-field input.att-ind-date {
+  padding: 0 3.2rem 0 1rem;
+}
+
+.att-ind-date::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+.att-ind-calendar-btn {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  width: 44px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 0 999px 999px 0;
+  background: #ffffff;
+  color: #475569;
+  cursor: pointer;
+}
+
+.att-ind-clear-btn {
+  position: absolute;
+  right: 2rem;
+  bottom: 6px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: none;
+  color: #94a3b8;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.att-ind-arrows {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: -0.75rem;
+}
+
+.att-ind-round-btn {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: #e8eef7;
+  color: #475569;
+  cursor: pointer;
+}
+
+.att-ind-round-btn:hover:not(:disabled) {
+  background: #d7e2f1;
+}
+
+.att-ind-round-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.att-ind-round-btn.att-ind-search-btn {
+  background: #3f74b5;
+  color: #ffffff;
+}
+
+.att-ind-round-btn.att-ind-search-btn:hover {
+  background: #33619a;
+}
+
+.att-ind-search button:focus-visible,
+.att-ind-field select:focus-visible,
+.att-ind-field input:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.att-ind-results-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 1.25rem;
+}
+
+.att-ind-kpis {
+  margin: 1.25rem 0;
+}
+
+.att-ind-empty {
+  margin: 0;
+  border-top: 1px solid #e2e8f0;
+  padding: 2.5rem 1.25rem;
+  color: #64748b;
+  font-size: 14px;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .att-ind-field {
+    width: 100%;
+  }
+
+  .att-ind-employee {
+    width: calc(100% - 104px);
+  }
+
+  .att-ind-arrows {
+    margin-left: auto;
+  }
+
+  .att-ind-search {
+    gap: 1rem 0.5rem;
+  }
+
+  .att-ind-search-btn {
+    width: 100%;
+    border-radius: 999px;
+  }
+}

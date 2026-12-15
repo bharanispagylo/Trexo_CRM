@@ -374,12 +374,62 @@ model LeaveBalance {
 }
 
 model LeaveSettings {
-  id             String   @id @default("default")
-  casualPerMonth Float    @default(0.5) @map("casual_per_month")
-  sickPerMonth   Float    @default(0.5) @map("sick_per_month")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  id               String   @id @default("default")
+  casualPerMonth   Float    @default(0.5) @map("casual_per_month")
+  sickPerMonth     Float    @default(0.5) @map("sick_per_month")
+  accrualStartDate String?  @map("accrual_start_date")
+  accrualEndDate   String?  @map("accrual_end_date")
+  ledgerStartYear  Int?     @map("ledger_start_year") // First year tracked in leave_assignment_history
+  updatedAt        DateTime @updatedAt @map("updated_at")
 
   @@map("leave_settings")
+}
+
+model LeaveAccrualRule {
+  id             String                @id @default(uuid())
+  name           String
+  casualPerMonth Float                 @default(0) @map("casual_per_month")
+  sickPerMonth   Float                 @default(0) @map("sick_per_month")
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+  assignments    LeaveRuleAssignment[]
+
+  @@map("leave_accrual_rules")
+}
+
+// One row per employee: which accrual rule applies and between which dates
+model LeaveRuleAssignment {
+  userId           String            @id @map("user_id")
+  ruleId           String?           @map("rule_id")
+  rule             LeaveAccrualRule? @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  accrualStartDate String?           @map("accrual_start_date")
+  accrualEndDate   String?           @map("accrual_end_date")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+
+  @@map("leave_rule_assignments")
+}
+
+// Append-only record of every automatic and manual leave assignment
+model LeaveAssignmentHistory {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  userName      String   @map("user_name")
+  source        String   // Auto | Manual
+  entryType     String   @map("entry_type") // Accrual | Reversal | Manual | Bring Forward | Rule Change
+  leaveType     String?  @map("leave_type")
+  days          Float    @default(0)
+  year          Int
+  period        String?  // YYYY-MM, automatic entries only
+  ruleId        String?  @map("rule_id")
+  ruleName      String?  @map("rule_name") // Name at the time of the entry
+  effectiveDate String   @map("effective_date")
+  remarks       String?
+  assignedById  String?  @map("assigned_by_id")
+  assignedBy    String   @map("assigned_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([userId, year])
+  @@map("leave_assignment_history")
 }
 
 model EmployeeDocument {

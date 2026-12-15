@@ -41,6 +41,15 @@ const {
   addRequiredDocumentsForEmployee,
   registerEmployeeDocumentRoutes
 } = require('./employeeDocuments');
+const {
+  ensureLeaveAssignmentSchema,
+  postAutoAccruals,
+  recordManualEntry,
+  createLeaveAuth,
+  getLedgerStartYear,
+  getAssignmentsByUser,
+  registerLeaveAssignmentRoutes
+} = require('./leaveAssignments');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'spagylo-browser-ext-secret-2024';
 const JWT_EXPIRES_IN = '30d';
@@ -1922,12 +1931,19 @@ async function ensureLeaveSchema() {
         id TEXT PRIMARY KEY,
         casual_per_month DOUBLE PRECISION NOT NULL DEFAULT 0.5,
         sick_per_month DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+        accrual_start_date TEXT,
+        accrual_end_date TEXT,
         updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
       )`
     );
     await prisma.$executeRawUnsafe(
-      `INSERT INTO public.leave_settings (id, casual_per_month, sick_per_month)
-       VALUES ('default', 0.5, 0.5) ON CONFLICT (id) DO NOTHING`
+      `ALTER TABLE public.leave_settings
+       ADD COLUMN IF NOT EXISTS accrual_start_date TEXT,
+       ADD COLUMN IF NOT EXISTS accrual_end_date TEXT`
+    );
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO public.leave_settings (id, casual_per_month, sick_per_month, updated_at)
+       VALUES ('default', 0.5, 0.5, NOW()) ON CONFLICT (id) DO NOTHING`
     );
     await prisma.$executeRawUnsafe(
       `ALTER TABLE public.leave_balances
@@ -1939,25 +1955,11 @@ async function ensureLeaveSchema() {
        ADD COLUMN IF NOT EXISTS medical_earn DOUBLE PRECISION NOT NULL DEFAULT 0,
        ADD COLUMN IF NOT EXISTS medical_bf_manual BOOLEAN NOT NULL DEFAULT false`
     );
+    await ensureLeaveAssignmentSchema(prisma);
     leaveSchemaEnsured = true;
   } catch (err) {
     console.error('[Leave Schema Ensure Warning]:', err.message);
   }
-}
-
-async function getLeaveSettings() {
-  await ensureLeaveSchema();
-  try {
-    const row = await prisma.leaveSettings.findUnique({ where: { id: 'default' } });
-    if (row) {
-      return {
-        casualPerMonth: row.casualPerMonth ?? 0.5,
-        sickPerMonth: row.sickPerMonth ?? 0.5,
-        updatedAt: row.updatedAt
-      };
-    }
-  } catch (_) {}
-  return { casualPerMonth: 0.5, sickPerMonth: 0.5, updatedAt: new Date() };
 }
 
 function toDateKeyStr(d) {
@@ -1973,29 +1975,10 @@ function toDateKeyStr(d) {
   return `${y}-${m}-${day}`;
 }
 
-function countAccruedMonths(joinDateStr, targetYear, asOfDate = new Date()) {
-  const curYear = asOfDate.getFullYear();
-  const curMonth = asOfDate.getMonth();
-  if (targetYear > curYear) return 0;
-
-  let joinYear = curYear;
-  let joinMonth = 0;
-  if (joinDateStr && /^\d{4}-\d{2}/.test(joinDateStr)) {
-    const parts = joinDateStr.split('-');
-    joinYear = parseInt(parts[0], 10);
-    joinMonth = parseInt(parts[1], 10) - 1;
-  }
-
-  if (joinYear > targetYear) return 0;
-  const startMonth = joinYear === targetYear ? Math.max(0, Math.min(11, joinMonth)) : 0;
-  const endMonth = targetYear < curYear ? 11 : curMonth;
-  if (endMonth < startMonth) return 0;
-  return endMonth - startMonth + 1;
-}
-
-function formatLeaveBalanceRow(row, settings = { casualPerMonth: 0.5, sickPerMonth: 0.5 }, empIdMap = null) {
-  const casualRate = settings?.casualPerMonth ?? 0.5;
-  const sickRate = settings?.sickPerMonth ?? 0.5;
+// `assignment` is the employee's accrual rule and dates; without a rule nothing accrues
+function formatLeaveBalanceRow(row, assignment = null, empIdMap = null) {
+  const casualRate = assignment?.casualPerMonth ?? 0;
+  const sickRate = assignment?.sickPerMonth ?? 0;
 
   const casualEntitlement = roundLeaveDays(casualRate * 12);
   const casualBf = roundLeaveDays(row.casualBf ?? 0);
@@ -2025,6 +2008,12 @@ function formatLeaveBalanceRow(row, settings = { casualPerMonth: 0.5, sickPerMon
     designation: row.designation || '',
     joinDate: row.joinDate || '',
     year: row.year,
+    accrual: {
+      ruleId: assignment?.ruleId || '',
+      ruleName: assignment?.ruleName || '',
+      startDate: assignment?.accrualStartDate || '',
+      endDate: assignment?.accrualEndDate || ''
+    },
     casualLeave: {
       ratePerMonth: casualRate,
       entitlement: casualEntitlement,
@@ -2054,10 +2043,14 @@ function formatLeaveBalanceRow(row, settings = { casualPerMonth: 0.5, sickPerMon
   };
 }
 
-// Recalculate all employee leave balances directly from real DB users, monthly settings, BF, and Approved leaves
+const currentMonthKey = (now = new Date()) => `${now.getFullYear()}-${now.getMonth() + 1}`;
+// Month in which this process last posted the current year's accruals (a sync that changes nothing
+// leaves the rows' updatedAt alone, so updatedAt by itself cannot tell us)
+let leaveAccrualsPostedMonth = '';
+
+// Recalculate all employee leave balances directly from real DB users, the leave assignment history, BF, and Approved leaves
 async function syncLeaveBalancesWithUsersAndLeaves(targetYear = new Date().getFullYear()) {
   await ensureLeaveSchema();
-  const settings = await getLeaveSettings();
   const now = new Date();
   let users = [];
   try {
@@ -2066,6 +2059,7 @@ async function syncLeaveBalancesWithUsersAndLeaves(targetYear = new Date().getFu
     users = [];
   }
   const empIdMap = new Map(users.map(u => [u.id, u.empId || '']));
+  const accruals = await postAutoAccruals(prisma, users, targetYear, now);
 
   const [existingRows, prevYearRows, leaves] = await Promise.all([
     prisma.leaveBalance.findMany({ where: { year: targetYear } }),
@@ -2085,9 +2079,9 @@ async function syncLeaveBalancesWithUsersAndLeaves(targetYear = new Date().getFu
       );
 
       const joinDate = prev?.joinDate || toDateKeyStr(u.createdAt) || `${targetYear}-01-01`;
-      const accruedMonths = countAccruedMonths(joinDate, targetYear, now);
-      const casualEarn = roundLeaveDays(accruedMonths * settings.casualPerMonth);
-      const medicalEarn = roundLeaveDays(accruedMonths * settings.sickPerMonth);
+      const earned = accruals.earnedByUser.get(u.id);
+      const casualEarn = accruals.frozen ? (prev?.casualEarn ?? 0) : (earned?.casual ?? 0);
+      const medicalEarn = accruals.frozen ? (prev?.medicalEarn ?? 0) : (earned?.sick ?? 0);
 
       const casualBfManual = !!prev?.casualBfManual;
       const medicalBfManual = !!prev?.medicalBfManual;
@@ -2225,47 +2219,40 @@ async function syncLeaveBalancesWithUsersAndLeaves(targetYear = new Date().getFu
     }
   }
 
-  if (pendingWrites.length > 0) {
-    const saved = await Promise.all(pendingWrites);
-    const savedByUser = new Map(saved.map(s => [s.userId, s]));
-    return draftRows.map(r => formatLeaveBalanceRow(savedByUser.get(r.userId) || r, settings, empIdMap));
-  }
-
-  return draftRows.map(r => formatLeaveBalanceRow(r, settings, empIdMap));
+  const saved = await Promise.all(pendingWrites);
+  const savedByUser = new Map(saved.map(s => [s.userId, s]));
+  return draftRows.map(r => formatLeaveBalanceRow(savedByUser.get(r.userId) || r, accruals.assignmentsByUser.get(r.userId), empIdMap));
 }
 
-// GET /api/leaves/settings & PUT /api/leaves/settings (Single editable place for monthly accrual rates)
-app.get('/api/leaves/settings', async (req, res) => {
-  try {
-    const settings = await getLeaveSettings();
-    res.json(settings);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+// Recalculate from fromYear up to the current year, in order, because each year's unused leave
+// becomes the next year's BF. Years before the assignment history began are left untouched.
+// Returns the current year's balances.
+async function resyncLeaveBalancesFromYear(fromYear) {
+  await ensureLeaveSchema();
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const firstYear = Math.min(currentYear, Math.max(fromYear, await getLedgerStartYear(prisma)));
+  let balances = [];
+  for (let year = firstYear; year <= currentYear; year += 1) {
+    balances = await syncLeaveBalancesWithUsersAndLeaves(year);
   }
-});
+  leaveAccrualsPostedMonth = currentMonthKey(now);
+  return balances;
+}
 
-app.put('/api/leaves/settings', async (req, res) => {
-  try {
-    await ensureLeaveSchema();
-    const casualPerMonth = Number(req.body?.casualPerMonth);
-    const sickPerMonth = Number(req.body?.sickPerMonth);
-    if (!Number.isFinite(casualPerMonth) || casualPerMonth < 0 || !Number.isFinite(sickPerMonth) || sickPerMonth < 0) {
-      return res.status(400).json({ error: 'Monthly leave accrual rates must be non-negative numbers.' });
-    }
-    const updated = await prisma.leaveSettings.upsert({
-      where: { id: 'default' },
-      create: { id: 'default', casualPerMonth: roundLeaveDays(casualPerMonth), sickPerMonth: roundLeaveDays(sickPerMonth) },
-      update: { casualPerMonth: roundLeaveDays(casualPerMonth), sickPerMonth: roundLeaveDays(sickPerMonth) }
-    });
-    await syncLeaveBalancesWithUsersAndLeaves(new Date().getFullYear());
-    res.json({
-      casualPerMonth: updated.casualPerMonth,
-      sickPerMonth: updated.sickPerMonth,
-      updatedAt: updated.updatedAt
-    });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+// Post this month's accruals unless this process already has. Starts from the previous year so a
+// December nobody looked at is still credited and carried forward.
+async function refreshCurrentLeaveBalances() {
+  if (leaveAccrualsPostedMonth === currentMonthKey()) return;
+  await resyncLeaveBalancesFromYear(new Date().getFullYear() - 1);
+}
+
+const leaveAuth = createLeaveAuth(prisma, JWT_SECRET);
+registerLeaveAssignmentRoutes(app, prisma, {
+  ...leaveAuth,
+  ensureSchema: ensureLeaveSchema,
+  refreshBalances: refreshCurrentLeaveBalances,
+  resyncFromYear: resyncLeaveBalancesFromYear
 });
 
 // GET /api/leaves/balances (supports ?year=2026 & ?sync=true)
@@ -2275,15 +2262,15 @@ app.get('/api/leaves/balances', async (req, res) => {
     const { userId, email, sync, year } = req.query;
     const now = new Date();
     const targetYear = parseInt(year, 10) || now.getFullYear();
-    const settings = await getLeaveSettings();
 
     let balances;
     if (sync === 'true') {
       balances = await syncLeaveBalancesWithUsersAndLeaves(targetYear);
     } else {
-      const [existingRows, dbUsers] = await Promise.all([
+      const [existingRows, dbUsers, assignmentsByUser] = await Promise.all([
         prisma.leaveBalance.findMany({ where: { year: targetYear }, orderBy: { userName: 'asc' } }),
-        prisma.user.findMany({ select: { id: true, empId: true } })
+        prisma.user.findMany({ select: { id: true, empId: true } }),
+        getAssignmentsByUser(prisma)
       ]);
       const empIdMap = new Map(dbUsers.map(u => [u.id, u.empId || '']));
       const needsAccrualRefresh =
@@ -2291,7 +2278,7 @@ app.get('/api/leaves/balances', async (req, res) => {
         existingRows.length !== dbUsers.length ||
         existingRows.some(r => {
           if (!r.joinDate) return true;
-          if (targetYear === now.getFullYear()) {
+          if (targetYear === now.getFullYear() && leaveAccrualsPostedMonth !== currentMonthKey(now)) {
             const uDate = new Date(r.updatedAt);
             return uDate.getFullYear() !== now.getFullYear() || uDate.getMonth() !== now.getMonth();
           }
@@ -2299,9 +2286,11 @@ app.get('/api/leaves/balances', async (req, res) => {
         });
 
       if (needsAccrualRefresh) {
-        balances = await syncLeaveBalancesWithUsersAndLeaves(targetYear);
+        balances = targetYear === now.getFullYear()
+          ? await resyncLeaveBalancesFromYear(targetYear - 1)
+          : await syncLeaveBalancesWithUsersAndLeaves(targetYear);
       } else {
-        balances = existingRows.map(r => formatLeaveBalanceRow(r, settings, empIdMap));
+        balances = existingRows.map(r => formatLeaveBalanceRow(r, assignmentsByUser.get(r.userId), empIdMap));
       }
     }
 
@@ -2325,7 +2314,7 @@ app.get('/api/leaves/balances', async (req, res) => {
 });
 
 // PUT /api/leaves/balances/:userId (Admin adjustment for Join Date & Bring Forward BF)
-app.put('/api/leaves/balances/:userId', async (req, res) => {
+app.put('/api/leaves/balances/:userId', leaveAuth.requireAdmin, async (req, res) => {
   try {
     await ensureLeaveSchema();
     const { userId } = req.params;
@@ -2361,6 +2350,26 @@ app.put('/api/leaves/balances/:userId', async (req, res) => {
       where: { userId_year: { userId, year: targetYear } },
       data: updateData
     });
+
+    // Bring-forward edits are manual leave assignments too, so record what changed
+    const bfChanges = [
+      ['Casual Leave', updateData.casualBf, existing.casualBf],
+      ['Sick Leave', updateData.medicalBf, existing.medicalBf]
+    ];
+    for (const [leaveType, next, previous] of bfChanges) {
+      const days = next === undefined ? 0 : roundLeaveDays(next - (previous ?? 0));
+      if (days === 0) continue;
+      await recordManualEntry(prisma, {
+        user: { id: userId, fullName: existing.userName },
+        admin: req.leaveUser,
+        entryType: 'Bring Forward',
+        leaveType,
+        days,
+        year: targetYear,
+        effectiveDate: `${targetYear}-01-01`,
+        remarks: `Brought forward changed from ${roundLeaveDays(previous)} to ${next}`
+      });
+    }
 
     const synced = await syncLeaveBalancesWithUsersAndLeaves(targetYear);
     const updatedRow = synced.find(b => b.userId === userId);
@@ -5515,7 +5524,7 @@ app.listen(PORT, async () => {
   console.log(`Server is running on http://localhost:${PORT}`);
   await ensureLeaveSchema();
   await ensureEmployeeDocumentSchema(prisma);
-  await syncLeaveBalancesWithUsersAndLeaves();
+  await refreshCurrentLeaveBalances().catch(err => console.error('[Leave Accrual] Startup refresh failed:', err.message));
   await cleanupExpiredAttendancePhotos(true);
   await fixDuplicateTaskNumbers();
   await checkAndGenerateRecurringTasks();

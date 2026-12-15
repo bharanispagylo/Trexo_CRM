@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { api } from '../../../api/client';
 import './Attendance.css';
+import AttendanceIndividualSearch from './AttendanceIndividualSearch';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { exportToXlsx } from '../../../utils/exportExcel';
-import { HOLIDAYS_DATABASE, isWeekend, getHolidayForDate } from '../../../utils/holidaysData';
+import { HOLIDAYS_DATABASE, isWeeklyOff, getHolidayForDate } from '../../../utils/holidaysData';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const formatShortEmpId = (empId) => {
@@ -86,7 +87,7 @@ const getLeaveForUserOnDate = (dateKey, leavesList, targetUser) => {
 const getAttendanceReason = ({ dateKey, record, userObj, holidaysList, leavesList, todayKey }) => {
   const holiday = getHolidayForDate(dateKey, holidaysList);
   const dateObj = dateKey ? new Date(`${dateKey}T00:00:00`) : null;
-  const weekend = dateObj && !Number.isNaN(dateObj.getTime()) ? isWeekend(dateObj) : false;
+  const weekend = dateObj && !Number.isNaN(dateObj.getTime()) ? isWeeklyOff(dateObj) : false;
   const isWorkingHoliday = !!(holiday && holiday.isWorkingDay);
 
   if (record) {
@@ -167,8 +168,10 @@ export default function Attendance({ user, isActive = true, navRequest }) {
   const [leaves, setLeaves] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Views: 'punch' | 'weekly' | 'monthly' | 'manual'
-  const [activeSubTab, setActiveSubTab] = useState('punch');
+  // Views: admins only have 'individual'; everyone else has 'punch' | 'weekly' | 'monthly' | 'manual'
+  const isAdmin = user?.role?.toLowerCase() === 'admin';
+  const homeSubTab = isAdmin ? 'individual' : 'punch';
+  const [activeSubTab, setActiveSubTab] = useState(homeSubTab);
   const [mobilePunchTab, setMobilePunchTab] = useState('in'); // 'in' | 'out' for mobile segmented view
   const lastPunchStageRef = useRef(null);
   const lastNavSeqRef = useRef(0);
@@ -607,6 +610,16 @@ export default function Attendance({ user, isActive = true, navRequest }) {
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
 
+  // Admin "By Individual" search; defaults to the current month with no employee chosen
+  const [individualSearch, setIndividualSearch] = useState(() => {
+    const now = new Date();
+    return {
+      employeeId: '',
+      fromDate: toDateKey(new Date(now.getFullYear(), now.getMonth(), 1)),
+      toDate: toDateKey(new Date(now.getFullYear(), now.getMonth() + 1, 0))
+    };
+  });
+
   // Filter for admin: view all or filter by specific user
   const [selectedUserFilter, setSelectedUserFilter] = useState('ALL');
   const [usersList, setUsersList] = useState([]);
@@ -713,7 +726,6 @@ export default function Attendance({ user, isActive = true, navRequest }) {
   const currentUserName = (user?.fullName || user?.firstName || user?.name || '').trim();
   const currentUserEmpId = user?.empId || user?.id || '';
   const displayEmpId = user?.empId || (currentUserEmpId && currentUserEmpId.length <= 8 && !currentUserEmpId.includes('-') ? currentUserEmpId : '1038');
-  const isAdmin = user?.role?.toLowerCase() === 'admin';
 
   // Find today's record for logged in user
   const todayKey = toDateKey(new Date());
@@ -1073,7 +1085,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     const totalHoursDecimal = parseFloat((totalMinutes / 60).toFixed(1));
     const avgHoursPerDay = totalWorkingDays > 0 ? (totalHoursDecimal / totalWorkingDays).toFixed(1) : '0';
 
-    // Expected working days in month (accounting for holidays and weekend working-day overrides)
+    // Expected working days in month (accounting for holidays and weekly-off working-day overrides)
     let expectedWorkDays = 0;
     for (let day = 1; day <= lastDay.getDate(); day++) {
       const d = new Date(selectedYear, selectedMonth, day);
@@ -1083,7 +1095,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
         expectedWorkDays++;
       } else if (hol && hol.isLeave !== false) {
         continue;
-      } else if (d.getDay() !== 0 && d.getDay() !== 6) {
+      } else if (!isWeeklyOff(d)) {
         expectedWorkDays++;
       }
     }
@@ -1131,7 +1143,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
         if (!isFutureMonth) {
           const holiday = getHolidayForDate(dateKey, allHolidays);
           const isHol = !!(holiday && holiday.isLeave !== false && !holiday.isWorkingDay);
-          const isWknd = isWeekend(dObj) && !(holiday && holiday.isWorkingDay);
+          const isWknd = isWeeklyOff(dObj) && !(holiday && holiday.isWorkingDay);
           let addedLeaveOrAbsence = false;
 
           for (const u of usersList) {
@@ -1287,6 +1299,92 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     };
   }, [baseUserAttendance, selectedMonth, selectedYear, todayKey, isAdmin, selectedUserFilter, usersList, allHolidays, leaves, selectedTargetUser, user, currentUserName]);
 
+  // ── BY INDIVIDUAL (Admin: one employee over a date range) ──
+  const individualEmployees = useMemo(() => adminFilterOptions
+    .map(({ value, userObj }) => {
+      const name = userObj.fullName || `${userObj.firstName || ''} ${userObj.lastName || ''}`.trim() || userObj.email || 'Employee';
+      const empId = formatShortEmpId(userObj.empId);
+      return { value, userObj, name, empId, label: empId ? `${empId} - ${name}` : name };
+    })
+    .sort((a, b) => (!a.empId - !b.empId) || a.label.localeCompare(b.label, undefined, { numeric: true })),
+  [adminFilterOptions]);
+
+  const individualEmployee = individualEmployees.find(e => e.value === individualSearch.employeeId) || null;
+
+  const individualRows = useMemo(() => {
+    if (!individualEmployee) return [];
+    const { userObj, name, empId, value } = individualEmployee;
+    const recordsByDate = new Map();
+    attendance.forEach(rec => {
+      if (!rec.date || !(rec.empId === value || matchesUserRecord(rec, userObj))) return;
+      const key = toDateKey(rec.date);
+      recordsByDate.set(key, [...(recordsByDate.get(key) || []), rec]);
+    });
+
+    const rows = [];
+    const end = new Date(`${individualSearch.toDate}T00:00:00`);
+    for (let d = new Date(`${individualSearch.fromDate}T00:00:00`); d <= end; d.setDate(d.getDate() + 1)) {
+      const dateKey = toDateKey(d);
+      const records = recordsByDate.get(dateKey) || [null];
+      records.forEach(record => {
+        const hasStoredHours = record?.totalWorkingHrs && record.totalWorkingHrs !== '--';
+        rows.push({
+          id: record?.id || `day_${dateKey}`,
+          dateKey,
+          formattedDate: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+          dayName: d.toLocaleDateString('en-US', { weekday: 'short' }),
+          employeeName: name,
+          shortEmpId: empId,
+          checkIn: record?.checkIn || '--',
+          checkOut: record?.checkOut || '--',
+          workingHrs: hasStoredHours ? record.totalWorkingHrs : computeHours(record?.checkIn, record?.checkOut).formatted,
+          reason: getAttendanceReason({ dateKey, record, userObj, holidaysList: allHolidays, leavesList: leaves, todayKey }),
+          location: record ? (record.location || record.destination || 'Office') : '--',
+          outLocation: record?.outLocation || '',
+          record
+        });
+      });
+    }
+    return rows;
+  }, [individualEmployee, individualSearch.fromDate, individualSearch.toDate, attendance, allHolidays, leaves, todayKey]);
+
+  // Same rules as the weekly and monthly cards, over the searched date range
+  const individualSummary = useMemo(() => {
+    const loggedDays = new Set();
+    const workDays = new Set();
+    let totalHours = 0;
+    individualRows.forEach(({ dateKey, record }) => {
+      if (record?.checkIn && (record.checkOut || dateKey === todayKey)) loggedDays.add(dateKey);
+      totalHours += computeHours(record?.checkIn, record?.checkOut).decimal;
+
+      const holiday = getHolidayForDate(dateKey, allHolidays);
+      const isDayOff = holiday?.isWorkingDay
+        ? false
+        : (holiday && holiday.isLeave !== false) || isWeeklyOff(new Date(`${dateKey}T00:00:00`));
+      if (!isDayOff) workDays.add(dateKey);
+    });
+    return {
+      totalHours: parseFloat(totalHours.toFixed(1)),
+      daysLogged: loggedDays.size,
+      workDays: workDays.size,
+      avgHours: loggedDays.size > 0 ? (totalHours / loggedDays.size).toFixed(1) : '0'
+    };
+  }, [individualRows, allHolidays, todayKey]);
+
+  // Returns false when the search is not valid and was not applied
+  const handleIndividualSearch = (search) => {
+    if (!search.fromDate || !search.toDate || search.fromDate > search.toDate) {
+      alert('From Date must be on or before To Date.', 'warning', 'Check Dates');
+      return false;
+    }
+    if (new Date(search.toDate) - new Date(search.fromDate) > 366 * 24 * 60 * 60 * 1000) {
+      alert('Please choose a range of one year or less.', 'warning', 'Check Dates');
+      return false;
+    }
+    setIndividualSearch(search);
+    return true;
+  };
+
   // ── EXPORT TO EXCEL (.xlsx) ──
   const handleExportCSV = () => {
     const headers = [
@@ -1296,8 +1394,8 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     ];
     let rowsToExport = [];
 
-    if (activeSubTab === 'monthly') {
-      rowsToExport = monthlyData.rows.map(r => [
+    if (activeSubTab === 'monthly' || activeSubTab === 'individual') {
+      rowsToExport = (activeSubTab === 'monthly' ? monthlyData.rows : individualRows).map(r => [
         r.formattedDate,
         r.dayName,
         r.employeeName,
@@ -1379,16 +1477,17 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     if (!navRequest || !navRequest.seq || navRequest.seq === lastNavSeqRef.current) return;
     lastNavSeqRef.current = navRequest.seq;
     if (navRequest.subTab) {
-      setActiveSubTab(navRequest.subTab === 'history' ? 'monthly' : navRequest.subTab);
+      const requested = navRequest.subTab === 'history' ? 'monthly' : navRequest.subTab;
+      setActiveSubTab(isAdmin ? homeSubTab : requested);
     }
     if (navRequest.action === 'export') {
       setTimeout(() => {
         if (exportCsvRef.current) exportCsvRef.current();
       }, 0);
     }
-  }, [navRequest]);
+  }, [navRequest, isAdmin, homeSubTab]);
 
-  // ── MANUAL ENTRY FORM ──
+  // ── MANUAL ENTRY FORM (employees only) ──
   const [manualForm, setManualForm] = useState({
     date: toDateKey(new Date()),
     name: currentUserName,
@@ -1438,7 +1537,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
 
       await api.post('/attendance', payload);
       alert('Manual attendance entry saved successfully!', 'success', 'Entry Saved');
-      setActiveSubTab('punch');
+      setActiveSubTab(homeSubTab);
       fetchAttendance();
     } catch (err) {
       alert('Failed to save entry: ' + err.message, 'error', 'Error');
@@ -1728,80 +1827,80 @@ export default function Attendance({ user, isActive = true, navRequest }) {
       ) : (
       <>
       {/* ── TOP HEADER / SUB-NAV TABS ── */}
-      <div className="attendance-topbar-row">
-        <div className="attendance-nav-tabs" role="tablist" aria-label="Attendance views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === 'punch'}
-            className={`attendance-tab-btn ${activeSubTab === 'punch' ? 'active' : ''}`}
-            onClick={() => setActiveSubTab('punch')}
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-              <line x1="16" y1="2" x2="16" y2="6"></line>
-              <line x1="8" y1="2" x2="8" y2="6"></line>
-              <line x1="3" y1="10" x2="21" y2="10"></line>
-            </svg>
-            Punch Desk
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === 'weekly'}
-            className={`attendance-tab-btn ${activeSubTab === 'weekly' ? 'active' : ''}`}
-            onClick={() => setActiveSubTab('weekly')}
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="20" x2="18" y2="10"></line>
-              <line x1="12" y1="20" x2="12" y2="4"></line>
-              <line x1="6" y1="20" x2="6" y2="14"></line>
-            </svg>
-            Weekly Report
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === 'monthly'}
-            className={`attendance-tab-btn ${activeSubTab === 'monthly' ? 'active' : ''}`}
-            onClick={() => setActiveSubTab('monthly')}
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-            </svg>
-            Monthly Report
-          </button>
-        </div>
+      {!isAdmin && (
+        <div className="attendance-topbar-row">
+          <div className="attendance-nav-tabs" role="tablist" aria-label="Attendance views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'punch'}
+              className={`attendance-tab-btn ${activeSubTab === 'punch' ? 'active' : ''}`}
+              onClick={() => setActiveSubTab('punch')}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+              Punch Desk
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'weekly'}
+              className={`attendance-tab-btn ${activeSubTab === 'weekly' ? 'active' : ''}`}
+              onClick={() => setActiveSubTab('weekly')}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+                <line x1="18" y1="20" x2="18" y2="10"></line>
+                <line x1="12" y1="20" x2="12" y2="4"></line>
+                <line x1="6" y1="20" x2="6" y2="14"></line>
+              </svg>
+              Weekly Report
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'monthly'}
+              className={`attendance-tab-btn ${activeSubTab === 'monthly' ? 'active' : ''}`}
+              onClick={() => setActiveSubTab('monthly')}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+              </svg>
+              Monthly Report
+            </button>
+          </div>
 
-        <div className="attendance-action-buttons">
-          <button
-            type="button"
-            className="attendance-btn-primary"
-            onClick={() => setActiveSubTab('manual')}
-          >
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-            Manual Entry
-          </button>
+          <div className="attendance-action-buttons">
+            <button
+              type="button"
+              className="attendance-btn-primary"
+              onClick={() => setActiveSubTab('manual')}
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              Manual Entry
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* ── MOBILE COMPACT SUB-VIEW BAR (for Reports / Manual from More menu) ── */}
       {activeSubTab !== 'punch' && (
         <div className="attendance-mobile-subbar">
-          <button type="button" className="attendance-mobile-back-btn" onClick={() => setActiveSubTab('punch')}>
-            ← Punch Desk
-          </button>
+          {!isAdmin && (
+            <button type="button" className="attendance-mobile-back-btn" onClick={() => setActiveSubTab('punch')}>
+              ← Punch Desk
+            </button>
+          )}
           <span className="attendance-mobile-subbar-title">
-            {activeSubTab === 'weekly'
-              ? 'Weekly Report'
-              : activeSubTab === 'monthly'
-                ? 'Monthly Report'
-                : 'Manual Entry'}
+            {{ individual: 'Attendance', weekly: 'Weekly Report', monthly: 'Monthly Report' }[activeSubTab] || 'Manual Entry'}
           </span>
-          {isAdmin && (activeSubTab === 'weekly' || activeSubTab === 'monthly') && (
+          {isAdmin && individualRows.length > 0 && (
             <button type="button" className="attendance-mobile-export-btn" onClick={handleExportCSV}>
               Export Excel
             </button>
@@ -1812,7 +1911,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
       {/* ═══════════════════════════════════════════════════
           SUB-TAB 1: CRM PUNCH DESK (Live Clock, Face Scan, Work Location)
           ═══════════════════════════════════════════════════ */}
-      {activeSubTab === 'punch' && (
+      {!isAdmin && activeSubTab === 'punch' && (
         <div className="punch-desk-layout">
           {/* LEFT: CRM PUNCH HERO CARD */}
           <div className="punch-hero-card">
@@ -2009,6 +2108,89 @@ export default function Attendance({ user, isActive = true, navRequest }) {
               })()}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════
+          BY INDIVIDUAL (Admin: one employee over a date range)
+          ═══════════════════════════════════════════════════ */}
+      {isAdmin && activeSubTab === 'individual' && (
+        <div className="attendance-individual">
+          <p className="att-ind-current" aria-live="polite">
+            {individualEmployee && (
+              <>Employee : <strong>{individualEmployee.empId || '--'}</strong> - <strong>{individualEmployee.name.toUpperCase()}</strong></>
+            )}
+          </p>
+          <div className="att-ind-card">
+            <AttendanceIndividualSearch employees={individualEmployees} search={individualSearch} onSearch={handleIndividualSearch} />
+            {!individualEmployee && (
+              <p className="att-ind-empty">Select an employee and date range, then press search.</p>
+            )}
+          </div>
+
+          <div className="report-kpi-grid att-ind-kpis">
+            <div className="kpi-card">
+              <div className="kpi-title">Total Hours Logged</div>
+              <div className="kpi-val">{individualEmployee ? individualSummary.totalHours : '--'} <span className="kpi-unit">Hrs</span></div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-title">Days Logged</div>
+              <div className="kpi-val">{individualEmployee ? individualSummary.daysLogged : '--'} <span className="kpi-unit">{individualEmployee && `/ ${individualSummary.workDays} `}days</span></div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-title">Average Hours / Day</div>
+              <div className="kpi-val">{individualEmployee ? individualSummary.avgHours : '--'} <span className="kpi-unit">Hrs/day</span></div>
+            </div>
+          </div>
+
+          {individualEmployee && (
+            <div className="att-ind-card">
+              <div className="att-ind-results-header">
+                <span className="badge-pill">{individualRows.length} Records</span>
+                <button type="button" className="attendance-btn-secondary attendance-desktop-export-btn" onClick={handleExportCSV}>
+                  Export Excel
+                </button>
+              </div>
+              {renderMobileDayCards(individualRows, false, 'Punch In', 'Punch Out')}
+              <div className="attendance-table-wrap">
+                <table className="attendance-modern-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Day</th>
+                      <th>Punch In</th>
+                      <th>Punch Out</th>
+                      <th>Working Hours</th>
+                      <th>Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {individualRows.map(r => (
+                      <tr
+                        key={r.id}
+                        className={`${r.dateKey === todayKey ? 'today-highlight-row ' : ''}attendance-clickable-row`}
+                        onClick={() => openAttendanceRowModal(r)}
+                      >
+                        <td className="att-col-date">
+                          <span>{r.formattedDate}</span>
+                          {r.dateKey === todayKey && <span className="today-badge">TODAY</span>}
+                        </td>
+                        <td className="att-col-day">{r.dayName}</td>
+                        <td><span className={`time-pill ${r.checkIn !== '--' ? 'has-time' : ''}`}>{r.checkIn}</span></td>
+                        <td><span className={`time-pill ${r.checkOut !== '--' ? 'has-time' : ''}`}>{r.checkOut}</span></td>
+                        <td><strong className="hours-highlight">{r.workingHrs}</strong></td>
+                        <td>
+                          {r.reason
+                            ? <span className={`status-pill ${getReasonClass(r.reason)}`}>{r.reason}</span>
+                            : <span style={{ color: '#94a3b8' }}>--</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2418,7 +2600,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
       {/* ═══════════════════════════════════════════════════
           SUB-TAB 4: MANUAL ENTRY INLINE PAGE VIEW
           ═══════════════════════════════════════════════════ */}
-      {activeSubTab === 'manual' && (
+      {!isAdmin && activeSubTab === 'manual' && (
         <div className="manual-entry-page">
           <div className="manual-entry-card">
             <div className="manual-card-header">
@@ -2429,7 +2611,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
               <button
                 type="button"
                 className="att-page-back-btn"
-                onClick={() => setActiveSubTab('punch')}
+                onClick={() => setActiveSubTab(homeSubTab)}
               >
                 ← Back
               </button>
@@ -2448,36 +2630,12 @@ export default function Attendance({ user, isActive = true, navRequest }) {
                 </div>
                 <div className="manual-field">
                   <label>Employee Name *</label>
-                  {isAdmin ? (
-                    <select
-                      value={usersList.find(u => u.empId === manualForm.empId || u.id === manualForm.empId)?.id || ''}
-                      onChange={e => {
-                        const sel = usersList.find(u => u.id === e.target.value);
-                        if (sel) {
-                          setManualForm({
-                            ...manualForm,
-                            name: sel.fullName || `${sel.firstName || ''} ${sel.lastName || ''}`.trim(),
-                            empId: sel.empId || sel.id,
-                            role: sel.role || sel.designation || 'Employee'
-                          });
-                        }
-                      }}
-                    >
-                      <option value="">-- Select Employee --</option>
-                      {usersList.map(u => (
-                        <option key={u.id} value={u.id}>
-                          {u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim()} ({u.empId || 'No ID'})
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      readOnly
-                      value={manualForm.name}
-                      style={{ background: '#f8fafc', color: '#64748b' }}
-                    />
-                  )}
+                  <input
+                    type="text"
+                    readOnly
+                    value={manualForm.name}
+                    style={{ background: '#f8fafc', color: '#64748b' }}
+                  />
                 </div>
               </div>
 
@@ -2540,7 +2698,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
                 <button
                   type="button"
                   className="btn-cancel"
-                  onClick={() => setActiveSubTab('punch')}
+                  onClick={() => setActiveSubTab(homeSubTab)}
                 >
                   Cancel
                 </button>

@@ -2,12 +2,13 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { api } from '../../../api/client';
 import './Leaves.css';
 import ApplyLeaveModal from './ApplyLeaveModal';
+import LeaveHistoryTable from '../Administration/LeaveHistoryTable';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { exportToXlsx } from '../../../utils/exportExcel';
 
-const formatLeaveNum = (val) => (Number(val) || 0).toFixed(2).padStart(5, '0');
-const formatJoinDate = (isoStr) => {
+export const formatLeaveNum = (val) => (Number(val) || 0).toFixed(2).padStart(5, '0');
+export const formatJoinDate = (isoStr) => {
   if (!isoStr || !/^\d{4}-\d{2}-\d{2}/.test(isoStr)) return '--';
   const [y, m, d] = isoStr.slice(0, 10).split('-');
   return `${d}-${m}-${y}`;
@@ -20,8 +21,9 @@ export default function Leaves({ user, isActive = true }) {
   const isTeamLead = userRole.includes('team lead') || userRole.includes('lead') || userRole.includes('tl');
   const canViewAllBalances = isAdmin || isTeamLead;
 
-  // Navigation tab: 'my-balance' | 'my-history' | 'directory' | 'approvals' | 'policy'
-  const [activeTab, setActiveTab] = useState('my-balance');
+  // Navigation tab: 'my-balance' | 'my-history' (not for admins) | 'directory' | 'approvals' (admins only)
+  const [selectedTab, setActiveTab] = useState(null);
+  const activeTab = selectedTab || (isAdmin ? 'directory' : 'my-balance');
 
   // Data states
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
@@ -29,7 +31,7 @@ export default function Leaves({ user, isActive = true }) {
   const [leaves, setLeaves] = useState([]);
   const [usersList, setUsersList] = useState([]);
   const [holidays, setHolidays] = useState([]);
-  const [leaveSettings, setLeaveSettings] = useState({ casualPerMonth: 0.5, sickPerMonth: 0.5 });
+  const [assignmentHistory, setAssignmentHistory] = useState([]);
 
   // Filters & Search
   const [directorySearch, setDirectorySearch] = useState('');
@@ -42,8 +44,6 @@ export default function Leaves({ user, isActive = true }) {
   const [applyForUserId, setApplyForUserId] = useState(null);
   const [editingBalanceUser, setEditingBalanceUser] = useState(null);
   const [editQuotaForm, setEditQuotaForm] = useState({ joinDate: '', casualBf: 0, medicalBf: 0 });
-  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [settingsForm, setSettingsForm] = useState({ casualPerMonth: '0.5', sickPerMonth: '0.5' });
   const [rejectTargetLeave, setRejectTargetLeave] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [actionLoadingId, setActionLoadingId] = useState(null);
@@ -59,25 +59,20 @@ export default function Leaves({ user, isActive = true }) {
   // ── FETCH INITIAL DATA ──
   const fetchData = useCallback(async () => {
     try {
-      const [balancesRes, leavesRes, holidaysRes, settingsRes] = await Promise.all([
+      const [balancesRes, leavesRes, holidaysRes, historyRes] = await Promise.all([
         api.get(`/leaves/balances?year=${selectedYear}`).catch(() => []),
         api.get('/leaves').catch(() => []),
         api.get('/holidays').catch(() => []),
-        api.get('/leaves/settings').catch(() => ({ casualPerMonth: 0.5, sickPerMonth: 0.5 }))
+        isAdmin ? [] : api.get(`/leaves/assignment-history?userId=${user?.id || ''}`).catch(() => [])
       ]);
       setBalances(balancesRes || []);
       setLeaves(leavesRes || []);
       setHolidays(holidaysRes || []);
-      if (settingsRes) {
-        setLeaveSettings({
-          casualPerMonth: settingsRes.casualPerMonth ?? 0.5,
-          sickPerMonth: settingsRes.sickPerMonth ?? 0.5
-        });
-      }
+      setAssignmentHistory(historyRes || []);
     } catch (err) {
       console.error('Failed to fetch leaves data:', err);
     }
-  }, [selectedYear]);
+  }, [selectedYear, user?.id, isAdmin]);
 
   useEffect(() => {
     fetchData();
@@ -99,6 +94,10 @@ export default function Leaves({ user, isActive = true }) {
       b => (user.id && b.userId === user.id) || (userEmail && b.userEmail && b.userEmail.toLowerCase() === userEmail)
     ) || null;
   }, [balances, user]);
+
+  // Monthly rates come from the accrual rule assigned to the current user (0 when none is assigned)
+  const casualPerMonth = myBalance?.casualLeave?.ratePerMonth ?? 0;
+  const sickPerMonth = myBalance?.medicalLeave?.ratePerMonth ?? 0;
 
   // Current user's leave requests
   const myLeaves = useMemo(() => {
@@ -218,32 +217,6 @@ export default function Leaves({ user, isActive = true }) {
     }
   };
 
-  // ── ACTION: SAVE GLOBAL MONTHLY LEAVE ACCRUAL SETTINGS (Admin) ──
-  const handleSaveSettings = async (e) => {
-    e.preventDefault();
-    try {
-      const clRate = Number(settingsForm.casualPerMonth);
-      const slRate = Number(settingsForm.sickPerMonth);
-      if (!Number.isFinite(clRate) || clRate < 0 || !Number.isFinite(slRate) || slRate < 0) {
-        alert('Please enter valid non-negative leave rates.', 'warning');
-        return;
-      }
-      const saved = await api.put('/leaves/settings', {
-        casualPerMonth: clRate,
-        sickPerMonth: slRate
-      });
-      setLeaveSettings({
-        casualPerMonth: saved.casualPerMonth ?? clRate,
-        sickPerMonth: saved.sickPerMonth ?? slRate
-      });
-      alert(`Monthly accrual updated (${clRate} CL / ${slRate} SL per month).`, 'success', 'Settings Saved');
-      setIsSettingsModalOpen(false);
-      fetchData();
-    } catch (err) {
-      alert('Failed to update leave settings: ' + (err.message || err), 'error', 'Error');
-    }
-  };
-
   // ── EXPORT BALANCES TO EXCEL (.xlsx) ──
   const handleExportCSV = () => {
     if (!balances || balances.length === 0) {
@@ -278,7 +251,7 @@ export default function Leaves({ user, isActive = true }) {
     exportToXlsx(`Spagylo_Employee_Leave_Balances_${selectedYear}.xlsx`, `${selectedYear} Leave Balances`, headers, rows);
   };
 
-  const isSubPageOpen = !!(isApplyModalOpen || editingBalanceUser || isSettingsModalOpen || rejectTargetLeave);
+  const isSubPageOpen = !!(isApplyModalOpen || editingBalanceUser || rejectTargetLeave);
 
   return (
     <div className="lv-container">
@@ -318,6 +291,7 @@ export default function Leaves({ user, isActive = true }) {
                   onChange={e => setEditQuotaForm({ ...editQuotaForm, joinDate: e.target.value })}
                   required
                 />
+                <small style={{ color: '#64748b' }}>Accrual dates are set separately in Leave Assignment.</small>
               </div>
 
               <div className="lv-form-group">
@@ -354,59 +328,6 @@ export default function Leaves({ user, isActive = true }) {
                 </button>
                 <button type="submit" className="lv-btn lv-btn-primary">
                   Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      ) : isSettingsModalOpen ? (
-        <div className="lv-page-form-wrap">
-          <div className="lv-page-form-card" style={{ maxWidth: '500px' }}>
-            <div className="lv-modal-header">
-              <h3>Monthly Leave Accrual Settings</h3>
-              <button type="button" className="lv-page-back-btn" onClick={() => setIsSettingsModalOpen(false)}>
-                ← Back
-              </button>
-            </div>
-            <form onSubmit={handleSaveSettings} className="lv-modal-form">
-              <p style={{ margin: 0, fontSize: '0.85rem', color: '#475569' }}>
-                Set the monthly leave credit for all employees (default: 0.5 day/month each = 6.00 days/year). Change to 1.0 anytime if company policy changes.
-              </p>
-
-              <div className="lv-form-group">
-                <label>Casual Leave per Month (days)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="5"
-                  className="lv-input"
-                  value={settingsForm.casualPerMonth}
-                  onChange={e => setSettingsForm({ ...settingsForm, casualPerMonth: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="lv-form-group">
-                <label>Sick Leave per Month (days)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="5"
-                  className="lv-input"
-                  value={settingsForm.sickPerMonth}
-                  onChange={e => setSettingsForm({ ...settingsForm, sickPerMonth: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="lv-modal-footer">
-                <button type="button" className="lv-btn lv-btn-secondary" onClick={() => setIsSettingsModalOpen(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="lv-btn lv-btn-primary">
-                  Save Settings
                 </button>
               </div>
             </form>
@@ -470,20 +391,24 @@ export default function Leaves({ user, isActive = true }) {
       {/* ── SUB NAVIGATION TABS + PRIMARY CTA ── */}
       <div className="lv-topbar-row">
         <div className="lv-nav-tabs" style={{ marginBottom: 0, flex: 1 }}>
-          <button
-            className={`lv-tab-btn ${activeTab === 'my-balance' ? 'active' : ''}`}
-            onClick={() => setActiveTab('my-balance')}
-          >
-            <span>Leave Balance</span>
-          </button>
+          {!isAdmin && (
+            <>
+              <button
+                className={`lv-tab-btn ${activeTab === 'my-balance' ? 'active' : ''}`}
+                onClick={() => setActiveTab('my-balance')}
+              >
+                <span>Leave Balance</span>
+              </button>
 
-          <button
-            className={`lv-tab-btn ${activeTab === 'my-history' ? 'active' : ''}`}
-            onClick={() => setActiveTab('my-history')}
-          >
-            <span>Leave History</span>
-            {myLeaves.length > 0 && <span className="lv-tab-badge lv-tab-badge-neutral">{myLeaves.length}</span>}
-          </button>
+              <button
+                className={`lv-tab-btn ${activeTab === 'my-history' ? 'active' : ''}`}
+                onClick={() => setActiveTab('my-history')}
+              >
+                <span>Leave History</span>
+                {myLeaves.length > 0 && <span className="lv-tab-badge lv-tab-badge-neutral">{myLeaves.length}</span>}
+              </button>
+            </>
+          )}
 
           {canViewAllBalances && (
             <button
@@ -504,13 +429,6 @@ export default function Leaves({ user, isActive = true }) {
               {pendingCount > 0 && <span className="lv-tab-badge">{pendingCount}</span>}
             </button>
           )}
-
-          <button
-            className={`lv-tab-btn ${activeTab === 'policy' ? 'active' : ''}`}
-            onClick={() => setActiveTab('policy')}
-          >
-            <span>Policy</span>
-          </button>
         </div>
 
         <div className="lv-header-actions">
@@ -535,7 +453,7 @@ export default function Leaves({ user, isActive = true }) {
             <div className="lv-stat-card card-cl">
               <div className="lv-stat-header">
                 <span className="lv-stat-title">Casual Leave (CL)</span>
-                <span className="lv-rate-chip">{leaveSettings.casualPerMonth} / mo</span>
+                <span className="lv-rate-chip">{casualPerMonth} / mo</span>
               </div>
               <div className="lv-stat-numbers">
                 <span className="lv-stat-balance">{myBalance?.casualLeave?.balance ?? 0}</span>
@@ -558,7 +476,7 @@ export default function Leaves({ user, isActive = true }) {
             <div className="lv-stat-card card-ml">
               <div className="lv-stat-header">
                 <span className="lv-stat-title">Sick Leave (SL)</span>
-                <span className="lv-rate-chip">{leaveSettings.sickPerMonth} / mo</span>
+                <span className="lv-rate-chip">{sickPerMonth} / mo</span>
               </div>
               <div className="lv-stat-numbers">
                 <span className="lv-stat-balance">{myBalance?.medicalLeave?.balance ?? 0}</span>
@@ -587,7 +505,7 @@ export default function Leaves({ user, isActive = true }) {
                 <span className="lv-stat-subtext">days taken</span>
               </div>
               <div className="lv-stat-subtext" style={{ marginBottom: '0.5rem' }}>
-                Annual Entitlement: {formatLeaveNum(myBalance?.casualLeave?.entitlement ?? leaveSettings.casualPerMonth * 12)} CL • {formatLeaveNum(myBalance?.medicalLeave?.entitlement ?? leaveSettings.sickPerMonth * 12)} SL
+                Annual Entitlement: {formatLeaveNum(myBalance?.casualLeave?.entitlement ?? casualPerMonth * 12)} CL • {formatLeaveNum(myBalance?.medicalLeave?.entitlement ?? sickPerMonth * 12)} SL
               </div>
               <div className="lv-progress-bar-bg">
                 <div
@@ -680,6 +598,15 @@ export default function Leaves({ user, isActive = true }) {
           </div>
       )}
 
+      {activeTab === 'my-history' && (
+        <div className="lv-section-card">
+          <div className="lv-section-header">
+            <h3>My Leave Assignment History ({assignmentHistory.length})</h3>
+          </div>
+          <LeaveHistoryTable entries={assignmentHistory} />
+        </div>
+      )}
+
       {/* ══════════════════════════════════════════════════════════════════════ */}
       {/* TAB 2: EMPLOYEE BALANCES DIRECTORY (CL & SL MONTHLY ACCRUAL + BF)      */}
       {/* ══════════════════════════════════════════════════════════════════════ */}
@@ -720,23 +647,6 @@ export default function Leaves({ user, isActive = true }) {
                 ))}
               </select>
 
-              {isAdmin && (
-                <button
-                  type="button"
-                  className="lv-btn lv-btn-secondary"
-                  title="Edit Monthly Casual & Sick Leave Accrual Rate"
-                  onClick={() => {
-                    setSettingsForm({
-                      casualPerMonth: String(leaveSettings.casualPerMonth ?? 0.5),
-                      sickPerMonth: String(leaveSettings.sickPerMonth ?? 0.5)
-                    });
-                    setIsSettingsModalOpen(true);
-                  }}
-                >
-                  Leave Settings ({leaveSettings.casualPerMonth} / {leaveSettings.sickPerMonth})
-                </button>
-              )}
-
               <button className="lv-btn lv-btn-secondary lv-export-btn" onClick={handleExportCSV}>
                 Export Excel
               </button>
@@ -759,13 +669,13 @@ export default function Leaves({ user, isActive = true }) {
                   <th>Join Date</th>
                   <th className="lv-col-cl">Entitlement</th>
                   <th className="lv-col-cl" title="Bring Forward from previous year">BF</th>
-                  <th className="lv-col-cl">Earn</th>
+                  <th className="lv-col-cl" title="Monthly accruals plus manual assignments">Earn</th>
                   <th className="lv-col-cl">Taken</th>
                   <th className="lv-col-cl">Total</th>
                   <th className="lv-col-cl">Balance</th>
                   <th className="lv-col-sl">Entitlement</th>
                   <th className="lv-col-sl" title="Bring Forward from previous year">BF</th>
-                  <th className="lv-col-sl">Earn</th>
+                  <th className="lv-col-sl" title="Monthly accruals plus manual assignments">Earn</th>
                   <th className="lv-col-sl">Taken</th>
                   <th className="lv-col-sl">Total</th>
                   <th className="lv-col-sl">Balance</th>
@@ -1004,52 +914,6 @@ export default function Leaves({ user, isActive = true }) {
                 )}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {/* TAB 4: LEAVE POLICY & RULES */}
-      {/* ══════════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'policy' && (
-        <div className="lv-section-card">
-          <div className="lv-policy-grid">
-            <div className="lv-policy-card">
-              <h4>Casual Leave (CL) · {leaveSettings.casualPerMonth} Day/Month ({formatLeaveNum(leaveSettings.casualPerMonth * 12)}/Year)</h4>
-              <ul>
-                <li>Accrues at <strong>{leaveSettings.casualPerMonth} day per month</strong> starting from the month the employee is added.</li>
-                <li>Can be taken as Full Day or Half Day (First Half or Second Half).</li>
-                <li>Employees can only apply up to their earned + brought-forward (BF) balance.</li>
-                <li>Unused Casual Leave carries forward into the next year as Bring Forward (BF).</li>
-              </ul>
-            </div>
-
-            <div className="lv-policy-card">
-              <h4>Sick Leave (SL) · {leaveSettings.sickPerMonth} Day/Month ({formatLeaveNum(leaveSettings.sickPerMonth * 12)}/Year)</h4>
-              <ul>
-                <li>Accrues at <strong>{leaveSettings.sickPerMonth} day per month</strong> starting from the month the employee is added.</li>
-                <li>Intended for illness, medical consultations, or recovery (Full Day or Half Day).</li>
-                <li>Employees can only apply up to their earned + brought-forward (BF) balance.</li>
-                <li>Unused Sick Leave carries forward into the next year as Bring Forward (BF).</li>
-              </ul>
-            </div>
-
-            <div className="lv-policy-card">
-              <h4>Monthly Accrual & Bring Forward (BF)</h4>
-              <ul>
-                <li>Leaves are credited month by month (e.g., in January with 0 BF, only {leaveSettings.casualPerMonth} CL and {leaveSettings.sickPerMonth} SL are available).</li>
-                <li><strong>Total = BF + Earn</strong>, and <strong>Balance = Total − Taken</strong>.</li>
-                <li>Admin can adjust the monthly Casual & Sick accrual rates in one place via <strong>Leave Settings</strong> on Team Balances.</li>
-              </ul>
-            </div>
-
-            <div className="lv-policy-card">
-              <h4>Weekend & Holiday Calculation Rule</h4>
-              <ul>
-                <li><strong>Saturdays & Sundays are weekly offs</strong> unless marked as a Working Day in Company Calendar.</li>
-                <li>Weekends and declared company holidays inside a leave range are excluded from leave deductions.</li>
-              </ul>
-            </div>
           </div>
         </div>
       )}
