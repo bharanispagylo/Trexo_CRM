@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
+import { isOptionalDocument } from '../../../utils/employeeDocuments';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import '../Operations/EmployeeDocuments.css';
 
@@ -8,7 +9,6 @@ const PREDEFINED_DOCUMENTS = [
   'Aadhaar Card',
   'PAN Card',
   'Educational Certificates',
-  'Passport',
   'Experience / Relieving Letter',
   'Passport Size Photo',
   'Bank Account / Passbook',
@@ -39,7 +39,6 @@ export default function EmployeeDocuments({ user, isActive = true }) {
   const [authError, setAuthError] = useState('');
   const [employees, setEmployees] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
 
   // Detail view for a selected employee & selected document
   const [selectedEmpId, setSelectedEmpId] = useState(null);
@@ -287,7 +286,6 @@ export default function EmployeeDocuments({ user, isActive = true }) {
   if (loading) return <div className="loading-screen">Loading Employee Documents...</div>;
 
   const filteredEmployees = employees.filter(emp => {
-    if (statusFilter !== 'All' && emp.completionStatus !== statusFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       return (
@@ -320,7 +318,7 @@ export default function EmployeeDocuments({ user, isActive = true }) {
           </td>
           <td>
             <span className={`doc-kind-pill ${doc.isRequired ? 'required' : 'additional'}`}>
-              {doc.isRequired ? 'Required' : 'Additional'}
+              {doc.isRequired ? 'Required' : doc.isOptional ? 'Optional' : 'Additional'}
             </span>
           </td>
           <td>
@@ -370,7 +368,7 @@ export default function EmployeeDocuments({ user, isActive = true }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <h2 className="emp-docs-emp-name">{activeDoc.documentName}</h2>
                   <span className={`doc-kind-pill ${activeDoc.isRequired ? 'required' : 'additional'}`}>
-                    {activeDoc.isRequired ? 'Required' : 'Additional'}
+                    {activeDoc.isRequired ? 'Required' : activeDoc.isOptional ? 'Optional' : 'Additional'}
                   </span>
                   {activeDoc.isCustom && (
                     <span className="doc-kind-pill additional">Custom</span>
@@ -659,7 +657,7 @@ export default function EmployeeDocuments({ user, isActive = true }) {
                                 );
                               }}
                             />
-                            <span>{name}{alreadyAssigned ? ' (Assigned)' : ''}</span>
+                            <span>{name}{isOptionalDocument(name, empDetail.employee?.role) ? ' (Optional)' : ''}{alreadyAssigned ? ' (Assigned)' : ''}</span>
                           </label>
                         );
                       })}
@@ -819,7 +817,7 @@ export default function EmployeeDocuments({ user, isActive = true }) {
       <div className="emp-docs-card">
         <div className="emp-docs-toolbar">
           <div className="emp-docs-toolbar-title">
-            <span>Employee Document Directory</span>
+            <span>Employees</span>
             <span className="emp-docs-count-pill">{filteredEmployees.length}</span>
           </div>
 
@@ -832,32 +830,11 @@ export default function EmployeeDocuments({ user, isActive = true }) {
               <input
                 type="text"
                 className="emp-docs-search-input"
-                placeholder="Search employee name, ID, email..."
+                placeholder="Search employee..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
               />
             </div>
-
-            <select
-              className="emp-docs-select"
-              value={statusFilter}
-              onChange={e => setStatusFilter(e.target.value)}
-            >
-              <option value="All">All Statuses</option>
-              <option value="Pending Upload">Pending Upload</option>
-              <option value="Uploaded">Uploaded</option>
-              <option value="Verification Pending">Verification Pending</option>
-              <option value="Verification Complete">Verification Complete</option>
-            </select>
-
-            <button
-              type="button"
-              className="doc-btn-secondary"
-              onClick={() => fetchEmployeesList()}
-              title="Refresh"
-            >
-              Refresh
-            </button>
           </div>
         </div>
 
@@ -868,16 +845,15 @@ export default function EmployeeDocuments({ user, isActive = true }) {
                 <th>Employee</th>
                 <th>Emp ID</th>
                 <th>Role</th>
-                <th>Required Docs</th>
-                <th>Additional Docs</th>
-                <th>Completion Status</th>
+                <th>Documents Uploaded</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody>
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
-                    No employees match the current search or filter.
+                  <td colSpan="5" style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
+                    No employees match your search.
                   </td>
                 </tr>
               ) : (
@@ -892,24 +868,16 @@ export default function EmployeeDocuments({ user, isActive = true }) {
                             (emp.fullName || 'E').charAt(0).toUpperCase()
                           )}
                         </div>
-                        <div>
-                          <div className="doc-row-link-title">
-                            {emp.fullName}
-                          </div>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>{emp.email}</div>
-                        </div>
+                        <div className="doc-row-link-title" title={emp.email}>{emp.fullName}</div>
                       </div>
                     </td>
                     <td>{emp.empId || '-'}</td>
                     <td>{emp.role || 'Employee'}</td>
                     <td>
-                      <span style={{ fontWeight: 600 }}>{emp.requiredVerifiedCount}</span> / {emp.requiredCount} verified
-                      {emp.requiredCount > 0 && (
-                        <div style={{ fontSize: '11px', color: '#64748b' }}>{emp.requiredUploadedCount} uploaded</div>
+                      {emp.requiredUploadedCount} of {emp.requiredCount}
+                      {emp.pendingVerificationCount > 0 && (
+                        <span className="emp-docs-to-verify">{emp.pendingVerificationCount} to verify</span>
                       )}
-                    </td>
-                    <td>
-                      <span style={{ fontWeight: 600 }}>{emp.additionalVerifiedCount}</span> / {emp.additionalCount} verified
                     </td>
                     <td>
                       <span className={`doc-status-pill ${getStatusClass(emp.completionStatus)}`}>

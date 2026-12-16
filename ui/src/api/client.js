@@ -3,21 +3,18 @@
  * Connects the React frontend to the Express backend at localhost:5000
  */
 
+import { getSessionUser } from '../utils/session';
+
 const BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
 
 const getHeaders = (customHeaders = {}) => {
   const headers = { ...customHeaders };
-  try {
-    const saved = localStorage.getItem('crm_user');
-    const user = saved ? JSON.parse(saved) : null;
-    if (user && user.id) {
-      headers['x-user-id'] = user.id;
-    }
-    if (user && user.token) {
-      headers['Authorization'] = `Bearer ${user.token}`;
-    }
-  } catch (error) {
-    console.error('Error reading user from localStorage:', error);
+  const user = getSessionUser();
+  if (user && user.id) {
+    headers['x-user-id'] = user.id;
+  }
+  if (user && user.token) {
+    headers['Authorization'] = `Bearer ${user.token}`;
   }
   return headers;
 };

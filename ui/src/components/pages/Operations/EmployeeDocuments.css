@@ -203,28 +203,6 @@
   border-color: #2563eb;
 }
 
-.emp-docs-select {
-  height: 36px;
-  padding: 0 2.2rem 0 0.85rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  font-size: 12px;
-  color: #334155;
-  background-color: #ffffff;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2364748b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.75rem center;
-  background-size: 0.85rem;
-  appearance: none;
-  -webkit-appearance: none;
-  outline: none;
-  cursor: pointer;
-}
-
-.emp-docs-select:focus {
-  border-color: #2563eb;
-}
-
 /* Section Card & Table */
 .emp-docs-card {
   background: #ffffff;
@@ -290,6 +268,12 @@
   text-decoration: underline;
 }
 
+.emp-docs-to-verify {
+  margin-left: 0.6rem;
+  color: #d97706;
+  font-weight: 600;
+}
+
 /* Status & Type Pills */
 .doc-status-pill {
   display: inline-flex;
@@ -302,29 +286,30 @@
 }
 
 .doc-status-not-uploaded,
-.doc-status-pending-upload {
+.doc-status-not-started {
   background: #f1f5f9;
   color: #475569;
 }
 
-.doc-status-uploaded {
+.doc-status-incomplete {
   background: #eff6ff;
   color: #2563eb;
 }
 
 .doc-status-pending-verification,
-.doc-status-verification-pending {
+.doc-status-to-verify {
   background: #fef3c7;
   color: #d97706;
 }
 
 .doc-status-verified,
-.doc-status-verification-complete {
+.doc-status-completed {
   background: #dcfce7;
   color: #16a34a;
 }
 
-.doc-status-rejected {
+.doc-status-rejected,
+.doc-status-re-upload-needed {
   background: #fee2e2;
   color: #b91c1c;
 }
@@ -619,6 +604,12 @@
   outline: none;
 }
 
+select.doc-form-input {
+  appearance: none;
+  padding-right: 2.25rem;
+  background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 0.85rem center / 14px;
+}
+
 .doc-form-input:focus,
 .doc-form-textarea:focus {
   border-color: #2563eb;
@@ -694,6 +685,11 @@
 }
 
 .doc-session-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   background: #fffbeb;
   border: 1px solid #fde68a;
   color: #92400e;

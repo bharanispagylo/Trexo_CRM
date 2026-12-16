@@ -8,7 +8,6 @@ const DEFAULT_REQUIRED_DOCUMENTS = [
   'Aadhaar Card',
   'PAN Card',
   'Educational Certificates',
-  'Passport',
   'Experience / Relieving Letter',
   'Passport Size Photo',
   'Bank Account / Passbook',
@@ -16,6 +15,15 @@ const DEFAULT_REQUIRED_DOCUMENTS = [
 ];
 
 const PREDEFINED_DOCUMENTS = [...DEFAULT_REQUIRED_DOCUMENTS];
+
+// Documents people in a role may skip (lower case); they are required for every other role.
+// Keep in step with ui/src/utils/employeeDocuments.js
+const OPTIONAL_DOCUMENTS_BY_ROLE = {
+  intern: new Set(['experience / relieving letter'])
+};
+
+// No longer asked for. Slots assigned earlier are hidden, unless a file was uploaded.
+const RETIRED_DOCUMENTS = new Set(['passport']);
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -99,29 +107,28 @@ function validateUploadedFile(file) {
   return { valid: true, ext, mimeType: resolvedMime };
 }
 
-function computeEmployeeDocumentStatus(docs = []) {
-  if (!Array.isArray(docs) || docs.length === 0) {
-    return 'Pending Upload';
-  }
-  const requiredDocs = docs.filter(d => d.isRequired);
-  const additionalDocs = docs.filter(d => !d.isRequired);
+// Applies the optional / retired rules to stored rows. Rows keep is_required in the database,
+// because that also marks an assigned slot that must survive when its file is deleted.
+function toVisibleDocuments(docs = [], role = '') {
+  const optionalForRole = OPTIONAL_DOCUMENTS_BY_ROLE[String(role || '').trim().toLowerCase()];
+  return docs
+    .filter(d => d.isCustom || d.status !== 'Not Uploaded' || !RETIRED_DOCUMENTS.has(d.documentName.trim().toLowerCase()))
+    .map(d => {
+      const name = d.documentName.trim().toLowerCase();
+      const isOptional = !d.isCustom && (Boolean(optionalForRole?.has(name)) || RETIRED_DOCUMENTS.has(name));
+      return isOptional ? { ...d, isRequired: false, isOptional: true } : d;
+    });
+}
 
-  if (requiredDocs.some(d => d.status === 'Not Uploaded' || d.status === 'Rejected')) {
-    return 'Pending Upload';
-  }
-  if (additionalDocs.some(d => d.status === 'Rejected')) {
-    return 'Pending Upload';
-  }
-  const allRequiredVerified = requiredDocs.every(d => d.status === 'Verified');
-  const allAdditionalVerified = additionalDocs.every(d => d.status === 'Verified');
-  if (allRequiredVerified && allAdditionalVerified) {
-    return 'Verification Complete';
-  }
-  const anyVerified = docs.some(d => d.status === 'Verified');
-  if (!anyVerified && docs.every(d => d.status === 'Pending Verification')) {
-    return 'Uploaded';
-  }
-  return 'Verification Pending';
+// Overall status of one employee's documents, most urgent first
+function computeEmployeeDocumentStatus(allDocs = []) {
+  // Optional documents only count once something has been uploaded
+  const docs = (Array.isArray(allDocs) ? allDocs : []).filter(d => !(d.isOptional && d.status === 'Not Uploaded'));
+  if (docs.every(d => d.status === 'Not Uploaded')) return 'Not Started';
+  if (docs.some(d => d.status === 'Rejected')) return 'Re-upload Needed';
+  if (docs.some(d => d.isRequired && d.status === 'Not Uploaded')) return 'Incomplete';
+  if (docs.some(d => d.status !== 'Verified')) return 'To Verify';
+  return 'Completed';
 }
 
 function sanitizeDocumentForClient(doc) {
@@ -336,9 +343,9 @@ async function addRequiredDocumentsForEmployee(prisma, employeeId, rawList, crea
 
   const existing = await prisma.employeeDocument.findMany({
     where: { employeeId },
-    select: { documentName: true }
+    select: { documentName: true, isCustom: true, status: true }
   });
-  const existingNames = new Set(existing.map(d => d.documentName.trim().toLowerCase()));
+  const existingNames = new Set(toVisibleDocuments(existing).map(d => d.documentName.trim().toLowerCase()));
 
   const created = [];
   for (const item of items) {
@@ -412,9 +419,10 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
     return (u?.role || '').toLowerCase() === 'admin';
   }
 
-  function buildCountsSummary(docs = []) {
+  function buildCountsSummary(storedDocs, role) {
+    const docs = toVisibleDocuments(storedDocs, role);
     const required = docs.filter(d => d.isRequired);
-    const additional = docs.filter(d => !d.isRequired);
+    const additional = docs.filter(d => !d.isRequired && !(d.isOptional && d.status === 'Not Uploaded'));
     return {
       completionStatus: computeEmployeeDocumentStatus(docs),
       totalCount: docs.length,
@@ -462,7 +470,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         }
       });
 
-      const summary = buildCountsSummary(docs);
+      const summary = buildCountsSummary(docs, req.authUser.role);
       res.json({
         employee: {
           id: req.authUser.id,
@@ -473,7 +481,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
           role: req.authUser.role
         },
         ...summary,
-        documents: docs.map(sanitizeDocumentForClient)
+        documents: toVisibleDocuments(docs, req.authUser.role).map(sanitizeDocumentForClient)
       });
     } catch (error) {
       console.error('GET /api/employee-documents/my error:', error);
@@ -509,7 +517,9 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
           select: {
             id: true,
             employeeId: true,
+            documentName: true,
             isRequired: true,
+            isCustom: true,
             status: true
           }
         })
@@ -521,9 +531,10 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         docsByEmp.get(doc.employeeId).push(doc);
       }
 
-      let rows = users.map(u => {
+      // Admins do not submit documents, so they are not listed
+      let rows = users.filter(u => !isAdminUser(u)).map(u => {
         const empDocs = docsByEmp.get(u.id) || [];
-        const summary = buildCountsSummary(empDocs);
+        const summary = buildCountsSummary(empDocs, u.role);
         return {
           ...u,
           fullName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email,
@@ -597,14 +608,14 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         }
       });
 
-      const summary = buildCountsSummary(docs);
+      const summary = buildCountsSummary(docs, employee.role);
       res.json({
         employee: {
           ...employee,
           fullName: employee.fullName || `${employee.firstName || ''} ${employee.lastName || ''}`.trim() || employee.email
         },
         ...summary,
-        documents: docs.map(sanitizeDocumentForClient)
+        documents: toVisibleDocuments(docs, employee.role).map(sanitizeDocumentForClient)
       });
     } catch (error) {
       console.error('GET /api/employee-documents/employees/:employeeId error:', error);
@@ -617,7 +628,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
     try {
       await ensureEmployeeDocumentSchema(prisma);
       const { employeeId } = req.params;
-      const employee = await prisma.user.findUnique({ where: { id: employeeId }, select: { id: true } });
+      const employee = await prisma.user.findUnique({ where: { id: employeeId }, select: { id: true, role: true } });
       if (!employee) {
         return res.status(404).json({ error: 'Employee not found.' });
       }
@@ -633,9 +644,9 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
 
       const existing = await prisma.employeeDocument.findMany({
         where: { employeeId },
-        select: { documentName: true }
+        select: { documentName: true, isCustom: true, status: true }
       });
-      const existingLower = new Set(existing.map(e => e.documentName.trim().toLowerCase()));
+      const existingLower = new Set(toVisibleDocuments(existing).map(e => e.documentName.trim().toLowerCase()));
       const duplicates = normalized.filter(i => existingLower.has(i.documentName.toLowerCase()));
 
       if (duplicates.length === normalized.length) {
@@ -649,7 +660,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
 
       res.status(201).json({
         created: created.map(sanitizeDocumentForClient),
-        ...buildCountsSummary(allDocs)
+        ...buildCountsSummary(allDocs, employee.role)
       });
     } catch (error) {
       console.error('POST /api/employee-documents/employees/:employeeId/requirements error:', error);
@@ -676,9 +687,9 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
 
       const existing = await prisma.employeeDocument.findMany({
         where: { employeeId: req.authUser.id },
-        select: { documentName: true }
+        select: { documentName: true, isCustom: true, status: true }
       });
-      if (existing.some(d => d.documentName.trim().toLowerCase() === cleanName.toLowerCase())) {
+      if (toVisibleDocuments(existing).some(d => d.documentName.trim().toLowerCase() === cleanName.toLowerCase())) {
         return res.status(409).json({ error: `A document named "${cleanName}" already exists in your list.` });
       }
 
@@ -728,7 +739,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
       const allDocs = await prisma.employeeDocument.findMany({ where: { employeeId: req.authUser.id } });
       res.status(201).json({
         document: sanitizeDocumentForClient(createdDoc),
-        ...buildCountsSummary(allDocs)
+        ...buildCountsSummary(allDocs, req.authUser.role)
       });
     } catch (error) {
       console.error('POST /api/employee-documents/additional error:', error);
@@ -817,7 +828,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
       const allDocs = await prisma.employeeDocument.findMany({ where: { employeeId: doc.employeeId } });
       res.json({
         document: sanitizeDocumentForClient(updatedDoc),
-        ...buildCountsSummary(allDocs)
+        ...buildCountsSummary(allDocs, req.authUser.role)
       });
     } catch (error) {
       console.error('POST /api/employee-documents/:docId/upload error:', error);
@@ -891,7 +902,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         success: true,
         removed: !doc.isRequired,
         document: updatedDoc ? sanitizeDocumentForClient(updatedDoc) : null,
-        ...buildCountsSummary(allDocs)
+        ...buildCountsSummary(allDocs, req.authUser.role)
       });
     } catch (error) {
       console.error('DELETE /api/employee-documents/:docId error:', error);
@@ -941,10 +952,13 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         });
       });
 
-      const allDocs = await prisma.employeeDocument.findMany({ where: { employeeId: doc.employeeId } });
+      const [allDocs, owner] = await Promise.all([
+        prisma.employeeDocument.findMany({ where: { employeeId: doc.employeeId } }),
+        prisma.user.findUnique({ where: { id: doc.employeeId }, select: { role: true } })
+      ]);
       res.json({
         document: sanitizeDocumentForClient(updatedDoc),
-        ...buildCountsSummary(allDocs)
+        ...buildCountsSummary(allDocs, owner?.role)
       });
     } catch (error) {
       console.error('POST /api/employee-documents/:docId/verify error:', error);
@@ -999,10 +1013,13 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         });
       });
 
-      const allDocs = await prisma.employeeDocument.findMany({ where: { employeeId: doc.employeeId } });
+      const [allDocs, owner] = await Promise.all([
+        prisma.employeeDocument.findMany({ where: { employeeId: doc.employeeId } }),
+        prisma.user.findUnique({ where: { id: doc.employeeId }, select: { role: true } })
+      ]);
       res.json({
         document: sanitizeDocumentForClient(updatedDoc),
-        ...buildCountsSummary(allDocs)
+        ...buildCountsSummary(allDocs, owner?.role)
       });
     } catch (error) {
       console.error('POST /api/employee-documents/:docId/reject error:', error);

@@ -1,11 +1,24 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
+import { isOptionalDocument } from '../../../utils/employeeDocuments';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import './EmployeeDocuments.css';
 
 const ALLOWED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx'];
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const OTHER_DOCUMENT = 'other';
+
+// Listed by name when the employee's own records cannot be loaded (keep in step with api/employeeDocuments.js)
+const STANDARD_DOCUMENTS = [
+  'Aadhaar Card',
+  'PAN Card',
+  'Educational Certificates',
+  'Experience / Relieving Letter',
+  'Passport Size Photo',
+  'Bank Account / Passbook',
+  'Resume / CV'
+];
 
 function formatFileSize(bytes) {
   if (!bytes || bytes <= 0) return '-';
@@ -25,13 +38,14 @@ function getStatusClass(status) {
   return `doc-status-${String(status || 'not-uploaded').toLowerCase().replace(/\s+/g, '-')}`;
 }
 
-export default function MyDocuments({ user, isActive = true }) {
+export default function MyDocuments({ user, isActive = true, onLogout }) {
   const { alert, confirm } = useAlert();
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [authError, setAuthError] = useState('');
   const [docData, setDocData] = useState({
     employee: null,
-    completionStatus: 'Pending Upload',
+    completionStatus: 'Not Started',
     requiredCount: 0,
     requiredUploadedCount: 0,
     requiredVerifiedCount: 0,
@@ -47,8 +61,9 @@ export default function MyDocuments({ user, isActive = true }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [submittingUpload, setSubmittingUpload] = useState(false);
 
-  // Additional Document modal
+  // Add Document modal: additionalChoice is an assigned document's id, or OTHER_DOCUMENT for a typed name
   const [showAddAdditionalModal, setShowAddAdditionalModal] = useState(false);
+  const [additionalChoice, setAdditionalChoice] = useState('');
   const [additionalName, setAdditionalName] = useState('');
   const [additionalFile, setAdditionalFile] = useState(null);
   const [submittingAdditional, setSubmittingAdditional] = useState(false);
@@ -68,17 +83,20 @@ export default function MyDocuments({ user, isActive = true }) {
     try {
       const data = await api.get('/employee-documents/my', { bypassCache: true });
       setDocData(data);
+      setLoaded(true);
       setAuthError('');
     } catch (err) {
       if ((err.message || '').toLowerCase().includes('sign in') || (err.message || '').toLowerCase().includes('token') || (err.message || '').includes('401')) {
-        setAuthError('Your session needs to be refreshed for secure document access. Please sign out and sign in again.');
+        setAuthError('Your session needs to be refreshed for secure document access. Please sign in again to see your document status and upload files.');
+      } else if ((err.message || '').includes('not found or inactive')) {
+        setAuthError('This login does not have an active account on this server, so documents cannot be uploaded. Please sign in with the email shown for you in Users, or ask your admin to add you.');
       } else if (!silent) {
-        alert('Failed to load your documents: ' + err.message, 'error', 'Error');
+        setAuthError(`Your documents could not be loaded, so uploading is turned off. Refresh the page to try again. (${err.message})`);
       }
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [alert]);
+  }, []);
 
   useEffect(() => {
     fetchMyDocuments();
@@ -130,8 +148,13 @@ export default function MyDocuments({ user, isActive = true }) {
 
   const handleAdditionalSubmit = async (e) => {
     e.preventDefault();
+    const isOther = additionalChoice === OTHER_DOCUMENT;
     const cleanName = additionalName.trim();
-    if (!cleanName) {
+    if (!additionalChoice) {
+      alert('Please select the document name.', 'warning', 'Required');
+      return;
+    }
+    if (isOther && !cleanName) {
       alert('Please enter the document name.', 'warning', 'Required');
       return;
     }
@@ -144,11 +167,12 @@ export default function MyDocuments({ user, isActive = true }) {
     setSubmittingAdditional(true);
     try {
       const fd = new FormData();
-      fd.append('documentName', cleanName);
+      if (isOther) fd.append('documentName', cleanName);
       fd.append('file', additionalFile);
-      await api.postForm('/employee-documents/additional', fd);
-      alert('Additional document uploaded and submitted for verification.', 'success', 'Submitted');
+      await api.postForm(isOther ? '/employee-documents/additional' : `/employee-documents/${encodeURIComponent(additionalChoice)}/upload`, fd);
+      alert('Document uploaded and submitted for verification.', 'success', 'Submitted');
       setShowAddAdditionalModal(false);
+      setAdditionalChoice('');
       setAdditionalName('');
       setAdditionalFile(null);
       fetchMyDocuments(true);
@@ -210,15 +234,16 @@ export default function MyDocuments({ user, isActive = true }) {
       alert('Verified documents cannot be deleted.', 'warning', 'Locked');
       return;
     }
-    const message = doc.isRequired
-      ? `Delete the uploaded file for "${doc.documentName}"? The requirement will reset to Not Uploaded (history preserved).`
+    const keepsSlot = doc.isRequired || doc.isOptional;
+    const message = keepsSlot
+      ? `Delete the uploaded file for "${doc.documentName}"? The document will reset to Not Uploaded (history preserved).`
       : `Delete additional document "${doc.documentName}"?`;
 
     confirm(message, async () => {
       try {
         await api.delete(`/employee-documents/${encodeURIComponent(doc.id)}`);
         alert('Document deleted successfully.', 'success', 'Deleted');
-        if (!doc.isRequired) {
+        if (!keepsSlot) {
           setSelectedDocId(null);
         }
         fetchMyDocuments(true);
@@ -281,7 +306,7 @@ export default function MyDocuments({ user, isActive = true }) {
         </td>
         <td>
           <span className={`doc-kind-pill ${doc.isRequired ? 'required' : 'additional'}`}>
-            {doc.isRequired ? 'Required' : 'Additional'}
+            {doc.isRequired ? 'Required' : doc.isOptional ? 'Optional' : 'Additional'}
           </span>
         </td>
         <td>
@@ -303,7 +328,10 @@ export default function MyDocuments({ user, isActive = true }) {
     <div className="emp-docs-page">
       {authError && (
         <div className="doc-session-banner">
-          {authError}
+          <span>{authError}</span>
+          {onLogout && (
+            <button type="button" className="doc-btn-secondary" onClick={onLogout}>Sign in again</button>
+          )}
         </div>
       )}
 
@@ -322,7 +350,7 @@ export default function MyDocuments({ user, isActive = true }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <h2 className="emp-docs-emp-name">{selectedDoc.documentName}</h2>
                 <span className={`doc-kind-pill ${selectedDoc.isRequired ? 'required' : 'additional'}`}>
-                  {selectedDoc.isRequired ? 'Required' : 'Additional'}
+                  {selectedDoc.isRequired ? 'Required' : selectedDoc.isOptional ? 'Optional' : 'Additional'}
                 </span>
                 {selectedDoc.isCustom && (
                   <span className="doc-kind-pill additional">Custom</span>
@@ -540,15 +568,18 @@ export default function MyDocuments({ user, isActive = true }) {
             </div>
 
             <div className="emp-docs-summary-right">
-              <span className={`doc-status-pill ${getStatusClass(docData.completionStatus)}`}>
-                {docData.completionStatus}
-              </span>
+              {loaded && (
+                <span className={`doc-status-pill ${getStatusClass(docData.completionStatus)}`}>
+                  {docData.completionStatus}
+                </span>
+              )}
               <button
                 type="button"
                 className="doc-btn-primary"
-                onClick={() => { setShowAddAdditionalModal(true); setAdditionalName(''); setAdditionalFile(null); }}
+                disabled={!loaded}
+                onClick={() => { setShowAddAdditionalModal(true); setAdditionalChoice(''); setAdditionalName(''); setAdditionalFile(null); }}
               >
-                + Add Additional Document
+                + Add Document
               </button>
             </div>
           </div>
@@ -558,7 +589,7 @@ export default function MyDocuments({ user, isActive = true }) {
             <div className="emp-docs-toolbar">
               <div className="emp-docs-toolbar-title">
                 <span>Documents</span>
-                <span className="emp-docs-count-pill">{allDocs.length}</span>
+                <span className="emp-docs-count-pill">{loaded ? allDocs.length : STANDARD_DOCUMENTS.length}</span>
               </div>
             </div>
             <div className="emp-docs-table-wrap">
@@ -573,10 +604,27 @@ export default function MyDocuments({ user, isActive = true }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {allDocs.length === 0 ? (
+                  {!loaded ? (
+                    STANDARD_DOCUMENTS.map(name => {
+                      const optional = isOptionalDocument(name, user?.role);
+                      return (
+                      <tr key={name}>
+                        <td>{name}</td>
+                        <td>
+                          <span className={`doc-kind-pill ${optional ? 'additional' : 'required'}`}>
+                            {optional ? 'Optional' : 'Required'}
+                          </span>
+                        </td>
+                        <td>-</td>
+                        <td>-</td>
+                        <td>-</td>
+                      </tr>
+                      );
+                    })
+                  ) : allDocs.length === 0 ? (
                     <tr>
                       <td colSpan="5" style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
-                        No documents found yet. Use "+ Add Additional Document" to upload extra documents.
+                        No documents found yet. Use "+ Add Document" to upload one.
                       </td>
                     </tr>
                   ) : (
@@ -644,29 +692,56 @@ export default function MyDocuments({ user, isActive = true }) {
         </div>
       )}
 
-      {/* Add Additional Document Modal */}
+      {/* Add Document Modal */}
       {showAddAdditionalModal && (
         <div className="doc-modal-backdrop" onClick={() => !submittingAdditional && setShowAddAdditionalModal(false)}>
           <div className="doc-modal-card" onClick={e => e.stopPropagation()}>
             <div className="doc-modal-header">
               <div>
-                <h3>Add Additional Document</h3>
-                <p>Upload a document not listed under Required Documents</p>
+                <h3>Add Document</h3>
+                <p>Select a document from the list, or choose Other to enter a name</p>
               </div>
               <button type="button" className="doc-modal-close" onClick={() => !submittingAdditional && setShowAddAdditionalModal(false)}>✕</button>
             </div>
             <form onSubmit={handleAdditionalSubmit}>
               <div className="doc-modal-body">
                 <div className="doc-form-field">
-                  <label>Document Name *</label>
-                  <input
-                    type="text"
+                  <label htmlFor="my-doc-name">Document Name *</label>
+                  <select
+                    id="my-doc-name"
                     className="doc-form-input"
-                    placeholder="e.g. Driving License, Certification, Relieving Letter"
-                    value={additionalName}
-                    onChange={e => setAdditionalName(e.target.value)}
+                    value={additionalChoice}
+                    onChange={e => setAdditionalChoice(e.target.value)}
                     required
-                  />
+                  >
+                    <option value="">Select document</option>
+                    {allDocs.filter(d => d.isRequired || d.isOptional).map(d => {
+                      const notes = [
+                        d.isOptional && 'Optional',
+                        d.status === 'Verified' && 'Verified',
+                        d.status === 'Rejected' && 'Rejected, upload again',
+                        d.status === 'Pending Verification' && 'Uploaded, will be replaced'
+                      ].filter(Boolean);
+                      return (
+                        <option key={d.id} value={d.id} disabled={d.status === 'Verified'}>
+                          {d.documentName}{notes.length > 0 ? ` (${notes.join(' - ')})` : ''}
+                        </option>
+                      );
+                    })}
+                    <option value={OTHER_DOCUMENT}>Other</option>
+                  </select>
+                  {additionalChoice === OTHER_DOCUMENT && (
+                    <input
+                      type="text"
+                      className="doc-form-input"
+                      aria-label="Other document name"
+                      placeholder="e.g. Driving License, Certification"
+                      maxLength={100}
+                      value={additionalName}
+                      onChange={e => setAdditionalName(e.target.value)}
+                      required
+                    />
+                  )}
                 </div>
                 <div className="doc-form-field">
                   <label>Document File * (PDF, JPG, PNG, WEBP, DOC, DOCX · Max 10 MB)</label>
@@ -693,7 +768,7 @@ export default function MyDocuments({ user, isActive = true }) {
                 >
                   Cancel
                 </button>
-                <button type="submit" className="doc-btn-primary" disabled={submittingAdditional || !additionalFile || !additionalName.trim()}>
+                <button type="submit" className="doc-btn-primary" disabled={submittingAdditional || !additionalFile || !additionalChoice || (additionalChoice === OTHER_DOCUMENT && !additionalName.trim())}>
                   {submittingAdditional ? 'Uploading...' : 'Upload Document'}
                 </button>
               </div>

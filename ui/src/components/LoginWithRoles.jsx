@@ -4,6 +4,7 @@ import DashboardLayout from "./DashboardLayout";
 import { api } from "../api/client";
 import { PermissionProvider, usePermissions } from "../hooks/usePermissions";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
+import { getSessionUser, saveSessionUser, clearSessionUser, onSignedOutElsewhere } from "../utils/session";
 
 
 // ── Mock Users Database Removed ──────────────────────────────
@@ -1502,28 +1503,25 @@ function EmployeeDashboard({ user, onLogout, setActiveTab, handleTaskClick, isAc
 
 
 export default function LoginWithRoles() {
-  const [user, setUser] = useState(() => {
-    // Restore session from localStorage on hard refresh
-    try {
-      const saved = localStorage.getItem('crm_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  // Restores the session on hard refresh
+  const [user, setUser] = useState(getSessionUser);
   const [isRegistering, setIsRegistering] = useState(false);
   const [isForgotPwd, setIsForgotPwd] = useState(false);
 
   const handleLogin = (u) => {
+    api.clearCache();
+    saveSessionUser(u);
     setUser(u);
-    localStorage.setItem('crm_user', JSON.stringify(u));
   };
 
   const handleLogout = () => {
+    clearSessionUser();
+    api.clearCache();
     setUser(null);
-    localStorage.removeItem('crm_user');
     window.history.pushState(null, '', '/');
   };
+
+  useEffect(() => onSignedOutElsewhere(handleLogout), []);
 
   if (!user) {
     if (isRegistering) {

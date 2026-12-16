@@ -2,12 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../../api/client';
 import './AddUser.css';
 import { useAlert } from '../../../context/AlertContext';
+import { isOptionalDocument } from '../../../utils/employeeDocuments';
 
 const PREDEFINED_DOCUMENTS = [
   'Aadhaar Card',
   'PAN Card',
   'Educational Certificates',
-  'Passport',
   'Experience / Relieving Letter',
   'Passport Size Photo',
   'Bank Account / Passbook',
@@ -409,7 +409,7 @@ export default function AddUser({ onBack }) {
 
           <div className="saas-field full-width">
             <div className="doc-req-header">
-              <label className="saas-label">Required Documents Checklist</label>
+              <label className="saas-label">Documents Checklist</label>
               <div className="doc-req-quick-actions">
                 <button
                   type="button"
@@ -440,7 +440,7 @@ export default function AddUser({ onBack }) {
                         checked={checked}
                         onChange={() => togglePredefinedDoc(docName)}
                       />
-                      <span>{docName}</span>
+                      <span>{docName}{isOptionalDocument(docName, form.role) ? ' (Optional)' : ''}</span>
                     </label>
                   );
                 })}
@@ -488,8 +488,8 @@ export default function AddUser({ onBack }) {
 
               <div className="doc-req-summary">
                 {selectedDocs.length + customDocs.length === 0
-                  ? 'No required documents selected yet. You can also add required documents later from Employee Documents.'
-                  : `${selectedDocs.length + customDocs.length} required document${selectedDocs.length + customDocs.length > 1 ? 's' : ''} will be assigned to this employee.`}
+                  ? 'No documents selected yet. You can also add documents later from Employee Documents.'
+                  : `${selectedDocs.length + customDocs.length} document${selectedDocs.length + customDocs.length > 1 ? 's' : ''} will be assigned to this employee.`}
               </div>
             </div>
           </div>

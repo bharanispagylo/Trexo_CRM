@@ -1043,7 +1043,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         case 'policy':
           return <LeavePolicy user={user} isActive={isTabActive} />;
         case 'my-documents':
-          return <MyDocuments user={user} isActive={isTabActive} />;
+          return <MyDocuments user={user} isActive={isTabActive} onLogout={onLogout} />;
         case 'employee-documents':
           if (user?.role?.toLowerCase() !== 'admin') {
             return renderOverview(setActiveTab, (taskData) => navigateToTaskDetail(taskData, 'overview'), isTabActive);
