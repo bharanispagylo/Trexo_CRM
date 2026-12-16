@@ -52,6 +52,7 @@ export default function EmployeeDocuments({ user, isActive = true }) {
   // Add Required Documents Modal (for existing employee)
   const [showAddReqModal, setShowAddReqModal] = useState(false);
   const [reqPredefinedSelected, setReqPredefinedSelected] = useState([]);
+  const [reqRemovedIds, setReqRemovedIds] = useState([]);
   const [reqCustomInput, setReqCustomInput] = useState('');
   const [reqCustomList, setReqCustomList] = useState([]);
   const [savingReqs, setSavingReqs] = useState(false);
@@ -206,6 +207,12 @@ export default function EmployeeDocuments({ user, isActive = true }) {
     const clean = reqCustomInput.trim();
     if (!clean) return;
     const lower = clean.toLowerCase();
+    const assignedDoc = (empDetail?.documents || []).find(d => (d.documentName || '').trim().toLowerCase() === lower);
+    if (assignedDoc) {
+      setReqRemovedIds(prev => prev.filter(id => id !== assignedDoc.id));
+      setReqCustomInput('');
+      return;
+    }
     const existingPredef = PREDEFINED_DOCUMENTS.find(d => d.toLowerCase() === lower);
     if (existingPredef) {
       if (!reqPredefinedSelected.includes(existingPredef)) {
@@ -226,22 +233,23 @@ export default function EmployeeDocuments({ user, isActive = true }) {
       ...reqPredefinedSelected.map(name => ({ documentName: name, isCustom: false })),
       ...reqCustomList.map(name => ({ documentName: name, isCustom: true }))
     ];
-    if (documents.length === 0) {
-      alert('Select or enter at least one document requirement.', 'warning', 'Required');
+    if (documents.length === 0 && reqRemovedIds.length === 0) {
+      alert('Tick, untick or enter a document first.', 'warning', 'No Changes');
       return;
     }
     setSavingReqs(true);
     try {
-      await api.post(`/employee-documents/employees/${encodeURIComponent(selectedEmpId)}/requirements`, { documents });
-      alert('Required document(s) added.', 'success', 'Requirements Added');
+      await api.post(`/employee-documents/employees/${encodeURIComponent(selectedEmpId)}/requirements`, { documents, removeDocumentIds: reqRemovedIds });
+      alert('Document list updated.', 'success', 'Saved');
       setShowAddReqModal(false);
       setReqPredefinedSelected([]);
+      setReqRemovedIds([]);
       setReqCustomInput('');
       setReqCustomList([]);
       fetchEmployeeDetail(selectedEmpId, true);
       fetchEmployeesList(true);
     } catch (err) {
-      alert(err.message || 'Failed to add requirements', 'error', 'Error');
+      alert(err.message || 'Failed to save the document list', 'error', 'Error');
     } finally {
       setSavingReqs(false);
     }
@@ -305,7 +313,12 @@ export default function EmployeeDocuments({ user, isActive = true }) {
     }
 
     const docs = empDetail.documents || [];
-    const existingDocNamesLower = new Set(docs.map(d => (d.documentName || '').trim().toLowerCase()));
+    const docsByName = new Map(docs.map(d => [(d.documentName || '').trim().toLowerCase(), d]));
+    // Standard documents, then any others the admin assigned to this employee
+    const assignableNames = [
+      ...PREDEFINED_DOCUMENTS,
+      ...docs.filter(d => d.isRequired && !PREDEFINED_DOCUMENTS.some(n => n.toLowerCase() === d.documentName.trim().toLowerCase())).map(d => d.documentName)
+    ];
 
     const renderAdminDocRow = (doc) => {
       const isUploaded = doc.status !== 'Not Uploaded' && Boolean(doc.fileName || doc.hasFile);
@@ -579,9 +592,9 @@ export default function EmployeeDocuments({ user, isActive = true }) {
                 <button
                   type="button"
                   className="doc-btn-primary"
-                  onClick={() => { setShowAddReqModal(true); setReqPredefinedSelected([]); setReqCustomInput(''); setReqCustomList([]); }}
+                  onClick={() => { setShowAddReqModal(true); setReqPredefinedSelected([]); setReqRemovedIds([]); setReqCustomInput(''); setReqCustomList([]); }}
                 >
-                  + Add Required Document
+                  Manage Documents
                 </button>
               </div>
             </div>
@@ -609,7 +622,7 @@ export default function EmployeeDocuments({ user, isActive = true }) {
                     {docs.length === 0 ? (
                       <tr>
                         <td colSpan="5" style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
-                          No documents assigned or uploaded yet. Click "+ Add Required Document" to assign requirements.
+                          No documents assigned or uploaded yet. Click "Manage Documents" to assign some.
                         </td>
                       </tr>
                     ) : (
@@ -628,36 +641,36 @@ export default function EmployeeDocuments({ user, isActive = true }) {
             <div className="doc-modal-card" onClick={e => e.stopPropagation()}>
               <div className="doc-modal-header">
                 <div>
-                  <h3>Add Required Documents</h3>
-                  <p>Assign predefined or custom document requirements to {empDetail.employee?.fullName}</p>
+                  <h3>Manage Required Documents</h3>
+                  <p>Tick the documents {empDetail.employee?.fullName} needs to submit. Documents with an uploaded file are locked.</p>
                 </div>
                 <button type="button" className="doc-modal-close" onClick={() => !savingReqs && setShowAddReqModal(false)}>✕</button>
               </div>
               <form onSubmit={handleSaveRequirements}>
                 <div className="doc-modal-body">
                   <div className="doc-form-field">
-                    <label>Predefined Documents</label>
+                    <label>Documents</label>
                     <div className="doc-checklist-grid">
-                      {PREDEFINED_DOCUMENTS.map(name => {
-                        const alreadyAssigned = existingDocNamesLower.has(name.toLowerCase());
-                        const isSelected = reqPredefinedSelected.includes(name);
+                      {assignableNames.map(name => {
+                        const assignedDoc = docsByName.get(name.trim().toLowerCase());
+                        const isLocked = Boolean(assignedDoc) && assignedDoc.status !== 'Not Uploaded';
+                        const isSelected = assignedDoc ? !reqRemovedIds.includes(assignedDoc.id) : reqPredefinedSelected.includes(name);
+                        const toggle = (list, item) => list.includes(item) ? list.filter(i => i !== item) : [...list, item];
                         return (
                           <label
                             key={name}
-                            className={`doc-check-chip ${isSelected ? 'selected' : ''} ${alreadyAssigned ? 'disabled' : ''}`}
+                            className={`doc-check-chip ${isSelected ? 'selected' : ''} ${isLocked ? 'disabled' : ''}`}
                           >
                             <input
                               type="checkbox"
-                              disabled={alreadyAssigned}
-                              checked={alreadyAssigned || isSelected}
+                              disabled={isLocked}
+                              checked={isSelected}
                               onChange={() => {
-                                if (alreadyAssigned) return;
-                                setReqPredefinedSelected(prev =>
-                                  prev.includes(name) ? prev.filter(i => i !== name) : [...prev, name]
-                                );
+                                if (assignedDoc) setReqRemovedIds(prev => toggle(prev, assignedDoc.id));
+                                else setReqPredefinedSelected(prev => toggle(prev, name));
                               }}
                             />
-                            <span>{name}{isOptionalDocument(name, empDetail.employee?.role) ? ' (Optional)' : ''}{alreadyAssigned ? ' (Assigned)' : ''}</span>
+                            <span>{name}{isOptionalDocument(name, empDetail.employee?.role) ? ' (Optional)' : ''}{isLocked ? ' (Uploaded)' : ''}</span>
                           </label>
                         );
                       })}
@@ -707,7 +720,7 @@ export default function EmployeeDocuments({ user, isActive = true }) {
                     Cancel
                   </button>
                   <button type="submit" className="doc-btn-primary" disabled={savingReqs}>
-                    {savingReqs ? 'Saving...' : 'Save Requirements'}
+                    {savingReqs ? 'Saving...' : 'Save Changes'}
                   </button>
                 </div>
               </form>

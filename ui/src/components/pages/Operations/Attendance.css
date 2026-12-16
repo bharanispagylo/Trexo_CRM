@@ -2880,6 +2880,14 @@
   width: 260px;
 }
 
+.att-ind-field.att-ind-short {
+  width: 140px;
+}
+
+.att-ind-field.att-ind-short select {
+  padding-right: 2.25rem;
+}
+
 .att-ind-label {
   display: block;
   margin-bottom: 0.4rem;
@@ -3020,6 +3028,11 @@
 
   .att-ind-employee {
     width: calc(100% - 104px);
+  }
+
+  .att-ind-field.att-ind-short {
+    width: auto;
+    flex: 1 1 40%;
   }
 
   .att-ind-arrows {

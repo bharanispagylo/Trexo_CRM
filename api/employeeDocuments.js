@@ -25,6 +25,10 @@ const OPTIONAL_DOCUMENTS_BY_ROLE = {
 // No longer asked for. Slots assigned earlier are hidden, unless a file was uploaded.
 const RETIRED_DOCUMENTS = new Set(['passport']);
 
+// Status of a slot the admin took off one employee's list. The row is kept, because a missing
+// standard document would be assigned again the next time the server starts.
+const REMOVED_STATUS = 'Removed';
+
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const ALLOWED_FILE_TYPES = {
@@ -112,6 +116,7 @@ function validateUploadedFile(file) {
 function toVisibleDocuments(docs = [], role = '') {
   const optionalForRole = OPTIONAL_DOCUMENTS_BY_ROLE[String(role || '').trim().toLowerCase()];
   return docs
+    .filter(d => d.status !== REMOVED_STATUS)
     .filter(d => d.isCustom || d.status !== 'Not Uploaded' || !RETIRED_DOCUMENTS.has(d.documentName.trim().toLowerCase()))
     .map(d => {
       const name = d.documentName.trim().toLowerCase();
@@ -343,14 +348,22 @@ async function addRequiredDocumentsForEmployee(prisma, employeeId, rawList, crea
 
   const existing = await prisma.employeeDocument.findMany({
     where: { employeeId },
-    select: { documentName: true, isCustom: true, status: true }
+    select: { id: true, documentName: true, isCustom: true, status: true }
   });
+  const removedIds = new Map(existing
+    .filter(d => d.status === REMOVED_STATUS)
+    .map(d => [d.documentName.trim().toLowerCase(), d.id]));
   const existingNames = new Set(toVisibleDocuments(existing).map(d => d.documentName.trim().toLowerCase()));
 
   const created = [];
   for (const item of items) {
     if (existingNames.has(item.documentName.toLowerCase())) continue;
     existingNames.add(item.documentName.toLowerCase());
+    const removedId = removedIds.get(item.documentName.toLowerCase());
+    if (removedId) {
+      created.push(await prisma.employeeDocument.update({ where: { id: removedId }, data: { status: 'Not Uploaded' } }));
+      continue;
+    }
     const doc = await prisma.employeeDocument.create({
       data: {
         employeeId,
@@ -623,7 +636,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
     }
   });
 
-  // 5. Admin: Add new required document(s) to an existing employee
+  // 5. Admin: Add required document(s) to, or remove them from (removeDocumentIds), an existing employee
   app.post('/api/employee-documents/employees/:employeeId/requirements', requireAuth, requireAdmin, async (req, res) => {
     try {
       await ensureEmployeeDocumentSchema(prisma);
@@ -638,7 +651,8 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         : (req.body.documentName ? [{ documentName: req.body.documentName, isCustom: req.body.isCustom }] : []);
 
       const normalized = normalizeRequiredDocsPayload(listInput);
-      if (normalized.length === 0) {
+      const removeIds = Array.isArray(req.body.removeDocumentIds) ? [...new Set(req.body.removeDocumentIds.map(String))] : [];
+      if (normalized.length === 0 && removeIds.length === 0) {
         return res.status(400).json({ error: 'At least one document name is required.' });
       }
 
@@ -649,10 +663,28 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
       const existingLower = new Set(toVisibleDocuments(existing).map(e => e.documentName.trim().toLowerCase()));
       const duplicates = normalized.filter(i => existingLower.has(i.documentName.toLowerCase()));
 
-      if (duplicates.length === normalized.length) {
+      if (normalized.length > 0 && duplicates.length === normalized.length) {
         return res.status(409).json({
           error: `"${duplicates[0].documentName}" is already assigned to this employee.`
         });
+      }
+
+      if (removeIds.length > 0) {
+        // All or nothing, and never a document that has a file
+        const allRemoved = await prisma.$transaction(async (tx) => {
+          const { count } = await tx.employeeDocument.updateMany({
+            where: { id: { in: removeIds }, employeeId, isRequired: true, status: 'Not Uploaded' },
+            data: { status: REMOVED_STATUS }
+          });
+          if (count !== removeIds.length) throw new Error('REMOVE_BLOCKED');
+          return true;
+        }).catch(err => {
+          if (err.message === 'REMOVE_BLOCKED') return false;
+          throw err;
+        });
+        if (!allRemoved) {
+          return res.status(409).json({ error: 'A document that already has an uploaded file cannot be removed. Nothing was changed.' });
+        }
       }
 
       const created = await addRequiredDocumentsForEmployee(prisma, employeeId, normalized, req.authUser.id);
@@ -664,7 +696,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
       });
     } catch (error) {
       console.error('POST /api/employee-documents/employees/:employeeId/requirements error:', error);
-      res.status(500).json({ error: 'Failed to add required document.', details: error.message });
+      res.status(500).json({ error: 'Failed to update the required documents.', details: error.message });
     }
   });
 
@@ -753,7 +785,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
       await ensureEmployeeDocumentSchema(prisma);
       const { docId } = req.params;
       const doc = await prisma.employeeDocument.findUnique({ where: { id: docId } });
-      if (!doc) {
+      if (!doc || doc.status === REMOVED_STATUS) {
         return res.status(404).json({ error: 'Document requirement not found.' });
       }
 

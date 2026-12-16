@@ -24,14 +24,14 @@ const MONTH_NAMES = [
 
 const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export default function Calendar({ user, isActive = true, onNavigateToTask }) {
+export default function Calendar({ user, isActive = true }) {
   const today = new Date();
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   const [currentMonth, setCurrentMonth] = useState(today.getMonth()); // 0-11
-  const [viewMode, setViewMode] = useState('month'); // 'month' | 'list' | 'policy'
+  const [viewMode, setViewMode] = useState('list'); // 'list' | 'month'
 
-  // Selected date for day details drawer
-  const [selectedDateKey, setSelectedDateKey] = useState(toDateKey(today.getFullYear(), today.getMonth(), today.getDate()));
+  // Date outlined on the calendar after it is opened from the list
+  const [selectedDateKey, setSelectedDateKey] = useState(null);
 
   // Company holidays from backend (managed by HR / Admin)
   const [customHolidays, setCustomHolidays] = useState([]);
@@ -175,29 +175,6 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
     return days;
   }, [currentYear, currentMonth, customHolidays, tasksByDate]);
 
-  // Selected Day Details
-  const selectedDayInfo = useMemo(() => {
-    if (!selectedDateKey) return null;
-    const parts = selectedDateKey.split('-');
-    const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-    const holiday = getHolidayForDate(selectedDateKey, customHolidays);
-    const weekend = isWeeklyOff(d);
-    const isWorkingOverride = !!(holiday && holiday.isWorkingDay);
-    const isDeclaredHoliday = !!(holiday && !isWorkingOverride && holiday.isLeave !== false);
-    const dayTasks = tasksByDate.get(selectedDateKey) || [];
-
-    return {
-      date: d,
-      dateKey: selectedDateKey,
-      formattedDate: d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
-      holiday,
-      isDeclaredHoliday,
-      isWorkingOverride,
-      isWeekend: weekend,
-      tasks: dayTasks
-    };
-  }, [selectedDateKey, customHolidays, tasksByDate]);
-
   // ── NAVIGATION HANDLERS ──
   const handlePrevMonth = () => {
     if (currentMonth === 0) {
@@ -221,7 +198,7 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
     const now = new Date();
     setCurrentYear(now.getFullYear());
     setCurrentMonth(now.getMonth());
-    setSelectedDateKey(toDateKey(now.getFullYear(), now.getMonth(), now.getDate()));
+    setSelectedDateKey(null);
   };
 
   // 2024 up to five years ahead, plus the year on screen if the month arrows went further
@@ -301,40 +278,6 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
     }
   };
 
-  // ── CHANGE WEEK OFF TO WORKING DAY & REVERT (HR / ADMIN) ──
-  const handleMarkAsWorkingDay = async (dateKey) => {
-    if (!dateKey || isSaving) return;
-    setIsSaving(true);
-    try {
-      await api.post('/holidays/override', {
-        date: dateKey,
-        name: 'Working Day',
-        category: 'Working Day',
-        isWorkingDay: true
-      });
-      alert('Week off changed to Working Day.', 'success');
-      fetchCalendarData();
-    } catch (err) {
-      alert('Failed to mark as working day: ' + err.message, 'error');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleRevertWorkingDay = async (holidayRecord) => {
-    if (!holidayRecord?.id || isSaving) return;
-    setIsSaving(true);
-    try {
-      await api.delete(`/holidays/${holidayRecord.id}`);
-      alert('Changed back to Week Off.', 'info');
-      fetchCalendarData();
-    } catch (err) {
-      alert('Failed to revert to week off: ' + err.message, 'error');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   // ── EXPORT HOLIDAYS TO EXCEL (.xlsx) ──
   const handleExportHolidaysCSV = () => {
     const list = yearHolidays;
@@ -357,17 +300,6 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
     });
 
     exportToXlsx(`Company_Holidays_${currentYear}.xlsx`, `${currentYear} Holidays`, headers, rows);
-  };
-
-  // Helper for category badge styling
-  const getCategoryClass = (cat) => {
-    if (!cat) return 'cat-general';
-    const c = cat.toLowerCase();
-    if (c.includes('national')) return 'cat-national';
-    if (c.includes('tamil')) return 'cat-tamil';
-    if (c.includes('religious') || c.includes('festival')) return 'cat-festival';
-    if (c.includes('company')) return 'cat-company';
-    return 'cat-general';
   };
 
   const isCalendarSubPageOpen = !!(showAddModal || deleteTargetHoliday);
@@ -516,19 +448,6 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
           <button
             type="button"
             role="tab"
-            aria-selected={viewMode === 'month'}
-            className={`calendar-tab-btn ${viewMode === 'month' ? 'active' : ''}`}
-            onClick={() => setViewMode('month')}
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-              <path d="M3 9h18M9 21V9"></path>
-            </svg>
-            Month View
-          </button>
-          <button
-            type="button"
-            role="tab"
             aria-selected={viewMode === 'list'}
             className={`calendar-tab-btn ${viewMode === 'list' ? 'active' : ''}`}
             onClick={() => setViewMode('list')}
@@ -541,7 +460,20 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
               <line x1="3" y1="12" x2="3.01" y2="12"></line>
               <line x1="3" y1="18" x2="3.01" y2="18"></line>
             </svg>
-            Holidays ({yearHolidays.length})
+            List View
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'month'}
+            className={`calendar-tab-btn ${viewMode === 'month' ? 'active' : ''}`}
+            onClick={() => setViewMode('month')}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+              <path d="M3 9h18M9 21V9"></path>
+            </svg>
+            Calendar View
           </button>
         </div>
         {canManageHolidays && viewMode === 'list' && (
@@ -632,7 +564,6 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
                 return (
                   <div
                     key={index}
-                    onClick={() => setSelectedDateKey(dayObj.dateKey)}
                     className={`cal-day-cell 
                       ${!dayObj.isCurrentMonth ? 'other-month' : ''} 
                       ${effectiveWeekend ? 'weekend-day' : ''} 
@@ -653,7 +584,7 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
                       {/* HOLIDAY BADGE */}
                       {hasHoliday && (
                         <div
-                          className={`cal-holiday-chip ${getCategoryClass(dayObj.holiday.category)}`}
+                          className="cal-holiday-chip"
                           title={`${dayObj.holiday.name} (${dayObj.holiday.category || 'Company Holiday'})`}
                         >
                           <span className="chip-icon">{dayObj.holiday.icon || '🎉'}</span>
@@ -670,7 +601,7 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
 
                       {/* TASK DEADLINE PILL */}
                       {dayObj.tasks.length > 0 && (
-                        <div className="cal-task-chip" title={`${dayObj.tasks.length} task(s) due today`}>
+                        <div className="cal-task-chip" title={dayObj.tasks.map(t => t.title).join('\n')}>
                           <span className="chip-task-dot"></span>
                           <span className="chip-text">{dayObj.tasks.length} Task{dayObj.tasks.length > 1 ? 's' : ''} Due</span>
                         </div>
@@ -688,165 +619,10 @@ export default function Calendar({ user, isActive = true, onNavigateToTask }) {
                 <span>Company Holiday</span>
               </div>
               <div className="legend-item">
-                <span className="legend-color-box leg-festival"></span>
-                <span>Festival Holiday</span>
-              </div>
-              <div className="legend-item">
                 <span className="legend-color-box leg-weekend"></span>
                 <span>Weekly Off (Sunday)</span>
               </div>
-              <div className="legend-item">
-                <span className="legend-color-box leg-task"></span>
-                <span>Task Deadline</span>
-              </div>
             </div>
-          </div>
-
-          {/* RIGHT: DAY DETAILS INSPECTOR DRAWER */}
-          <div className="calendar-day-drawer">
-            {selectedDayInfo ? (
-              <div className="day-inspector-content">
-                <div className="day-inspector-header">
-                  <div className="inspector-date-display">
-                    <span className="insp-day-num">{selectedDayInfo.date.getDate()}</span>
-                    <div>
-                      <div className="insp-month-year">
-                        {MONTH_NAMES[selectedDayInfo.date.getMonth()]} {selectedDayInfo.date.getFullYear()}
-                      </div>
-                      <div className="insp-weekday">
-                        {selectedDayInfo.date.toLocaleDateString('en-US', { weekday: 'long' })}
-                      </div>
-                    </div>
-                  </div>
-                  {toDateKey(today.getFullYear(), today.getMonth(), today.getDate()) === selectedDayInfo.dateKey && (
-                    <span className="inspector-today-pill">Today</span>
-                  )}
-                </div>
-
-                {/* DAY STATUS CARD */}
-                <div className="inspector-status-box">
-                  {selectedDayInfo.isDeclaredHoliday ? (
-                    <div className="holiday-info-card">
-                      <div className="holiday-card-top">
-                        <span className="holiday-large-icon">{selectedDayInfo.holiday.icon || '🎉'}</span>
-                        <div>
-                          <h4 className="holiday-name">{selectedDayInfo.holiday.name}</h4>
-                          <span className={`holiday-category-badge ${getCategoryClass(selectedDayInfo.holiday.category)}`}>
-                            {selectedDayInfo.holiday.category || 'Company Holiday'}
-                          </span>
-                        </div>
-                      </div>
-                      <p className="holiday-desc">
-                        {selectedDayInfo.holiday.description || 'Declared company holiday.'}
-                      </p>
-
-                      {canManageHolidays && selectedDayInfo.holiday.id && (
-                        <div className="inspector-hol-actions">
-                          <button
-                            type="button"
-                            className="btn-edit-hol"
-                            onClick={() => openEditHolidayModal(selectedDayInfo.holiday)}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-delete-custom-hol"
-                            onClick={() => handleDeleteHoliday(selectedDayInfo.holiday.id, selectedDayInfo.holiday.name)}
-                          >
-                            Delete Holiday
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ) : selectedDayInfo.isWorkingOverride && selectedDayInfo.isWeekend ? (
-                    <div className="working-day-card override-active">
-                      <div>
-                        <h4>Working Day</h4>
-                        <p>Office hours: <span style={{ whiteSpace: 'nowrap' }}>9:00 AM – 6:00 PM</span> • Weekly off changed to working day.</p>
-                      </div>
-                    </div>
-                  ) : selectedDayInfo.isWeekend ? (
-                    <div className="weekend-info-card">
-                      <div>
-                        <h4>Company Weekly Off</h4>
-                        <p>Sunday is a non-working day.</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="working-day-card">
-                      <div>
-                        <h4>Regular Working Day</h4>
-                        <p>Office hours: <span style={{ whiteSpace: 'nowrap' }}>9:00 AM – 6:00 PM</span></p>
-                      </div>
-                    </div>
-                  )}
-
-                  {canManageHolidays && !selectedDayInfo.isDeclaredHoliday && (
-                    <div className="inspector-day-actions">
-                      {selectedDayInfo.isWorkingOverride && selectedDayInfo.isWeekend && (
-                        <button
-                          type="button"
-                          className="btn-revert-weekoff"
-                          disabled={isSaving}
-                          onClick={() => handleRevertWorkingDay(selectedDayInfo.holiday)}
-                        >
-                          Change Back to Week Off
-                        </button>
-                      )}
-                      {!selectedDayInfo.isWorkingOverride && selectedDayInfo.isWeekend && (
-                        <button
-                          type="button"
-                          className="btn-mark-working-day"
-                          disabled={isSaving}
-                          onClick={() => handleMarkAsWorkingDay(selectedDayInfo.dateKey)}
-                        >
-                          Change to Working Day
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn-add-date-holiday"
-                        onClick={() => openAddHolidayModal(selectedDayInfo.dateKey)}
-                      >
-                        + Declare Holiday on This Date
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* TASKS DUE ON THIS DAY */}
-                <div className="inspector-tasks-section">
-                  <div className="inspector-section-header">
-                    <h4>Tasks Due on this Day ({selectedDayInfo.tasks.length})</h4>
-                  </div>
-
-                  {selectedDayInfo.tasks.length === 0 ? (
-                    <div className="no-tasks-state">
-                      No task deadlines scheduled for this date.
-                    </div>
-                  ) : (
-                    <div className="tasks-mini-list">
-                      {selectedDayInfo.tasks.map(t => (
-                        <div
-                          key={t.id}
-                          className="task-mini-item"
-                          onClick={() => onNavigateToTask && onNavigateToTask(t)}
-                        >
-                          <div className="task-mini-title">{t.title}</div>
-                          <div className="task-mini-meta">
-                            <span className={`task-status-tag status-${(t.status || 'todo').toLowerCase().replace(/\s+/g, '-')}`}>
-                              {t.status}
-                            </span>
-                            {t.projectName && <span className="task-proj-tag">{t.projectName}</span>}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : null}
           </div>
         </div>
       )}

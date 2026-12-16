@@ -1,5 +1,15 @@
 import React, { useRef, useState } from 'react';
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const FIRST_YEAR = 2024;
+const YEARS_AHEAD = 2;
+
+// First and last day of a month (0-11) as YYYY-MM-DD
+const getMonthRange = (year, month) => {
+  const prefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+  return { fromDate: `${prefix}-01`, toDate: `${prefix}-${new Date(year, month + 1, 0).getDate()}` };
+};
+
 const openPicker = (inputRef) => {
   const input = inputRef.current;
   if (!input) return;
@@ -26,11 +36,23 @@ function DateField({ label, value, onChange }) {
 }
 
 /**
- * Employee + date range search for the admin Attendance page.
- * employees: [{ value, label }]; search: the last applied { employeeId, fromDate, toDate }.
+ * Employee + period search for the admin Attendance page. The period is a whole month or custom dates.
+ * employees: [{ value, label }]; search: the last applied { employeeId, period, fromDate, toDate }.
  */
 export default function AttendanceIndividualSearch({ employees, search, onSearch }) {
   const [draft, setDraft] = useState(search);
+  const today = new Date();
+  const [year, month] = (draft.fromDate || `${today.getFullYear()}-${today.getMonth() + 1}`).split('-').map(Number);
+  const lastYear = Math.max(today.getFullYear() + YEARS_AHEAD, year);
+  const firstYear = Math.min(FIRST_YEAR, year);
+
+  const setMonth = (nextYear, nextMonth) => setDraft({ ...draft, period: 'month', ...getMonthRange(nextYear, nextMonth) });
+
+  const changePeriod = (next) => {
+    if (next === 'month') setMonth(year, month - 1); // Back to the whole month the custom range started in
+    else setDraft({ ...draft, period: next });
+  };
+
   const index = employees.findIndex(e => e.value === draft.employeeId);
 
   // The arrows step through the employee list and show that employee straight away
@@ -69,8 +91,41 @@ export default function AttendanceIndividualSearch({ employees, search, onSearch
         </button>
       </div>
 
-      <DateField label="From Date" value={draft.fromDate} onChange={fromDate => setDraft({ ...draft, fromDate })} />
-      <DateField label="To Date" value={draft.toDate} onChange={toDate => setDraft({ ...draft, toDate })} />
+      <div className="att-ind-field att-ind-short">
+        <label>
+          <span className="att-ind-label">Period</span>
+          <select value={draft.period} onChange={e => changePeriod(e.target.value)}>
+            <option value="month">Month</option>
+            <option value="custom">Custom</option>
+          </select>
+        </label>
+      </div>
+
+      {draft.period === 'month' ? (
+        <>
+          <div className="att-ind-field att-ind-short">
+            <label>
+              <span className="att-ind-label">Month</span>
+              <select value={month - 1} onChange={e => setMonth(year, Number(e.target.value))}>
+                {MONTHS.map((name, i) => <option key={name} value={i}>{name}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="att-ind-field att-ind-short">
+            <label>
+              <span className="att-ind-label">Year</span>
+              <select value={year} onChange={e => setMonth(Number(e.target.value), month - 1)}>
+                {Array.from({ length: lastYear - firstYear + 1 }, (_, i) => firstYear + i).map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </label>
+          </div>
+        </>
+      ) : (
+        <>
+          <DateField label="From Date" value={draft.fromDate} onChange={fromDate => setDraft({ ...draft, fromDate })} />
+          <DateField label="To Date" value={draft.toDate} onChange={toDate => setDraft({ ...draft, toDate })} />
+        </>
+      )}
 
       <button type="submit" className="att-ind-round-btn att-ind-search-btn" aria-label="Search">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M20 20l-4.8-4.8"></path></svg>

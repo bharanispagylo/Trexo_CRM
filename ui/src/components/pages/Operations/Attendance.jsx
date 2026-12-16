@@ -615,6 +615,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     const now = new Date();
     return {
       employeeId: '',
+      period: 'month',
       fromDate: toDateKey(new Date(now.getFullYear(), now.getMonth(), 1)),
       toDate: toDateKey(new Date(now.getFullYear(), now.getMonth() + 1, 0))
     };
@@ -1322,7 +1323,9 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     });
 
     const rows = [];
-    const end = new Date(`${individualSearch.toDate}T00:00:00`);
+    // A month is listed up to today; custom dates are listed exactly as chosen
+    const { period, toDate } = individualSearch;
+    const end = new Date(`${period === 'month' && toDate > todayKey ? todayKey : toDate}T00:00:00`);
     for (let d = new Date(`${individualSearch.fromDate}T00:00:00`); d <= end; d.setDate(d.getDate() + 1)) {
       const dateKey = toDateKey(d);
       const records = recordsByDate.get(dateKey) || [null];
@@ -1346,7 +1349,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
       });
     }
     return rows;
-  }, [individualEmployee, individualSearch.fromDate, individualSearch.toDate, attendance, allHolidays, leaves, todayKey]);
+  }, [individualEmployee, individualSearch, attendance, allHolidays, leaves, todayKey]);
 
   // Same rules as the weekly and monthly cards, over the searched date range
   const individualSummary = useMemo(() => {
@@ -2124,7 +2127,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
           <div className="att-ind-card">
             <AttendanceIndividualSearch employees={individualEmployees} search={individualSearch} onSearch={handleIndividualSearch} />
             {!individualEmployee && (
-              <p className="att-ind-empty">Select an employee and date range, then press search.</p>
+              <p className="att-ind-empty">Select an employee and period, then press search.</p>
             )}
           </div>
 
@@ -2143,7 +2146,13 @@ export default function Attendance({ user, isActive = true, navRequest }) {
             </div>
           </div>
 
-          {individualEmployee && (
+          {individualEmployee && individualRows.length === 0 && (
+            <div className="att-ind-card">
+              <p className="att-ind-empty" style={{ borderTop: 0 }}>This month has not started yet.</p>
+            </div>
+          )}
+
+          {individualEmployee && individualRows.length > 0 && (
             <div className="att-ind-card">
               <div className="att-ind-results-header">
                 <span className="badge-pill">{individualRows.length} Records</span>
