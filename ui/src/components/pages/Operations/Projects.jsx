@@ -700,7 +700,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
 
   useAutoRefresh(() => {
     fetchData(true, true);
-  }, isActive, ['/projects', '/tasks', '/task-lists', '/project-queries', '/users', '/clients', '/estimations']);
+  }, isActive, ['/projects', '/tasks', '/task-lists', '/project-queries', '/users', '/clients', '/estimations', '/wishlists']);
 
   const toggleProjExpand = (projId) => {
     setExpandedProj(prev => ({

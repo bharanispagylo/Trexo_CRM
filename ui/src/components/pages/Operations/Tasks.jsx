@@ -5050,7 +5050,7 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
     }
   }, [subTab, fetchAllTasksPageData]);
 
-  useAutoRefresh(fetchAllTasksPageData, isActive, ['/tasks', '/projects', '/task-lists', '/users', '/worklogs', '/estimations']);
+  useAutoRefresh(fetchAllTasksPageData, isActive, ['/tasks', '/projects', '/task-lists', '/users', '/worklogs', '/estimations', '/wishlists']);
 
   useEffect(() => {
     const handleTaskUpdated = (e) => {

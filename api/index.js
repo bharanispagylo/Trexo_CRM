@@ -325,6 +325,44 @@ if (!process.env.VERCEL) {
     }
 
     try {
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "wishlists" (
+          "id" TEXT NOT NULL,
+          "list_id" TEXT NOT NULL,
+          "description" TEXT NOT NULL,
+          "project_id" TEXT,
+          "project" TEXT,
+          "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+          "created_by" TEXT,
+          "creator_id" TEXT,
+          "status" TEXT DEFAULT 'Open',
+          "taken_by" TEXT,
+          "taken_by_id" TEXT,
+          "task_id" TEXT,
+          "sort_order" INTEGER DEFAULT 0,
+          CONSTRAINT "wishlists_pkey" PRIMARY KEY ("id")
+        );
+      `);
+      await prisma.$executeRawUnsafe('ALTER TABLE wishlists ADD COLUMN IF NOT EXISTS "task_id" TEXT;');
+      await prisma.$executeRawUnsafe('ALTER TABLE wishlists ADD COLUMN IF NOT EXISTS "sort_order" INTEGER DEFAULT 0;');
+      await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_wishlists_list_id" ON "wishlists"("list_id");');
+      await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_wishlists_project_id" ON "wishlists"("project_id");');
+      await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_wishlists_status" ON "wishlists"("status");');
+      await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_wishlists_sort_order" ON "wishlists"("sort_order");');
+      await prisma.$executeRawUnsafe(`
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'wishlists_project_id_fkey') THEN
+            ALTER TABLE "wishlists" ADD CONSTRAINT "wishlists_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE SET NULL ON UPDATE NO ACTION;
+          END IF;
+        END $$;
+      `);
+      console.log('[Self-Healing] Wishlists table verified/created successfully.');
+    } catch (e) {
+      console.warn('[Self-Healing] Wishlists table verification warning:', e.message);
+    }
+
+    try {
       await prisma.task.deleteMany({ where: { clientId: '' } });
       await prisma.project.deleteMany({ where: { clientId: '' } });
       await prisma.estimation.deleteMany({ where: { clientId: '' } });
@@ -1071,10 +1109,12 @@ app.post('/api/users/:id/reassign-tasks', async (req, res) => {
     for (const task of userTasks) {
       const assigneeList = task.assignees.split(',').map(a => a.trim());
       const updated = assigneeList.map(a => a === oldUserId ? newUserId : a);
+      const updatedAssigneesStr = updated.join(',');
       await prisma.task.update({
         where: { id: task.id },
-        data: { assignees: updated.join(',') }
+        data: { assignees: updatedAssigneesStr }
       });
+      await syncWishlistFromTask({ ...task, assignees: updatedAssigneesStr }, task, { syncAssignees: true });
       updatedCount++;
     }
 
@@ -2342,6 +2382,12 @@ app.put('/api/tasks/:id', async (req, res) => {
       include: { projectRef: { select: { name: true } } }
     });
 
+    // Sync status and assignee updates back to any linked wishlist item
+    await syncWishlistFromTask(task, existingTask, {
+      syncStatus: taskData.status !== undefined,
+      syncAssignees: taskData.assignees !== undefined
+    });
+
     // Check if status changed to "Delivered" and the updater is one of the assignees
     const newStatus = taskData.status;
     const oldStatus = existingTask.status;
@@ -3106,6 +3152,459 @@ app.post('/api/estimations/:id/convert', async (req, res) => {
     res.json({ task, estimation: updatedEst });
   } catch (error) {
     console.error('Convert estimation error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 9c. Wishlists
+const normalizeWishlistId = (listId) => {
+  if (!listId) return listId;
+  const match = String(listId).trim().match(/^WL-0*(\d+)$/i);
+  return match ? `WL-${parseInt(match[1], 10)}` : listId;
+};
+
+const formatWishlistRecord = (item) => ({
+  ...item,
+  listId: normalizeWishlistId(item.listId),
+  project: item.projectRef?.name || item.project || null,
+});
+
+const getNextWishlistId = async () => {
+  const existing = await prisma.wishlist.findMany({
+    where: { listId: { startsWith: 'WL-' } },
+    select: { listId: true }
+  });
+  let maxNum = 0;
+  for (const row of existing) {
+    const match = (row.listId || '').match(/^WL-(\d+)$/i);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `WL-${maxNum + 1}`;
+};
+
+async function syncWishlistFromTask(task, existingTask, { syncStatus = false, syncAssignees = false } = {}) {
+  if (!task?.id) return;
+  try {
+    const wishlistUpdate = {};
+
+    if (syncStatus && task.status && task.status !== existingTask?.status) {
+      wishlistUpdate.status = task.status;
+    }
+
+    if (syncAssignees && task.assignees !== existingTask?.assignees) {
+      const tokens = String(task.assignees || '')
+        .split(',')
+        .map(t => t.trim())
+        .filter(Boolean);
+
+      if (tokens.length === 0) {
+        wishlistUpdate.takenBy = null;
+        wishlistUpdate.takenById = null;
+      } else {
+        const resolved = await Promise.all(tokens.map(t => resolveWishlistUser(t)));
+        const names = resolved.map(r => r.name).filter(Boolean);
+        const ids = resolved.map(r => r.id).filter(Boolean);
+        wishlistUpdate.takenBy = names.length > 0 ? names.join(', ') : null;
+        wishlistUpdate.takenById = ids.length > 0 ? ids.join(', ') : null;
+      }
+    }
+
+    if (Object.keys(wishlistUpdate).length > 0) {
+      await prisma.wishlist.updateMany({
+        where: { taskId: task.id },
+        data: wishlistUpdate
+      });
+    }
+  } catch (err) {
+    console.error('[Wishlist Task Sync Error]', err.message);
+  }
+}
+
+const resolveWishlistUser = async (userIdOrName) => {
+  if (!userIdOrName) return { id: null, name: null };
+  const trimmed = String(userIdOrName).trim();
+  if (!trimmed) return { id: null, name: null };
+  const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(trimmed);
+  if (isUUID) {
+    const u = await prisma.user.findUnique({ where: { id: trimmed } });
+    if (u) {
+      const displayName = u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email;
+      return { id: u.id, name: displayName };
+    }
+    return { id: trimmed, name: null };
+  }
+  return { id: null, name: trimmed };
+};
+
+const isUserMemberOfProject = (proj, u) => {
+  if (!proj || !u) return false;
+  const memberTokens = (proj.members || '').split(',').map(m => m.trim().toLowerCase()).filter(Boolean);
+  if (memberTokens.length === 0) return false;
+  const uId = (u.id || '').toLowerCase();
+  const uFull = (u.fullName || '').toLowerCase();
+  const uFirstLast = `${(u.firstName || '').toLowerCase()} ${(u.lastName || '').toLowerCase()}`.trim();
+  const uEmail = (u.email || '').toLowerCase();
+  return (
+    (uId && memberTokens.includes(uId)) ||
+    (uFull && memberTokens.includes(uFull)) ||
+    (uFirstLast && memberTokens.includes(uFirstLast)) ||
+    (uEmail && memberTokens.includes(uEmail))
+  );
+};
+
+app.get('/api/wishlists', async (req, res) => {
+  try {
+    const { projectId, status, listId } = req.query;
+    const where = {};
+    if (projectId) where.projectId = projectId;
+    if (status) where.status = status;
+    if (listId) where.listId = listId;
+
+    const items = await prisma.wishlist.findMany({
+      where,
+      include: {
+        projectRef: { select: { id: true, name: true, members: true } }
+      },
+      orderBy: [
+        { sortOrder: 'asc' },
+        { createdAt: 'desc' },
+        { listId: 'desc' }
+      ]
+    });
+    res.json(items.map(formatWishlistRecord));
+  } catch (error) {
+    console.error('GET /api/wishlists error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/wishlists/:id', async (req, res) => {
+  try {
+    const item = await prisma.wishlist.findUnique({
+      where: { id: req.params.id },
+      include: { projectRef: { select: { id: true, name: true, members: true } } }
+    });
+    if (!item) return res.status(404).json({ error: 'Wishlist item not found' });
+    res.json(formatWishlistRecord(item));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/wishlists', async (req, res) => {
+  try {
+    const {
+      description,
+      projectId,
+      project,
+      createdBy,
+      created_by,
+      items
+    } = req.body;
+
+    const userIdFromHeader = req.headers['x-user-id'];
+    let finalCreatorId = userIdFromHeader || null;
+    let finalCreatedBy = (createdBy || created_by || '').trim() || null;
+
+    if (userIdFromHeader) {
+      const creatorUser = await prisma.user.findUnique({ where: { id: userIdFromHeader } });
+      if (creatorUser) {
+        finalCreatedBy = creatorUser.fullName || `${creatorUser.firstName || ''} ${creatorUser.lastName || ''}`.trim() || creatorUser.email;
+      }
+    }
+
+    let resolvedProjectId = projectId || null;
+    let resolvedProjectName = (project || '').trim() || null;
+    if (resolvedProjectId) {
+      const proj = await prisma.project.findUnique({ where: { id: resolvedProjectId }, select: { id: true, name: true } });
+      if (proj) {
+        resolvedProjectName = proj.name;
+      }
+    }
+
+    // list_id is always auto-generated on creation; taken_by is not part of create
+    const rawEntries = Array.isArray(items) && items.length > 0
+      ? items.map(entry => (typeof entry === 'string' ? { description: entry } : entry))
+      : [{ description }];
+
+    const cleanedEntries = rawEntries
+      .map(e => ({ description: (e.description || '').trim() }))
+      .filter(e => e.description.length > 0);
+
+    if (cleanedEntries.length === 0) {
+      return res.status(400).json({ error: 'Task content description is required' });
+    }
+
+    const [finalListId, minAgg] = await Promise.all([
+      getNextWishlistId(),
+      prisma.wishlist.aggregate({ _min: { sortOrder: true } })
+    ]);
+    const baseSortOrder = minAgg?._min?.sortOrder !== null && minAgg?._min?.sortOrder !== undefined
+      ? minAgg._min.sortOrder - cleanedEntries.length
+      : 0;
+
+    const preparedRows = cleanedEntries.map((entry, idx) => ({
+      listId: finalListId,
+      description: entry.description,
+      projectId: resolvedProjectId,
+      project: resolvedProjectName,
+      createdBy: finalCreatedBy,
+      creatorId: finalCreatorId,
+      status: 'Open',
+      takenBy: null,
+      takenById: null,
+      sortOrder: baseSortOrder + idx
+    }));
+
+    const created = await prisma.$transaction(
+      preparedRows.map(data =>
+        prisma.wishlist.create({
+          data,
+          include: { projectRef: { select: { id: true, name: true, members: true } } }
+        })
+      )
+    );
+
+    const formatted = created.map(formatWishlistRecord);
+    if (Array.isArray(items)) {
+      return res.json({ listId: finalListId, items: formatted });
+    }
+    res.json(formatted[0]);
+  } catch (error) {
+    console.error('POST /api/wishlists error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/wishlists/reorder', async (req, res) => {
+  try {
+    const { orderedIds } = req.body;
+    if (!Array.isArray(orderedIds)) {
+      return res.status(400).json({ error: 'orderedIds array is required' });
+    }
+    const cleanIds = orderedIds.map(id => String(id || '').trim()).filter(Boolean);
+    if (cleanIds.length === 0) {
+      return res.json({ success: true });
+    }
+
+    await prisma.$transaction(
+      cleanIds.map((id, idx) =>
+        prisma.wishlist.updateMany({
+          where: { id },
+          data: { sortOrder: idx }
+        })
+      )
+    );
+    res.json({ success: true });
+  } catch (error) {
+    console.error('PUT /api/wishlists/reorder error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/wishlists/:id', async (req, res) => {
+  try {
+    const existing = await prisma.wishlist.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'Wishlist item not found' });
+
+    const {
+      description,
+      projectId,
+      project
+    } = req.body;
+
+    const updateData = {};
+
+    if (description !== undefined) {
+      const trimmedDesc = String(description || '').trim();
+      if (!trimmedDesc) {
+        return res.status(400).json({ error: 'Description cannot be empty' });
+      }
+      updateData.description = trimmedDesc;
+    }
+
+    if (projectId !== undefined) {
+      if (projectId) {
+        const proj = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
+        updateData.projectId = projectId;
+        updateData.project = proj ? proj.name : (project || null);
+      } else {
+        updateData.projectId = null;
+        updateData.project = project ? String(project).trim() : null;
+      }
+    } else if (project !== undefined) {
+      updateData.project = project ? String(project).trim() : null;
+    }
+
+    const updated = await prisma.wishlist.update({
+      where: { id: req.params.id },
+      data: updateData,
+      include: { projectRef: { select: { id: true, name: true, members: true } } }
+    });
+
+    res.json(formatWishlistRecord(updated));
+  } catch (error) {
+    console.error('PUT /api/wishlists/:id error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/wishlists/:id/take', async (req, res) => {
+  try {
+    const existing = await prisma.wishlist.findUnique({
+      where: { id: req.params.id },
+      include: { projectRef: { select: { id: true, name: true, clientId: true } } }
+    });
+    if (!existing) return res.status(404).json({ error: 'Wishlist item not found' });
+    if (existing.takenById || existing.taskId) {
+      return res.status(400).json({ error: 'This wishlist item has already been taken' });
+    }
+
+    const takerUserId = req.headers['x-user-id'] || req.body?.userId;
+    if (!takerUserId) {
+      return res.status(400).json({ error: 'Current user is required to take a wishlist item' });
+    }
+    const takerUser = await prisma.user.findUnique({
+      where: { id: String(takerUserId).trim() },
+      select: { id: true, fullName: true, firstName: true, lastName: true, email: true }
+    });
+    if (!takerUser) {
+      return res.status(400).json({ error: 'Invalid user' });
+    }
+    const taker = {
+      id: takerUser.id,
+      name: takerUser.fullName || `${takerUser.firstName || ''} ${takerUser.lastName || ''}`.trim() || takerUser.email
+    };
+
+    const rawTaskListId = req.body?.taskListId ? String(req.body.taskListId).trim() : '';
+    if (!rawTaskListId) {
+      return res.status(400).json({ error: 'Task Group is required to take a wishlist item' });
+    }
+
+    let finalTaskListId = null;
+    let derivedProjectId = null;
+
+    if (rawTaskListId.startsWith('gen_')) {
+      derivedProjectId = rawTaskListId.slice(4) || null;
+      if (existing.projectId && derivedProjectId && derivedProjectId !== existing.projectId) {
+        return res.status(400).json({ error: 'Selected task group does not belong to the project' });
+      }
+      finalTaskListId = null;
+    } else {
+      const taskGroup = await prisma.taskList.findUnique({
+        where: { id: rawTaskListId },
+        select: { id: true, projectId: true }
+      });
+      if (!taskGroup) {
+        return res.status(404).json({ error: 'Selected task group not found' });
+      }
+      derivedProjectId = taskGroup.projectId || null;
+      finalTaskListId = taskGroup.id;
+    }
+
+    const finalProjectId = existing.projectId || req.body?.projectId || derivedProjectId || null;
+    if (finalProjectId && derivedProjectId && derivedProjectId !== finalProjectId) {
+      return res.status(400).json({ error: 'Selected task group does not belong to the project' });
+    }
+
+    let proj = null;
+    if (finalProjectId) {
+      proj = await prisma.project.findUnique({
+        where: { id: finalProjectId },
+        select: { id: true, name: true, clientId: true, members: true }
+      });
+      if (!proj) {
+        return res.status(404).json({ error: 'Selected project not found' });
+      }
+      if (!isUserMemberOfProject(proj, takerUser)) {
+        return res.status(403).json({ error: 'Only users who are members of this project can take this wishlist item' });
+      }
+    }
+
+    // Generate next sequential taskNo (matching POST /api/tasks)
+    const latestTasks = await prisma.task.findMany({
+      where: { taskNo: { not: null } },
+      select: { taskNo: true },
+      orderBy: { createdAt: 'desc' },
+      take: 50
+    });
+    let maxNo = 0;
+    for (const t of latestTasks) {
+      if (t.taskNo) {
+        const digits = parseInt(t.taskNo.replace(/\D/g, ''), 10);
+        if (!isNaN(digits) && digits > maxNo && digits < 50000) {
+          maxNo = digits;
+        }
+      }
+    }
+    if (maxNo === 0) {
+      const maxRecord = await prisma.$queryRaw`SELECT MAX(NULLIF(regexp_replace(task_no, '\D', '', 'g'), '')::int) as max_val FROM tasks WHERE task_no IS NOT NULL AND length(regexp_replace(task_no, '\D', '', 'g')) <= 6;`.catch(() => null);
+      maxNo = maxRecord?.[0]?.max_val || 0;
+    }
+    const nextTaskNo = `T${maxNo + 1}`;
+
+    const collapsedDesc = String(existing.description || '').replace(/\s+/g, ' ').trim();
+    let taskTitle = collapsedDesc;
+    if (taskTitle.length > 100) {
+      taskTitle = `${taskTitle.slice(0, 97)}...`;
+    } else if (taskTitle.length < 3) {
+      taskTitle = `Wishlist: ${taskTitle || existing.listId}`;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const createdTask = await tx.task.create({
+        data: {
+          taskNo: nextTaskNo,
+          title: taskTitle,
+          description: existing.description,
+          status: 'To Do',
+          priority: 'Medium',
+          taskType: 'Task',
+          projectId: finalProjectId,
+          clientId: proj?.clientId || null,
+          taskListId: finalTaskListId,
+          assignees: taker.id,
+          assignedDate: new Date(),
+          creatorId: taker.id,
+          createdBy: taker.name
+        }
+      });
+      const updatedWishlist = await tx.wishlist.update({
+        where: { id: existing.id },
+        data: {
+          projectId: finalProjectId,
+          project: proj ? proj.name : existing.project,
+          takenBy: taker.name,
+          takenById: taker.id,
+          status: 'Taken',
+          taskId: createdTask.id
+        },
+        include: { projectRef: { select: { id: true, name: true, members: true } } }
+      });
+      return { createdTask, updatedWishlist };
+    });
+
+    res.json({
+      wishlist: formatWishlistRecord(result.updatedWishlist),
+      task: result.createdTask
+    });
+  } catch (error) {
+    console.error('POST /api/wishlists/:id/take error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/wishlists/:id', async (req, res) => {
+  try {
+    await prisma.wishlist.delete({
+      where: { id: req.params.id }
+    });
+    res.json({ success: true });
+  } catch (error) {
+    console.error('DELETE /api/wishlists/:id error:', error);
     res.status(500).json({ error: error.message });
   }
 });

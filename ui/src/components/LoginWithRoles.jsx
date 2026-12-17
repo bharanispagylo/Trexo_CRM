@@ -738,7 +738,7 @@ function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, pri
     fetchMobileDashboardData();
   }, [fetchMobileDashboardData]);
 
-  useAutoRefresh(fetchMobileDashboardData, isActive, ['/tasks', '/projects', '/clients', '/users']);
+  useAutoRefresh(fetchMobileDashboardData, isActive, ['/tasks', '/projects', '/clients', '/users', '/wishlists']);
 
   const q = searchQuery.trim().toLowerCase();
 
@@ -1036,7 +1036,7 @@ function AdminDashboard({ user, onLogout, setActiveTab, handleTaskClick, isActiv
     fetchData();
   }, [fetchData]);
 
-  useAutoRefresh(fetchData, isActive, ['/tasks', '/projects']);
+  useAutoRefresh(fetchData, isActive, ['/tasks', '/projects', '/wishlists']);
 
   const renderTaskCard = (title, tasksList, type) => {
     const isBacklog = type === 'backlog';
@@ -1312,7 +1312,7 @@ function EmployeeDashboard({ user, onLogout, setActiveTab, handleTaskClick, isAc
     fetchData();
   }, [fetchData]);
 
-  useAutoRefresh(fetchData, isActive, ['/tasks', '/projects']);
+  useAutoRefresh(fetchData, isActive, ['/tasks', '/projects', '/wishlists']);
 
   const renderTaskCard = (title, tasksList, type) => {
     const isBacklog = type === 'backlog';
