@@ -496,6 +496,19 @@
   white-space: nowrap;
 }
 
+.wishlist-task-id-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+  font-weight: 700;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: nowrap;
+}
+
 .wishlist-desc-cell {
   max-width: 360px;
   color: #0f172a;

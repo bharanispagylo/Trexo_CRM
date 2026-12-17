@@ -72,10 +72,14 @@ const app = express();
 if (!global._prismaClient) {
   const dbUrl = (process.env.DATABASE_URL || '');
   // For Vercel serverless, use connection_limit=1. For dedicated server, use connection_limit=10.
-  const poolLimit = process.env.VERCEL ? '1' : (process.env.DB_POOL_LIMIT || '10');
-  const dbUrlWithLimit = dbUrl.includes('connection_limit')
+  const poolLimit = process.env.VERCEL ? '1' : (process.env.DB_POOL_LIMIT || '15');
+  const poolTimeout = process.env.DB_POOL_TIMEOUT || '30';
+  let dbUrlWithLimit = dbUrl.includes('connection_limit')
     ? dbUrl.replace(/connection_limit=\d+/, `connection_limit=${poolLimit}`)
     : dbUrl + (dbUrl.includes('?') ? '&' : '?') + `connection_limit=${poolLimit}`;
+  dbUrlWithLimit = dbUrlWithLimit.includes('pool_timeout')
+    ? dbUrlWithLimit.replace(/pool_timeout=\d+/, `pool_timeout=${poolTimeout}`)
+    : `${dbUrlWithLimit}&pool_timeout=${poolTimeout}`;
   global._prismaClient = new PrismaClient({
     datasources: { db: { url: dbUrlWithLimit } },
     log: process.env.VERCEL ? [] : ['warn', 'error'],
@@ -199,8 +203,9 @@ const otpStore = new Map();
 
 
 // Self-healing database column verification — skip on Vercel (runs on every cold start, wastes connections)
+let selfHealingPromise = Promise.resolve();
 if (!process.env.VERCEL) {
-  prisma.$connect()
+  selfHealingPromise = prisma.$connect()
     .then(async () => {
     console.log('[Self-Healing] Database connected, verifying columns...');
 
@@ -3163,11 +3168,58 @@ const normalizeWishlistId = (listId) => {
   return match ? `WL-${parseInt(match[1], 10)}` : listId;
 };
 
-const formatWishlistRecord = (item) => ({
-  ...item,
-  listId: normalizeWishlistId(item.listId),
-  project: item.projectRef?.name || item.project || null,
-});
+const formatTaskDisplayId = (t) => {
+  if (!t) return null;
+  const no = t.taskNo || '';
+  const digits = no.replace(/\D/g, '');
+
+  if (t.parentId) {
+    if (digits) return `S${digits}`;
+    const idSlug = (t.id || '').replace(/-/g, '').substring(0, 8);
+    return `S${idSlug}`;
+  }
+
+  let prefix = 'T';
+  const type = (t.taskType || '').toLowerCase();
+  if (type === 'recurring task' || t.recurringTemplateId) {
+    prefix = 'R';
+  } else if (type === 'bug') {
+    prefix = 'B';
+  } else if (type === 'calls/meetings') {
+    prefix = 'C';
+  } else if (no && /^[A-Za-z]/.test(no) && !no.startsWith('TSK-')) {
+    prefix = no.charAt(0).toUpperCase();
+  }
+
+  if (digits) return `${prefix}${digits}`;
+  const idSlug = (t.id || '').replace(/-/g, '').substring(0, 8);
+  return `${prefix}${idSlug}`;
+};
+
+const formatWishlistRecord = (item, taskMap = null) => {
+  const linkedTask = item.taskId && taskMap ? taskMap.get(item.taskId) : null;
+  return {
+    ...item,
+    listId: normalizeWishlistId(item.listId),
+    project: item.projectRef?.name || item.project || null,
+    taskNo: linkedTask?.taskNo || item.taskNo || null,
+    taskDisplayId: linkedTask ? formatTaskDisplayId(linkedTask) : (item.taskDisplayId || null),
+  };
+};
+
+const attachWishlistTaskMeta = async (items) => {
+  const list = Array.isArray(items) ? items : [items].filter(Boolean);
+  const taskIds = [...new Set(list.map(i => i.taskId).filter(Boolean))];
+  if (taskIds.length === 0) {
+    return list.map(i => formatWishlistRecord(i));
+  }
+  const tasks = await prisma.task.findMany({
+    where: { id: { in: taskIds } },
+    select: { id: true, taskNo: true, taskType: true, parentId: true, recurringTemplateId: true }
+  });
+  const taskMap = new Map(tasks.map(t => [t.id, t]));
+  return list.map(i => formatWishlistRecord(i, taskMap));
+};
 
 const getNextWishlistId = async () => {
   const existing = await prisma.wishlist.findMany({
@@ -3274,7 +3326,8 @@ app.get('/api/wishlists', async (req, res) => {
         { listId: 'desc' }
       ]
     });
-    res.json(items.map(formatWishlistRecord));
+    const formatted = await attachWishlistTaskMeta(items);
+    res.json(formatted);
   } catch (error) {
     console.error('GET /api/wishlists error:', error);
     res.status(500).json({ error: error.message });
@@ -3288,7 +3341,8 @@ app.get('/api/wishlists/:id', async (req, res) => {
       include: { projectRef: { select: { id: true, name: true, members: true } } }
     });
     if (!item) return res.status(404).json({ error: 'Wishlist item not found' });
-    res.json(formatWishlistRecord(item));
+    const [formatted] = await attachWishlistTaskMeta([item]);
+    res.json(formatted);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -3445,7 +3499,8 @@ app.put('/api/wishlists/:id', async (req, res) => {
       include: { projectRef: { select: { id: true, name: true, members: true } } }
     });
 
-    res.json(formatWishlistRecord(updated));
+    const [formatted] = await attachWishlistTaskMeta([updated]);
+    res.json(formatted);
   } catch (error) {
     console.error('PUT /api/wishlists/:id error:', error);
     res.status(500).json({ error: error.message });
@@ -3605,8 +3660,9 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
       return { createdTask, updatedWishlist };
     });
 
+    const taskMap = new Map([[result.createdTask.id, result.createdTask]]);
     res.json({
-      wishlist: formatWishlistRecord(result.updatedWishlist),
+      wishlist: formatWishlistRecord(result.updatedWishlist, taskMap),
       task: result.createdTask
     });
   } catch (error) {
@@ -4729,10 +4785,12 @@ app.post('/api/admin/fix-duplicate-task-nos', async (req, res) => {
   res.json({ success: true, fixedCount: fixed });
 });
 
-app.listen(PORT, async () => {
+app.listen(PORT, () => {
   console.log(`Server is running on http://localhost:${PORT}`);
-  await fixDuplicateTaskNumbers();
-  await checkAndGenerateRecurringTasks();
+  selfHealingPromise.finally(async () => {
+    await fixDuplicateTaskNumbers();
+    await checkAndGenerateRecurringTasks();
+  });
   setInterval(checkAndGenerateRecurringTasks, 300000); // Check every 5 minutes without hammering DB
 });
 

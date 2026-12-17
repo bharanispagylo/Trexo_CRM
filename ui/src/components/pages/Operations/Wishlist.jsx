@@ -53,7 +53,43 @@ const isUserProjectMember = (proj, u) => {
   );
 };
 
-export default function Wishlist({ user, isActive = true }) {
+export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
+  const handleWishlistRowClick = async (item) => {
+    if (item?.taskId && onNavigateToTask) {
+      const knownTaskNo = item.taskDisplayId || item.taskNo;
+      if (knownTaskNo) {
+        onNavigateToTask({
+          id: item.taskId,
+          taskNo: knownTaskNo,
+          title: item.description,
+          projectId: item.projectId,
+          projectName: item.projectRef?.name || item.project || '',
+          status: item.status,
+          assignees: item.takenById || ''
+        });
+        return;
+      }
+      try {
+        const taskData = await api.get(`/tasks/${item.taskId}`);
+        if (taskData && (taskData.id || taskData.taskNo)) {
+          onNavigateToTask(taskData);
+          return;
+        }
+      } catch (err) {
+        console.error('Failed to fetch linked task metadata:', err);
+      }
+      onNavigateToTask({
+        id: item.taskId,
+        title: item.description,
+        projectId: item.projectId,
+        projectName: item.projectRef?.name || item.project || '',
+        status: item.status,
+        assignees: item.takenById || ''
+      });
+      return;
+    }
+    setViewingItem(item);
+  };
   const [wishlists, setWishlists] = useState([]);
   const [projects, setProjects] = useState([]);
   const [taskLists, setTaskLists] = useState([]);
@@ -320,6 +356,8 @@ export default function Wishlist({ user, isActive = true }) {
       const q = searchQuery.trim().toLowerCase();
       const hay = [
         item.listId,
+        item.taskDisplayId,
+        item.taskNo,
         item.description,
         item.projectRef?.name || item.project,
         item.createdBy,
@@ -482,6 +520,16 @@ export default function Wishlist({ user, isActive = true }) {
                   <span className="wishlist-list-id-badge">{viewingItem.listId}</span>
                 </div>
               </div>
+              {(viewingItem.taskId || viewingItem.taskDisplayId || viewingItem.taskNo) && (
+                <div className="wishlist-field">
+                  <label className="wishlist-label">Task ID</label>
+                  <div className="wishlist-detail-value">
+                    <span className="wishlist-task-id-badge">
+                      {viewingItem.taskDisplayId || viewingItem.taskNo || '—'}
+                    </span>
+                  </div>
+                </div>
+              )}
               <div className="wishlist-field">
                 <label className="wishlist-label">Project</label>
                 <div className="wishlist-detail-value">{viewingItem.projectRef?.name || viewingItem.project || '—'}</div>
@@ -639,6 +687,7 @@ export default function Wishlist({ user, isActive = true }) {
                 <thead>
                   <tr>
                     <th>List ID</th>
+                    {activeTab !== 'open' && <th>Task ID</th>}
                     <th>Description</th>
                     <th>Project</th>
                     <th>Created At</th>
@@ -657,7 +706,7 @@ export default function Wishlist({ user, isActive = true }) {
                       onDragOver={e => handleRowDragOver(e, item.id)}
                       onDrop={e => handleRowDrop(e, item.id)}
                       onDragEnd={handleRowDragEnd}
-                      onClick={() => setViewingItem(item)}
+                      onClick={() => handleWishlistRowClick(item)}
                       className={`${draggedId === item.id ? 'wishlist-row-dragging' : ''} ${dragOverId === item.id && draggedId !== item.id ? 'wishlist-row-drag-over' : ''}`.trim()}
                       style={{ cursor: 'pointer' }}
                     >
@@ -682,6 +731,17 @@ export default function Wishlist({ user, isActive = true }) {
                           <span className="wishlist-list-id-badge">{item.listId}</span>
                         </div>
                       </td>
+                      {activeTab !== 'open' && (
+                        <td data-label="Task ID">
+                          {item.taskDisplayId || item.taskNo ? (
+                            <span className="wishlist-task-id-badge" title="Click row to open Task Details">
+                              {item.taskDisplayId || item.taskNo}
+                            </span>
+                          ) : (
+                            <span style={{ color: '#94a3b8' }}>—</span>
+                          )}
+                        </td>
+                      )}
                       <td data-label="Description">
                         <div className="wishlist-desc-cell" title={item.description}>
                           {item.description}
@@ -760,7 +820,7 @@ export default function Wishlist({ user, isActive = true }) {
 
                   {filteredWishlists.length === 0 && (
                     <tr>
-                      <td colSpan="8" style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#64748b' }}>
+                      <td colSpan={activeTab !== 'open' ? 9 : 8} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#64748b' }}>
                         No wishlist items found. Click <strong>+ Add Wishlist</strong> above to create one inline.
                       </td>
                     </tr>

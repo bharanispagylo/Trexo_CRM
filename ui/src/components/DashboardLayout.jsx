@@ -700,7 +700,18 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
               setActiveTab('tasks');
             }, isTabActive);
           }
-          return <Wishlist key={wishlistKey} user={user} isActive={isTabActive} />;
+          return (
+            <Wishlist
+              key={wishlistKey}
+              user={user}
+              isActive={isTabActive}
+              onNavigateToTask={
+                can('tasks', 'view') || user?.role?.toLowerCase() === 'admin'
+                  ? (taskData) => navigateToTaskDetail(taskData, 'wishlist')
+                  : undefined
+              }
+            />
+          );
         case 'clients':
           if (!can('clients', 'view') && user?.role?.toLowerCase() !== 'admin') {
             return renderOverview(setActiveTab, (taskData) => {
