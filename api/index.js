@@ -3198,8 +3198,10 @@ const formatTaskDisplayId = (t) => {
 
 const formatWishlistRecord = (item, taskMap = null) => {
   const linkedTask = item.taskId && taskMap ? taskMap.get(item.taskId) : null;
+  const resolvedStatus = linkedTask?.status || (item.status === 'Taken' ? 'To Do' : item.status);
   return {
     ...item,
+    status: resolvedStatus,
     listId: normalizeWishlistId(item.listId),
     project: item.projectRef?.name || item.project || null,
     taskNo: linkedTask?.taskNo || item.taskNo || null,
@@ -3215,7 +3217,7 @@ const attachWishlistTaskMeta = async (items) => {
   }
   const tasks = await prisma.task.findMany({
     where: { id: { in: taskIds } },
-    select: { id: true, taskNo: true, taskType: true, parentId: true, recurringTemplateId: true }
+    select: { id: true, taskNo: true, taskType: true, status: true, parentId: true, recurringTemplateId: true }
   });
   const taskMap = new Map(tasks.map(t => [t.id, t]));
   return list.map(i => formatWishlistRecord(i, taskMap));
@@ -3652,7 +3654,7 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
           project: proj ? proj.name : existing.project,
           takenBy: taker.name,
           takenById: taker.id,
-          status: 'Taken',
+          status: 'To Do',
           taskId: createdTask.id
         },
         include: { projectRef: { select: { id: true, name: true, members: true } } }

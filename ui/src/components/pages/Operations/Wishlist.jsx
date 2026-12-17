@@ -25,11 +25,37 @@ const formatDateTime = (dateVal) => {
   if (!dateVal) return '—';
   const d = new Date(dateVal);
   if (isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('en-GB', {
+  return d.toLocaleString('en-GB', {
     day: '2-digit',
     month: 'short',
-    year: 'numeric'
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
   });
+};
+
+const getInitials = (name) => {
+  if (!name) return '?';
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase().substring(0, 2);
+  }
+  return parts[0] ? parts[0].substring(0, 2).toUpperCase() : '?';
+};
+
+const WISHLIST_AVATAR_COLORS = [
+  'wishlist-av-blue',
+  'wishlist-av-pink',
+  'wishlist-av-green',
+  'wishlist-av-amber',
+  'wishlist-av-purple'
+];
+
+const getAvatarColor = (name) => {
+  const str = String(name || '');
+  const charCode = str.charCodeAt(0) || 0;
+  return WISHLIST_AVATAR_COLORS[charCode % WISHLIST_AVATAR_COLORS.length];
 };
 
 const sortProjects = (list) =>
@@ -690,10 +716,8 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                     {activeTab !== 'open' && <th>Task ID</th>}
                     <th>Description</th>
                     <th>Project</th>
-                    <th>Created At</th>
-                    <th>Created By</th>
+                    <th>Created</th>
                     <th>Status</th>
-                    <th>Taken By</th>
                     <th style={{ textAlign: 'right' }}>Actions</th>
                   </tr>
                 </thead>
@@ -750,11 +774,25 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                       <td data-label="Project">
                         {item.projectRef?.name || item.project || '—'}
                       </td>
-                      <td data-label="Created At" style={{ whiteSpace: 'nowrap' }}>
-                        {formatDateTime(item.createdAt)}
-                      </td>
-                      <td data-label="Created By">
-                        {item.createdBy || '—'}
+                      <td data-label="Created" style={{ whiteSpace: 'nowrap' }}>
+                        <div className="wishlist-created-cell">
+                          {item.createdBy ? (
+                            <span
+                              className={`wishlist-user-avatar ${getAvatarColor(item.createdBy)}`}
+                              title={`Created by ${item.createdBy}`}
+                            >
+                              {getInitials(item.createdBy)}
+                            </span>
+                          ) : (
+                            <span
+                              className="wishlist-user-avatar wishlist-user-avatar-empty"
+                              title="Unknown creator"
+                            >
+                              ?
+                            </span>
+                          )}
+                          <span className="wishlist-created-time">{formatDateTime(item.createdAt)}</span>
+                        </div>
                       </td>
                       <td data-label="Status">
                         <span
@@ -764,31 +802,42 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                           {item.status || 'Open'}
                         </span>
                       </td>
-                      <td data-label="Taken By" onClick={e => e.stopPropagation()}>
-                        {item.takenBy ? (
-                          <span className="wishlist-owner-badge">{item.takenBy}</span>
-                        ) : item.taskId ? (
-                          <span style={{ color: '#94a3b8' }}>Unassigned</span>
-                        ) : canUserTakeItem(item) ? (
-                          <button
-                            type="button"
-                            className="wishlist-taken-btn"
-                            title="Select task group to assign to me and add to My To Do list"
-                            onClick={() => openTakeModal(item)}
-                          >
-                            Take
-                          </button>
-                        ) : (
-                          <span
-                            style={{ color: '#94a3b8' }}
-                            title={item.projectId ? 'Only project members can take this item' : ''}
-                          >
-                            —
-                          </span>
-                        )}
-                      </td>
                       <td data-label="Actions" style={{ textAlign: 'right' }} onClick={e => e.stopPropagation()}>
                         <div className="wishlist-action-group">
+                          {item.takenBy ? (
+                            <div className="wishlist-avatar-stack">
+                              {item.takenBy
+                                .split(',')
+                                .map(name => name.trim())
+                                .filter(Boolean)
+                                .slice(0, 3)
+                                .map((name, idx) => (
+                                  <span
+                                    key={`${name}-${idx}`}
+                                    className={`wishlist-user-avatar ${getAvatarColor(name)}`}
+                                    title={`Taken by ${name}`}
+                                  >
+                                    {getInitials(name)}
+                                  </span>
+                                ))}
+                            </div>
+                          ) : item.taskId ? (
+                            <span
+                              className="wishlist-user-avatar wishlist-user-avatar-empty"
+                              title="Unassigned"
+                            >
+                              ?
+                            </span>
+                          ) : canUserTakeItem(item) ? (
+                            <button
+                              type="button"
+                              className="wishlist-taken-btn"
+                              title="Select task group to assign to me and add to My To Do list"
+                              onClick={() => openTakeModal(item)}
+                            >
+                              Take
+                            </button>
+                          ) : null}
                           {can('wishlist', 'edit') && (
                             <button
                               className="wishlist-action-btn"
@@ -820,7 +869,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
 
                   {filteredWishlists.length === 0 && (
                     <tr>
-                      <td colSpan={activeTab !== 'open' ? 9 : 8} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#64748b' }}>
+                      <td colSpan={activeTab !== 'open' ? 7 : 6} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#64748b' }}>
                         No wishlist items found. Click <strong>+ Add Wishlist</strong> above to create one inline.
                       </td>
                     </tr>
