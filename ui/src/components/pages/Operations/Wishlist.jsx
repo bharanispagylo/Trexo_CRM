@@ -25,13 +25,10 @@ const formatDateTime = (dateVal) => {
   if (!dateVal) return '—';
   const d = new Date(dateVal);
   if (isNaN(d.getTime())) return '—';
-  return d.toLocaleString('en-GB', {
+  return d.toLocaleDateString('en-GB', {
     day: '2-digit',
     month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true
+    year: 'numeric'
   });
 };
 
@@ -137,7 +134,8 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
     listId: '',
     description: '',
     projectId: '',
-    project: ''
+    project: '',
+    isTaken: false
   });
 
   // Take modal state (Task Group is mandatory)
@@ -249,15 +247,17 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
   };
 
   const openEditModal = (item) => {
+    const taken = Boolean(item.taskId || item.takenById || item.takenBy);
     setEditModal({
       isOpen: true,
       id: item.id,
       listId: item.listId || '',
       description: item.description || '',
       projectId: item.projectId || '',
-      project: item.projectRef?.name || item.project || ''
+      project: item.projectRef?.name || item.project || '',
+      isTaken: taken
     });
-    if (projects.length === 0) {
+    if (!taken && projects.length === 0) {
       loadProjects(true);
     }
   };
@@ -269,13 +269,16 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
     }
     setIsSaving(true);
     try {
-      const selectedProj = projects.find(p => p.id === editModal.projectId);
-      const updated = await api.put(`/wishlists/${editModal.id}`, {
-        description: editModal.description.trim(),
-        projectId: editModal.projectId || null,
-        project: selectedProj ? selectedProj.name : null
-      });
-      setEditModal({ isOpen: false, id: null, listId: '', description: '', projectId: '', project: '' });
+      const payload = {
+        description: editModal.description.trim()
+      };
+      if (!editModal.isTaken) {
+        const selectedProj = projects.find(p => p.id === editModal.projectId);
+        payload.projectId = editModal.projectId || null;
+        payload.project = selectedProj ? selectedProj.name : null;
+      }
+      const updated = await api.put(`/wishlists/${editModal.id}`, payload);
+      setEditModal({ isOpen: false, id: null, listId: '', description: '', projectId: '', project: '', isTaken: false });
       if (viewingItem?.id === updated.id) {
         setViewingItem(updated);
       }
@@ -779,7 +782,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                           {item.createdBy ? (
                             <span
                               className={`wishlist-user-avatar ${getAvatarColor(item.createdBy)}`}
-                              title={`Created by ${item.createdBy}`}
+                              title={item.createdBy}
                             >
                               {getInitials(item.createdBy)}
                             </span>
@@ -815,7 +818,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                                   <span
                                     key={`${name}-${idx}`}
                                     className={`wishlist-user-avatar ${getAvatarColor(name)}`}
-                                    title={`Taken by ${name}`}
+                                    title={name}
                                   >
                                     {getInitials(name)}
                                   </span>
@@ -999,25 +1002,39 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
               </div>
               <div className="wishlist-field">
                 <label className="wishlist-label">Project</label>
-                <select
-                  className="wishlist-select saas-select"
-                  value={editModal.projectId}
-                  onChange={e => {
-                    const proj = projects.find(p => p.id === e.target.value);
-                    setEditModal({
-                      ...editModal,
-                      projectId: e.target.value,
-                      project: proj ? proj.name : ''
-                    });
-                  }}
-                >
-                  <option value="">-- Select Project --</option>
-                  {editProjectOptions.map(p => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                {editModal.isTaken ? (
+                  <>
+                    <div
+                      className="wishlist-input"
+                      style={{ background: '#f8fafc', color: '#64748b', cursor: 'not-allowed' }}
+                    >
+                      {editModal.project || '—'}
+                    </div>
+                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                      Project cannot be changed once the wishlist item is taken.
+                    </span>
+                  </>
+                ) : (
+                  <select
+                    className="wishlist-select saas-select"
+                    value={editModal.projectId}
+                    onChange={e => {
+                      const proj = projects.find(p => p.id === e.target.value);
+                      setEditModal({
+                        ...editModal,
+                        projectId: e.target.value,
+                        project: proj ? proj.name : ''
+                      });
+                    }}
+                  >
+                    <option value="">-- Select Project --</option>
+                    {editProjectOptions.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
 

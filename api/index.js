@@ -3466,6 +3466,8 @@ app.put('/api/wishlists/:id', async (req, res) => {
     const existing = await prisma.wishlist.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: 'Wishlist item not found' });
 
+    const isTaken = Boolean(existing.taskId || existing.takenById || existing.takenBy);
+
     const {
       description,
       projectId,
@@ -3482,17 +3484,19 @@ app.put('/api/wishlists/:id', async (req, res) => {
       updateData.description = trimmedDesc;
     }
 
-    if (projectId !== undefined) {
-      if (projectId) {
-        const proj = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
-        updateData.projectId = projectId;
-        updateData.project = proj ? proj.name : (project || null);
-      } else {
-        updateData.projectId = null;
+    if (!isTaken) {
+      if (projectId !== undefined) {
+        if (projectId) {
+          const proj = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true } });
+          updateData.projectId = projectId;
+          updateData.project = proj ? proj.name : (project || null);
+        } else {
+          updateData.projectId = null;
+          updateData.project = project ? String(project).trim() : null;
+        }
+      } else if (project !== undefined) {
         updateData.project = project ? String(project).trim() : null;
       }
-    } else if (project !== undefined) {
-      updateData.project = project ? String(project).trim() : null;
     }
 
     const updated = await prisma.wishlist.update({
