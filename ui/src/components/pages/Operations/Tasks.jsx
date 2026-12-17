@@ -1956,6 +1956,7 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
     || (task && task.taskListId)
     || (taskLists.length > 0 && form.taskGroupName && taskLists.find(tl => tl.name?.trim().toLowerCase() === form.taskGroupName?.trim().toLowerCase())?.id)
     || (taskLists.length > 0 && task?.taskGroupName && taskLists.find(tl => tl.name?.trim().toLowerCase() === task.taskGroupName?.trim().toLowerCase())?.id)
+    || (task && task.id && !form.taskListId && !task.taskListId && resolvedProjectId && taskLists.find(tl => tl.projectId === resolvedProjectId && (tl.id === `gen_${resolvedProjectId}` || tl.name === 'General Tasks'))?.id)
     || '';
 
   const resolvedProjectName = form.projectName 
@@ -5050,7 +5051,7 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
     }
   }, [subTab, fetchAllTasksPageData]);
 
-  useAutoRefresh(fetchAllTasksPageData, isActive, ['/tasks', '/projects', '/task-lists', '/users', '/worklogs', '/estimations']);
+  useAutoRefresh(fetchAllTasksPageData, isActive, ['/tasks', '/projects', '/task-lists', '/users', '/worklogs', '/estimations', '/wishlists']);
 
   useEffect(() => {
     const handleTaskUpdated = (e) => {

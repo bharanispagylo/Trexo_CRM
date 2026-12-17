@@ -8,6 +8,7 @@ import Tasks, { getDisplayId } from './pages/Operations/Tasks';
 import TaskGroups from './pages/Operations/TaskGroups';
 import Archive from './pages/Operations/Archive';
 import Estimations from './pages/Operations/Estimations';
+import Wishlist from './pages/Operations/Wishlist';
 import Clients from './pages/Operations/Clients';
 import Users from './pages/Administration/Users';
 import Roles from './pages/Administration/Roles';
@@ -81,6 +82,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   const [tasksResetSignal, setTasksResetSignal] = useState(0);
   const [trackTeamKey] = useState(0);
   const [estimationsKey] = useState(0);
+  const [wishlistKey] = useState(0);
   const [clientsKey] = useState(0);
   const [usersKey] = useState(0);
   const [rolesKey] = useState(0);
@@ -168,6 +170,28 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         </svg>
       ),
       drawerBg: '#f59e0b'
+    },
+    {
+      id: 'wishlist',
+      label: 'Wishlist',
+      module: 'wishlist',
+      bottomNavIcon: (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
+          <rect x="9" y="3" width="6" height="4" rx="1"></rect>
+          <line x1="9" y1="12" x2="15" y2="12"></line>
+          <line x1="9" y1="16" x2="13" y2="16"></line>
+        </svg>
+      ),
+      drawerIcon: (
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
+          <rect x="9" y="3" width="6" height="4" rx="1"></rect>
+          <line x1="9" y1="12" x2="15" y2="12"></line>
+          <line x1="9" y1="16" x2="13" y2="16"></line>
+        </svg>
+      ),
+      drawerBg: '#6366f1'
     },
     {
       id: 'reports',
@@ -349,6 +373,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       } else if (activeTab === 'track-team' && !can('teams', 'view') && user?.role?.toLowerCase() !== 'admin') {
         setActiveTab('overview');
       } else if (activeTab === 'estimations' && !can('estimations', 'view') && user?.role?.toLowerCase() !== 'admin') {
+        setActiveTab('overview');
+      } else if (activeTab === 'wishlist' && !can('wishlist', 'view') && user?.role?.toLowerCase() !== 'admin') {
         setActiveTab('overview');
       } else if (activeTab === 'tasks' && !can('tasks', 'view') && user?.role?.toLowerCase() !== 'admin') {
         setActiveTab('overview');
@@ -664,6 +690,28 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             }, isTabActive);
           }
           return <Estimations key={estimationsKey} user={user} isActive={isTabActive} />;
+        case 'wishlist':
+          if (!can('wishlist', 'view') && user?.role?.toLowerCase() !== 'admin') {
+            return renderOverview(setActiveTab, (taskData) => {
+              const displayId = getDisplayId(taskData);
+              setSelectedTaskId(displayId);
+              setSearchSelectedTask(taskData);
+              setIsTaskDetailOpen(true);
+              setActiveTab('tasks');
+            }, isTabActive);
+          }
+          return (
+            <Wishlist
+              key={wishlistKey}
+              user={user}
+              isActive={isTabActive}
+              onNavigateToTask={
+                can('tasks', 'view') || user?.role?.toLowerCase() === 'admin'
+                  ? (taskData) => navigateToTaskDetail(taskData, 'wishlist')
+                  : undefined
+              }
+            />
+          );
         case 'clients':
           if (!can('clients', 'view') && user?.role?.toLowerCase() !== 'admin') {
             return renderOverview(setActiveTab, (taskData) => {
@@ -827,7 +875,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
 
     // Render all visited tabs wrapper
     const allTabIds = [
-      'overview', 'projects', 'estimations', 'clients', 'track-team', 'tasks', 'task-groups',
+      'overview', 'projects', 'estimations', 'wishlist', 'clients', 'track-team', 'tasks', 'task-groups',
       'archive', 'users', 'roles', 'add-user', 'edit-user', 'timesheet-overall', 'daily-load-all',
       'daily-load-individual', 'reports-status-based', 'reports', 'bug-capture'
     ];
@@ -925,6 +973,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         : { title: 'Projects', back: 'Operations', id: 'Projects' };
       case 'track-team': return { title: 'Track your Team', back: 'Operations', id: 'TrackTeam' };
       case 'estimations': return { title: 'Estimations', back: 'Operations', id: 'Estimations' };
+      case 'wishlist': return { title: 'Wishlist', back: 'Operations', id: 'Wishlist' };
       case 'clients': return { title: 'Clients', back: 'Operations', id: 'Clients' };
       case 'tasks': return (isTaskDetailOpen || selectedTaskId)
         ? { title: 'Task Details', back: 'Tasks', id: 'TaskDetails' }
@@ -985,6 +1034,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             {can('projects', 'view') && <NavItem id="projects" label="Projects" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>} />}
             {can('teams', 'view') && <NavItem id="track-team" label="My Team" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>} />}
             {can('estimations', 'view') && <NavItem id="estimations" label="Estimations" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>} />}
+            {can('wishlist', 'view') && <NavItem id="wishlist" label="Wishlist" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path><rect x="9" y="3" width="6" height="4" rx="1"></rect><line x1="9" y1="12" x2="15" y2="12"></line><line x1="9" y1="16" x2="13" y2="16"></line></svg>} />}
             {(canReport('tasks-report') || canReport('reports-status-based') || canReport('timesheet-overall') || canReport('daily-load-all') || canReport('daily-load-individual')) && <NavItem id="reports" label="Reports" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>} />}
             {['reports','reports-status-based','timesheet-overall','daily-load-all','daily-load-individual'].includes(activeTab) && (
               <div style={{ paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '2px' }}>

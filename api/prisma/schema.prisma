@@ -34,6 +34,7 @@ model Project {
   clientRef      Client?             @relation(fields: [clientId], references: [id], onUpdate: NoAction)
   taskLists      TaskList[]
   tasks          Task[]
+  wishlists      Wishlist[]
 
   @@index([clientId], map: "idx_projects_client_id")
   @@map("projects")
@@ -289,4 +290,27 @@ model Report {
   @@index([clientId], map: "idx_reports_client_id")
   @@index([projectId], map: "idx_reports_project_id")
   @@map("reports")
+}
+
+model Wishlist {
+  id          String    @id @default(uuid())
+  listId      String    @map("list_id")
+  description String
+  projectId   String?   @map("project_id")
+  project     String?
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy   String?   @map("created_by")
+  creatorId   String?   @map("creator_id")
+  status      String?   @default("Open")
+  takenBy     String?   @map("taken_by")
+  takenById   String?   @map("taken_by_id")
+  taskId      String?   @map("task_id")
+  sortOrder   Int?      @default(0) @map("sort_order")
+  projectRef  Project?  @relation(fields: [projectId], references: [id], onUpdate: NoAction)
+
+  @@index([listId], map: "idx_wishlists_list_id")
+  @@index([projectId], map: "idx_wishlists_project_id")
+  @@index([status], map: "idx_wishlists_status")
+  @@index([sortOrder], map: "idx_wishlists_sort_order")
+  @@map("wishlists")
 }

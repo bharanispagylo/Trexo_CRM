@@ -39,6 +39,7 @@ const MODULES = [
   { id: 'projects', label: 'Projects' },
   { id: 'teams', label: 'My Team' },
   { id: 'estimations', label: 'Estimations' },
+  { id: 'wishlist', label: 'Wishlist' },
   { id: 'reports', label: 'Reports' },
   { id: 'clients', label: 'Clients' },
   { id: 'users', label: 'Users' },

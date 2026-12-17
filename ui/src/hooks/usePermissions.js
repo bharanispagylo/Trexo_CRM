@@ -31,6 +31,7 @@ export function PermissionProvider({ children, userRole }) {
             projects: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
             teams: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
             estimations: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
+            wishlist: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
             reports: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
             clients: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
             users: { create: 'All', view: 'All', edit: 'All', delete: 'All', assign: 'All' },
@@ -56,7 +57,12 @@ export function PermissionProvider({ children, userRole }) {
     if (userRole?.toLowerCase() === 'admin') return true; // Admin has override
 
     const modPerms = permissions[module];
-    if (!modPerms) return false;
+    if (!modPerms) {
+      if (module === 'wishlist') {
+        return ['create', 'view', 'edit', 'delete'].includes(action);
+      }
+      return false;
+    }
 
     const level = modPerms[action];
     return level === 'All' || level === 'Self';
@@ -83,6 +89,7 @@ export function PermissionProvider({ children, userRole }) {
 
   const getLevel = (module, action) => {
     if (userRole?.toLowerCase() === 'admin') return 'All';
+    if (module === 'wishlist' && permissions && !permissions.wishlist) return 'All';
     return permissions?.[module]?.[action] || 'None';
   };
 

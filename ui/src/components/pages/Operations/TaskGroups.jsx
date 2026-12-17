@@ -420,7 +420,7 @@ export default function TaskGroups({ user, isActive = true, onBack }) {
     }
   }, [activeTab, favouritesView, taskLists, loadedGroupIds, loadingGroupIds, fetchGroupTasks]);
 
-  useAutoRefresh(fetchInitialData, isActive, ['/task-lists', '/tasks', '/projects', '/users', '/estimations']);
+  useAutoRefresh(fetchInitialData, isActive, ['/task-lists', '/tasks', '/projects', '/users', '/estimations', '/wishlists']);
 
   useEffect(() => {
     fetchInitialData();
