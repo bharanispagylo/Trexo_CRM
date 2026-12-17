@@ -3486,13 +3486,13 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
 
     let finalTaskListId = null;
     let derivedProjectId = null;
+    const isSyntheticGeneral = rawTaskListId.startsWith('gen_');
 
-    if (rawTaskListId.startsWith('gen_')) {
+    if (isSyntheticGeneral) {
       derivedProjectId = rawTaskListId.slice(4) || null;
       if (existing.projectId && derivedProjectId && derivedProjectId !== existing.projectId) {
         return res.status(400).json({ error: 'Selected task group does not belong to the project' });
       }
-      finalTaskListId = null;
     } else {
       const taskGroup = await prisma.taskList.findUnique({
         where: { id: rawTaskListId },
@@ -3555,6 +3555,24 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      let resolvedTaskListId = finalTaskListId;
+      if (isSyntheticGeneral && finalProjectId) {
+        let genGroup = await tx.taskList.findFirst({
+          where: {
+            projectId: finalProjectId,
+            name: { equals: 'General Tasks', mode: 'insensitive' }
+          },
+          select: { id: true }
+        });
+        if (!genGroup) {
+          genGroup = await tx.taskList.create({
+            data: { name: 'General Tasks', projectId: finalProjectId },
+            select: { id: true }
+          });
+        }
+        resolvedTaskListId = genGroup.id;
+      }
+
       const createdTask = await tx.task.create({
         data: {
           taskNo: nextTaskNo,
@@ -3565,7 +3583,7 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
           taskType: 'Task',
           projectId: finalProjectId,
           clientId: proj?.clientId || null,
-          taskListId: finalTaskListId,
+          taskListId: resolvedTaskListId,
           assignees: taker.id,
           assignedDate: new Date(),
           creatorId: taker.id,
