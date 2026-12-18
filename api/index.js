@@ -368,6 +368,42 @@ if (!process.env.VERCEL) {
     }
 
     try {
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "project_access_requests" (
+          "id" TEXT NOT NULL,
+          "project_id" TEXT NOT NULL,
+          "user_id" TEXT NOT NULL,
+          "status" TEXT NOT NULL DEFAULT 'Pending',
+          "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+          "updated_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "project_access_requests_pkey" PRIMARY KEY ("id")
+        );
+      `);
+      await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_project_access_requests_project_id" ON "project_access_requests"("project_id");');
+      await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_project_access_requests_user_id" ON "project_access_requests"("user_id");');
+      await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_project_access_requests_status" ON "project_access_requests"("status");');
+      await prisma.$executeRawUnsafe(`
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'project_access_requests_project_id_fkey') THEN
+            ALTER TABLE "project_access_requests" ADD CONSTRAINT "project_access_requests_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
+          END IF;
+        END $$;
+      `);
+      await prisma.$executeRawUnsafe(`
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'project_access_requests_user_id_fkey') THEN
+            ALTER TABLE "project_access_requests" ADD CONSTRAINT "project_access_requests_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
+          END IF;
+        END $$;
+      `);
+      console.log('[Self-Healing] ProjectAccessRequests table verified/created successfully.');
+    } catch (e) {
+      console.warn('[Self-Healing] ProjectAccessRequests table verification warning:', e.message);
+    }
+
+    try {
       await prisma.task.deleteMany({ where: { clientId: '' } });
       await prisma.project.deleteMany({ where: { clientId: '' } });
       await prisma.estimation.deleteMany({ where: { clientId: '' } });
@@ -3295,6 +3331,7 @@ const resolveWishlistUser = async (userIdOrName) => {
 
 const isUserMemberOfProject = (proj, u) => {
   if (!proj || !u) return false;
+  if ((u.role || '').trim().toLowerCase() === 'admin') return true;
   const memberTokens = (proj.members || '').split(',').map(m => m.trim().toLowerCase()).filter(Boolean);
   if (memberTokens.length === 0) return false;
   const uId = (u.id || '').toLowerCase();
@@ -3524,21 +3561,37 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
       return res.status(400).json({ error: 'This wishlist item has already been taken' });
     }
 
-    const takerUserId = req.headers['x-user-id'] || req.body?.userId;
+    const requestedAssigneeId = req.body?.assigneeId || req.body?.userId;
+    const headerUserId = req.headers['x-user-id'];
+    const takerUserId = requestedAssigneeId || headerUserId;
     if (!takerUserId) {
-      return res.status(400).json({ error: 'Current user is required to take a wishlist item' });
+      return res.status(400).json({ error: 'Assignee user is required to take a wishlist item' });
     }
     const takerUser = await prisma.user.findUnique({
       where: { id: String(takerUserId).trim() },
-      select: { id: true, fullName: true, firstName: true, lastName: true, email: true }
+      select: { id: true, fullName: true, firstName: true, lastName: true, email: true, role: true }
     });
     if (!takerUser) {
-      return res.status(400).json({ error: 'Invalid user' });
+      return res.status(400).json({ error: 'Invalid assignee user' });
     }
     const taker = {
       id: takerUser.id,
       name: takerUser.fullName || `${takerUser.firstName || ''} ${takerUser.lastName || ''}`.trim() || takerUser.email
     };
+
+    let actor = taker;
+    if (headerUserId && String(headerUserId).trim() !== taker.id) {
+      const actorUser = await prisma.user.findUnique({
+        where: { id: String(headerUserId).trim() },
+        select: { id: true, fullName: true, firstName: true, lastName: true, email: true }
+      });
+      if (actorUser) {
+        actor = {
+          id: actorUser.id,
+          name: actorUser.fullName || `${actorUser.firstName || ''} ${actorUser.lastName || ''}`.trim() || actorUser.email
+        };
+      }
+    }
 
     const rawTaskListId = req.body?.taskListId ? String(req.body.taskListId).trim() : '';
     if (!rawTaskListId) {
@@ -3634,21 +3687,33 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
         resolvedTaskListId = genGroup.id;
       }
 
+      const openQueue = await tx.wishlist.findMany({
+        where: { takenBy: null, takenById: null, taskId: null },
+        select: { id: true },
+        orderBy: [
+          { sortOrder: 'asc' },
+          { createdAt: 'desc' },
+          { listId: 'desc' }
+        ]
+      });
+      const openIdx = openQueue.findIndex(w => w.id === existing.id);
+      const derivedPriority = openIdx === 0 ? 'Critical' : openIdx === 1 ? 'High' : 'Medium';
+
       const createdTask = await tx.task.create({
         data: {
           taskNo: nextTaskNo,
           title: taskTitle,
           description: existing.description,
           status: 'To Do',
-          priority: 'Medium',
+          priority: derivedPriority,
           taskType: 'Task',
           projectId: finalProjectId,
           clientId: proj?.clientId || null,
           taskListId: resolvedTaskListId,
           assignees: taker.id,
           assignedDate: new Date(),
-          creatorId: taker.id,
-          createdBy: taker.name
+          creatorId: actor.id,
+          createdBy: actor.name
         }
       });
       const updatedWishlist = await tx.wishlist.update({
@@ -3685,6 +3750,165 @@ app.delete('/api/wishlists/:id', async (req, res) => {
     res.json({ success: true });
   } catch (error) {
     console.error('DELETE /api/wishlists/:id error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 9d. Project Access Requests
+app.get('/api/project-access-requests', async (req, res) => {
+  try {
+    const { status, userId } = req.query;
+    const where = {};
+    if (status) where.status = String(status);
+    if (userId) where.userId = String(userId);
+
+    const requests = await prisma.projectAccessRequest.findMany({
+      where,
+      include: {
+        projectRef: { select: { id: true, name: true, status: true, members: true } },
+        userRef: { select: { id: true, fullName: true, firstName: true, lastName: true, email: true, role: true, empId: true } }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+    res.json(requests);
+  } catch (error) {
+    console.error('GET /api/project-access-requests error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/project-access-requests', async (req, res) => {
+  try {
+    const userId = String(req.headers['x-user-id'] || req.body?.userId || '').trim();
+    const projectId = String(req.body?.projectId || '').trim();
+    if (!userId || !projectId) {
+      return res.status(400).json({ error: 'userId and projectId are required' });
+    }
+
+    const [proj, requester] = await Promise.all([
+      prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true, members: true } }),
+      prisma.user.findUnique({ where: { id: userId }, select: { id: true, fullName: true, firstName: true, lastName: true, email: true, role: true } })
+    ]);
+    if (!proj) return res.status(404).json({ error: 'Project not found' });
+    if (!requester) return res.status(404).json({ error: 'User not found' });
+
+    if (isUserMemberOfProject(proj, requester)) {
+      return res.status(400).json({ error: 'You already have access to this project' });
+    }
+
+    const existingPending = await prisma.projectAccessRequest.findFirst({
+      where: { projectId, userId, status: 'Pending' },
+      include: {
+        projectRef: { select: { id: true, name: true, status: true, members: true } },
+        userRef: { select: { id: true, fullName: true, firstName: true, lastName: true, email: true, role: true, empId: true } }
+      }
+    });
+    if (existingPending) {
+      return res.json(existingPending);
+    }
+
+    const created = await prisma.projectAccessRequest.create({
+      data: { projectId, userId, status: 'Pending' },
+      include: {
+        projectRef: { select: { id: true, name: true, status: true, members: true } },
+        userRef: { select: { id: true, fullName: true, firstName: true, lastName: true, email: true, role: true, empId: true } }
+      }
+    });
+
+    const requesterName = requester.fullName || `${requester.firstName || ''} ${requester.lastName || ''}`.trim() || requester.email;
+    const admins = await prisma.user.findMany({
+      where: { role: { equals: 'Admin', mode: 'insensitive' }, status: 'Active' },
+      select: { id: true }
+    });
+    if (admins.length > 0) {
+      createNotification(
+        admins.map(a => a.id).join(','),
+        `Project Access Request: ${proj.name}`,
+        `${requesterName} requested access to ${proj.name}.`
+      );
+    }
+
+    res.json(created);
+  } catch (error) {
+    console.error('POST /api/project-access-requests error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/project-access-requests/:id/approve', async (req, res) => {
+  try {
+    const existing = await prisma.projectAccessRequest.findUnique({
+      where: { id: req.params.id },
+      include: {
+        projectRef: { select: { id: true, name: true, members: true } },
+        userRef: { select: { id: true, fullName: true, firstName: true, lastName: true, email: true } }
+      }
+    });
+    if (!existing) return res.status(404).json({ error: 'Access request not found' });
+
+    const currentMembers = (existing.projectRef?.members || '')
+      .split(',')
+      .map(m => m.trim())
+      .filter(Boolean);
+    if (!currentMembers.includes(existing.userId)) {
+      currentMembers.push(existing.userId);
+    }
+
+    const [, updatedRequest] = await prisma.$transaction([
+      prisma.project.update({
+        where: { id: existing.projectId },
+        data: { members: currentMembers.join(',') }
+      }),
+      prisma.projectAccessRequest.update({
+        where: { id: existing.id },
+        data: { status: 'Approved' },
+        include: {
+          projectRef: { select: { id: true, name: true, status: true, members: true } },
+          userRef: { select: { id: true, fullName: true, firstName: true, lastName: true, email: true, role: true, empId: true } }
+        }
+      })
+    ]);
+
+    clearApiCache('projects');
+    createNotification(
+      existing.userId,
+      `Project Access Approved: ${existing.projectRef?.name || 'Project'}`,
+      `Your access request for ${existing.projectRef?.name || 'the project'} has been approved.`
+    );
+
+    res.json(updatedRequest);
+  } catch (error) {
+    console.error('PUT /api/project-access-requests/:id/approve error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/project-access-requests/:id/reject', async (req, res) => {
+  try {
+    const existing = await prisma.projectAccessRequest.findUnique({
+      where: { id: req.params.id },
+      include: { projectRef: { select: { id: true, name: true } } }
+    });
+    if (!existing) return res.status(404).json({ error: 'Access request not found' });
+
+    const updatedRequest = await prisma.projectAccessRequest.update({
+      where: { id: existing.id },
+      data: { status: 'Rejected' },
+      include: {
+        projectRef: { select: { id: true, name: true, status: true, members: true } },
+        userRef: { select: { id: true, fullName: true, firstName: true, lastName: true, email: true, role: true, empId: true } }
+      }
+    });
+
+    createNotification(
+      existing.userId,
+      `Project Access Rejected: ${existing.projectRef?.name || 'Project'}`,
+      `Your access request for ${existing.projectRef?.name || 'the project'} was rejected.`
+    );
+
+    res.json(updatedRequest);
+  } catch (error) {
+    console.error('PUT /api/project-access-requests/:id/reject error:', error);
     res.status(500).json({ error: error.message });
   }
 });
