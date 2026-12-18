@@ -246,12 +246,9 @@ model User {
   fcmToken      String?        @map("fcm_token")
   createdAt     DateTime?      @default(now()) @map("created_at") @db.Timestamptz(6)
   comments      Comment[]
-  notifications Notification[]
-<<<<<<< HEAD
+  notifications     Notification[]
   employeeDocuments EmployeeDocument[]
-=======
-  workLogs      WorkLog[]
->>>>>>> origin/main
+  workLogs          WorkLog[]
 
   @@map("users")
 }
