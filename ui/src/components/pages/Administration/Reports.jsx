@@ -73,16 +73,26 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
   const [selectedProject, setSelectedProject] = useState('All Projects');
   const [selectedAssignee, setSelectedAssignee] = useState('All Assignees');
   const [selectedClient, setSelectedClient] = useState('All Clients');
+  const [appliedFilters, setAppliedFilters] = useState({
+    project: 'All Projects',
+    assignee: 'All Assignees',
+    client: 'All Clients'
+  });
   
   const [projects, setProjects] = useState([]);
   const [assignees, setAssignees] = useState([]);
   const [clients, setClients] = useState([]);
   const [taskLists, setTaskLists] = useState([]);
 
-  const fetchReports = async (silent = false) => {
+  const fetchReports = async (silent = false, filtersOverride = null) => {
     try {
       if (!silent) setLoading(true);
-      const common = { project: selectedProject, assignee: selectedAssignee, client: selectedClient };
+      const activeFilters = filtersOverride || appliedFilters;
+      const common = {
+        project: activeFilters.project,
+        assignee: activeFilters.assignee,
+        client: activeFilters.client
+      };
       let reportPromise;
 
       if (reportType === 'daily') {
@@ -148,7 +158,7 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
   useEffect(() => {
     fetchReports();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportType, selectedDailyDate, selectedMonth, selectedYear, customStartDate, customEndDate, selectedClient, selectedWeekDate, selectedProject, selectedAssignee]);
+  }, [reportType, selectedDailyDate, selectedMonth, selectedYear, customStartDate, customEndDate, selectedWeekDate, appliedFilters]);
 
   const fetchDropdownMeta = async () => {
     try {
@@ -182,7 +192,7 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
       window.removeEventListener('taskUpdated', handleUpdate);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportType, selectedDailyDate, selectedMonth, selectedYear, customStartDate, customEndDate, selectedClient, selectedWeekDate, selectedProject, selectedAssignee]);
+  }, [reportType, selectedDailyDate, selectedMonth, selectedYear, customStartDate, customEndDate, selectedWeekDate, appliedFilters]);
 
   const totalTasks = tasks.length;
   const totalApprovedHours = tasks.reduce((sum, t) => sum + (parseFloat(t.taskApprovedHours) || 0), 0);
@@ -199,10 +209,23 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
   }, [tasks]);
 
   const handleApplyFilter = () => {
-    fetchReports();
+    const nextFilters = {
+      project: selectedProject,
+      assignee: selectedAssignee,
+      client: selectedClient
+    };
+    const isSame =
+      appliedFilters.project === nextFilters.project &&
+      appliedFilters.assignee === nextFilters.assignee &&
+      appliedFilters.client === nextFilters.client;
+    setAppliedFilters(nextFilters);
+    if (isSame) {
+      fetchReports(false, nextFilters);
+    }
   };
 
   const handleExport = () => {
+    if (tasks.length === 0) return;
     const headers = ['Task # No', 'Title', 'Task Groups', 'Project', 'Assignee', 'Billable Hrs', 'Already Billed', 'Delivered Date'];
     const rows = tasks.map(t => {
       const resolvedProj = t.projectName || (projects.find(p => p.id === t.projectId)?.name) || '-';
@@ -286,7 +309,13 @@ export default function Reports({ user, onNavigateToTask, isActive }) {
             <button className={reportType === 'custom'  ? 'active' : ''} onClick={() => setReportType('custom')}>Custom</button>
           </div>
 
-          <button className="reports-export-btn" onClick={handleExport}>
+          <button
+            className="reports-export-btn"
+            onClick={handleExport}
+            disabled={tasks.length === 0}
+            title={tasks.length === 0 ? 'No data available to export' : 'Export CSV'}
+            style={tasks.length === 0 ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+          >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
             Export
           </button>

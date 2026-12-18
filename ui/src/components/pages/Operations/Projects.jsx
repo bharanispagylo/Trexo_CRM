@@ -299,7 +299,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
       statusId
     });
     setInlineTitle('');
-    setInlineAssignee('');
+    setInlineAssignee(localStorage.getItem('lastTaskAssignee') || '');
     setInlineDueDate('');
     setInlinePriority('Medium');
     setInlineTaskType('Task');
@@ -310,7 +310,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
   const closeInlineAdd = () => {
     setInlineAdd(null);
     setInlineTitle('');
-    setInlineAssignee('');
+    setInlineAssignee(localStorage.getItem('lastTaskAssignee') || '');
     setInlineDueDate('');
     setInlinePriority('Medium');
     setInlineTaskType('Task');
@@ -331,7 +331,8 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
     const { taskListId, statusId } = inlineAdd;
     setIsSavingInline(true);
     try {
-      const createdTask = await api.post('/tasks', {
+      if (inlineAssignee) localStorage.setItem('lastTaskAssignee', inlineAssignee);
+      await api.post('/tasks', {
         title,
         status: statusId,
         projectName: selectedProject?.name || '',
@@ -350,11 +351,6 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
       toast('Task created successfully!', 'success');
       fetchData(true);
       closeInlineAdd();
-      if (createdTask) {
-        setEditingTask(createdTask);
-        setTaskFormType('edit');
-        setShowTaskFormModal(true);
-      }
     } catch (err) {
       console.error('Inline add failed:', err);
       toast('Failed to create task: ' + (err?.message || 'Unknown error'), 'error');
@@ -1001,7 +997,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
     setEditingTask(null);
     setTaskFormFields({
       title: '',
-      assignees: '',
+      assignees: localStorage.getItem('lastTaskAssignee') || '',
       status: 'To Do',
       priority: 'Medium',
       assignedDate: '',
@@ -1537,7 +1533,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
           <div className="task-drawer-overlay" onClick={e => { if (e.target === e.currentTarget) setShowTaskFormModal(false); }}>
             <div className="task-drawer-panel">
               <TaskDetailView
-                task={editingTask ? { projectId: selectedProject.id, projectName: selectedProject.name, clientId: selectedProject.clientId, ...editingTask } : { projectId: selectedProject.id, projectName: selectedProject.name, clientId: selectedProject.clientId, taskListId: selectedTaskListId }}
+                task={editingTask ? { projectId: selectedProject.id, projectName: selectedProject.name, clientId: selectedProject.clientId, ...editingTask } : { projectId: selectedProject.id, projectName: selectedProject.name, clientId: selectedProject.clientId, taskListId: selectedTaskListId, assignees: localStorage.getItem('lastTaskAssignee') || '' }}
                 onSelectTask={(parent) => {
                   setShowTaskFormModal(false);
                   setViewingTask(parent);
@@ -1550,7 +1546,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
                       projectId: selectedProject.id,
                       projectName: selectedProject.name,
                       clientId: selectedProject.clientId,
-                      taskListId: selectedTaskListId
+                      taskListId: taskData.taskListId !== undefined ? taskData.taskListId : selectedTaskListId
                     };
                     let savedTask = null;
                     if (editingTask && editingTask.id) {
@@ -1999,13 +1995,8 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
                                 title="Add Task to Group"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  const isFirst = idx === 0;
-                                  if (expandedListId === '__first__' && !isFirst) {
-                                    setExpandedListId(list.id);
-                                  } else if (expandedListId !== list.id && expandedListId !== '__first__') {
-                                    setExpandedListId(list.id);
-                                  }
-                                  openInlineAdd(list.id, 'To Do');
+                                  setSelectedTaskListId(list.id);
+                                  handleOpenCreateTaskModal();
                                 }}
                               >
                                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>

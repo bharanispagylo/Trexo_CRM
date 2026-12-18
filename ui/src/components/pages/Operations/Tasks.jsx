@@ -564,6 +564,8 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
       };
       if (!isEdit && task.taskType === 'calls/meetings') {
         loadedForm.assignees = currentUser?.id || '';
+      } else if (!isEdit && !loadedForm.assignees) {
+        loadedForm.assignees = localStorage.getItem('lastTaskAssignee') || currentUser?.id || '';
       }
       setForm(loadedForm);
       setInitialForm(loadedForm);
@@ -639,25 +641,39 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
     || (taskLists.length > 0 && (form.taskListId || task?.taskListId) && taskLists.find(tl => tl.id === (form.taskListId || task?.taskListId))?.projectId)
     || '';
 
+  const isUserProjectMember = (proj, u) => {
+    if (!proj || !u) return false;
+    const memberTokens = (proj.members || '').split(',').map(m => m.trim().toLowerCase()).filter(Boolean);
+    if (memberTokens.length === 0) return false;
+    const uId = (u.id || '').toLowerCase();
+    const uFull = (u.fullName || '').toLowerCase();
+    const uFirstLast = `${(u.firstName || '').toLowerCase()} ${(u.lastName || '').toLowerCase()}`.trim();
+    const uEmail = (u.email || '').toLowerCase();
+    return (
+      (uId && memberTokens.includes(uId)) ||
+      (uFull && memberTokens.includes(uFull)) ||
+      (uFirstLast && memberTokens.includes(uFirstLast)) ||
+      (uEmail && memberTokens.includes(uEmail))
+    );
+  };
+
   const activeProject = resolvedProjectId ? projects.find(p => p.id === resolvedProjectId) : null;
-  const projectMemberTokens = activeProject ? (activeProject.members || '').split(',').map(m => m.trim().toLowerCase()).filter(Boolean) : [];
-  
   const filteredUsers = (activeProject
-    ? (projectMemberTokens.length > 0
-      ? users.filter(u => 
-          projectMemberTokens.includes((u.id || '').toLowerCase()) ||
-          projectMemberTokens.includes((u.fullName || '').toLowerCase()) ||
-          projectMemberTokens.includes(`${(u.firstName || '').toLowerCase()} ${(u.lastName || '').toLowerCase()}`.trim()) ||
-          projectMemberTokens.includes((u.email || '').toLowerCase())
-        )
-      : []
-    )
+    ? users.filter(u => isUserProjectMember(activeProject, u))
     : users
   ).filter(u => u.status !== 'Inactive');
 
   const finalUsers = activeProject
     ? filteredUsers
     : users.filter(u => u.status !== 'Inactive');
+
+  const selectedAssigneeObj = (form.taskType !== 'calls/meetings' && form.assignees)
+    ? users.find(u => u.id === form.assignees)
+    : null;
+
+  const filteredProjects = selectedAssigneeObj
+    ? projects.filter(p => isUserProjectMember(p, selectedAssigneeObj))
+    : projects;
 
   useEffect(() => {
     if (activeProject && form.assignees) {
@@ -1960,7 +1976,9 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
 
   const availableTaskLists = resolvedProjectId
     ? taskLists.filter(tl => !tl.projectId || tl.projectId === resolvedProjectId)
-    : taskLists;
+    : (selectedAssigneeObj
+        ? taskLists.filter(tl => !tl.projectId || filteredProjects.some(fp => fp.id === tl.projectId))
+        : taskLists);
 
   const handleProjectChange = (e) => {
     const newProjId = e.target.value;
@@ -2073,6 +2091,9 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
 
     // Sanitize data for API
     const { comments, taskList, ...payload } = form;
+    ['startDate', 'endDate', 'dueDate', 'deliveredDate'].forEach(key => {
+      if (payload[key] === '') payload[key] = null;
+    });
     if (resolvedProjectId && !payload.projectId) {
       payload.projectId = resolvedProjectId;
     }
@@ -2092,7 +2113,8 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
       payload.projectId = null;
     }
 
-    // Persist last selected project and task group for future common New task creation
+    // Persist last selected project, task group, and assignee for future New task creation
+    if (payload.assignees && form.taskType !== 'calls/meetings') localStorage.setItem('lastTaskAssignee', payload.assignees);
     if (payload.projectId) localStorage.setItem('lastTaskProjectId', payload.projectId);
     if (payload.projectName) localStorage.setItem('lastTaskProjectName', payload.projectName);
     if (payload.taskListId) localStorage.setItem('lastTaskTaskListId', payload.taskListId);
@@ -2815,7 +2837,7 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
                             title={projects.find(p => p.id === resolvedProjectId)?.name || "Project"}
                           >
                             <option value="">Select Project...</option>
-                            {projects.map(p => (
+                            {filteredProjects.map(p => (
                               <option key={p.id} value={p.id}>{p.name}</option>
                             ))}
                           </select>
@@ -2860,7 +2882,7 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
                           title={projects.find(p => p.id === resolvedProjectId)?.name || "Project"}
                         >
                           <option value="">Select Project...</option>
-                          {projects.map(p => (
+                          {filteredProjects.map(p => (
                             <option key={p.id} value={p.id}>{p.name}</option>
                           ))}
                         </select>
@@ -5471,11 +5493,17 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
     const cleanProjId = (presetProjectId && presetProjectId !== 'unassigned_proj' && !String(presetProjectId).startsWith('gen_')) ? presetProjectId : null;
 
     let initialAssignee = getLastAssignee(user?.id);
-    if (cleanProjId) {
+    if (cleanProjId && initialAssignee) {
       const targetProj = taskProjects.find(p => p.id === cleanProjId);
       if (targetProj) {
         const memberTokens = (targetProj.members || '').split(',').map(m => m.trim().toLowerCase()).filter(Boolean);
-        const isMember = memberTokens.includes((initialAssignee || '').toLowerCase()) || (user && user.id === initialAssignee && memberTokens.includes(user.id.toLowerCase()));
+        const assigneeObj = listUsers.find(u => u.id === initialAssignee);
+        const isMember = memberTokens.includes(initialAssignee.toLowerCase()) ||
+          (assigneeObj && (
+            memberTokens.includes((assigneeObj.fullName || '').toLowerCase()) ||
+            memberTokens.includes(`${(assigneeObj.firstName || '').toLowerCase()} ${(assigneeObj.lastName || '').toLowerCase()}`.trim()) ||
+            memberTokens.includes((assigneeObj.email || '').toLowerCase())
+          ));
         if (!isMember) {
           initialAssignee = '';
         }
@@ -7513,7 +7541,7 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
                     <div className="cu-section-right">
                       {can('tasks', 'create') && subTab !== 'my' && subTab !== 'recurring' && (
                         <button className="cu-section-add-btn" title={`Add task to ${col.label}`}
-                          onClick={() => openInlineAdd('', col.id)}>+</button>
+                          onClick={() => openNewTask(col.id)}>+</button>
                       )}
                     </div>
                   </div>

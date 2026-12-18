@@ -93,6 +93,12 @@ export default function ReportsStatusBased({
   const [selectedAssignee, setSelectedAssignee] = useState(initialUserId || 'All Assignees');
   const [selectedClient,   setSelectedClient]   = useState('All Clients');
   const [selectedStatus,   setSelectedStatus]   = useState('All');
+  const [appliedFilters,   setAppliedFilters]   = useState({
+    project: 'All Projects',
+    assignee: initialUserId || 'All Assignees',
+    client: 'All Clients',
+    status: 'All'
+  });
 
   const [tasks,     setTasks]     = useState([]);
   const [loading,   setLoading]   = useState(true);
@@ -109,6 +115,7 @@ export default function ReportsStatusBased({
   useEffect(() => {
     if (initialUserId) {
       setSelectedAssignee(initialUserId);
+      setAppliedFilters(prev => ({ ...prev, assignee: initialUserId }));
     }
     if (initialFilter) {
       setReportType(initialFilter);
@@ -137,6 +144,7 @@ export default function ReportsStatusBased({
   useEffect(() => {
     if ((worklogLevel === 'Self' || !isTeamLeadOrAdmin) && user?.id && !initialUserId) {
       setSelectedAssignee(user.id);
+      setAppliedFilters(prev => ({ ...prev, assignee: user.id }));
     }
   }, [worklogLevel, isTeamLeadOrAdmin, user?.id, initialUserId]);
 
@@ -149,16 +157,23 @@ export default function ReportsStatusBased({
       );
       if (matchedUser && matchedUser.id !== selectedAssignee) {
         setSelectedAssignee(matchedUser.id);
+        setAppliedFilters(prev => ({ ...prev, assignee: matchedUser.id }));
       }
     }
   }, [assignees, selectedAssignee]);
 
-  const fetchData = async (silent = false) => {
+  const fetchData = async (silent = false, filtersOverride = null) => {
     if (!silent) setLoading(true);
     try {
+      const activeFilters = filtersOverride || appliedFilters;
       const isSelfOnly = worklogLevel === 'Self' || !isTeamLeadOrAdmin;
-      const assigneeValue = isSelfOnly ? (user?.id || '') : selectedAssignee;
-      const common = { project: selectedProject, assignee: assigneeValue, client: selectedClient, status: selectedStatus };
+      const assigneeValue = isSelfOnly ? (user?.id || '') : activeFilters.assignee;
+      const common = {
+        project: activeFilters.project,
+        assignee: assigneeValue,
+        client: activeFilters.client,
+        status: activeFilters.status
+      };
       let reportPromise;
 
       if (reportType === 'daily') {
@@ -221,10 +236,7 @@ export default function ReportsStatusBased({
     customStartDate, 
     customEndDate, 
     selectedWeekDate,
-    selectedAssignee,
-    selectedProject,
-    selectedClient,
-    selectedStatus
+    appliedFilters
   ]);
 
   const fetchDropdownMeta = async () => {
@@ -465,7 +477,26 @@ export default function ReportsStatusBased({
 
 
 
+  const handleApplyFilter = () => {
+    const nextFilters = {
+      project: selectedProject,
+      assignee: selectedAssignee,
+      client: selectedClient,
+      status: selectedStatus
+    };
+    const isSame =
+      appliedFilters.project === nextFilters.project &&
+      appliedFilters.assignee === nextFilters.assignee &&
+      appliedFilters.client === nextFilters.client &&
+      appliedFilters.status === nextFilters.status;
+    setAppliedFilters(nextFilters);
+    if (isSame) {
+      fetchData(false, nextFilters);
+    }
+  };
+
   const handleExport = () => {
+    if (displayedTasks.length === 0) return;
     const headers = ['Task # No', 'Title', 'Status', 'Project', 'Assignee', 'Time Spent Hrs', 'Billable Hrs', 'Estimated Hrs'];
     const rows = displayedTasks.map(t => {
       let resolvedAssignee = 'Unassigned';
@@ -527,7 +558,13 @@ export default function ReportsStatusBased({
             <button className={reportType === 'monthly' ? 'active' : ''} onClick={() => setReportType('monthly')}>Monthly</button>
             <button className={reportType === 'custom'  ? 'active' : ''} onClick={() => setReportType('custom')}>Custom</button>
           </div>
-          <button className="reports-export-btn" onClick={handleExport}>
+          <button
+            className="reports-export-btn"
+            onClick={handleExport}
+            disabled={displayedTasks.length === 0}
+            title={displayedTasks.length === 0 ? 'No data available to export' : 'Export CSV'}
+            style={displayedTasks.length === 0 ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+          >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
             Export
           </button>
@@ -622,7 +659,7 @@ export default function ReportsStatusBased({
             <option value="All">All Statuses</option>
             {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
           </select>
-          <button className="reports-apply-btn" onClick={fetchData}>Apply Filter</button>
+          <button className="reports-apply-btn" onClick={handleApplyFilter}>Apply Filter</button>
         </div>
       </div>
 

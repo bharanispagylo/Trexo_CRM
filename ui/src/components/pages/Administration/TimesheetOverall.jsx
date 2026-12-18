@@ -176,6 +176,7 @@ export default function TimesheetOverall({ onUserClick, isActive }) {
   const rows = Object.values(grouped);
 
   const handleExport = () => {
+    if (rows.length === 0) return;
     const label = formatDisplayDate(filter, selectedDate).replace(/\//g, '-').replace(/ /g, '');
     downloadCSV(
       `timesheet-overall-${label}.csv`,
@@ -222,6 +223,7 @@ export default function TimesheetOverall({ onUserClick, isActive }) {
         </div>
         <button
           onClick={handleExport}
+          title={rows.length === 0 ? 'No data available to export' : 'Export CSV'}
           disabled={rows.length === 0}
           style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.45rem 1.1rem', background: 'white', color: rows.length === 0 ? '#94a3b8' : '#2563eb', border: `1.5px solid ${rows.length === 0 ? '#e2e8f0' : '#2563eb'}`, borderRadius: '8px', fontWeight: '600', fontSize: '12px', cursor: rows.length === 0 ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}
         >

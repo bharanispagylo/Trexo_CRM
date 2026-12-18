@@ -132,7 +132,7 @@ const TASK_LIST_SELECT = {
   parentId: true
 };
 
-// Ultra-light projection for list views (omits description, recurrence, and detail-only billing/client fields)
+// Ultra-light projection for list views (omits description and detail-only billing/client fields, keeps recurrence metadata for filtering)
 const {
   description: _omitDesc,
   clientId: _omitClientId,
@@ -140,9 +140,6 @@ const {
   isBillable: _omitIsBillable,
   billableAmount: _omitBillableAmt,
   employeeHours: _omitEmpHrs,
-  recurringTemplateId: _omitRecTpl,
-  recurrenceFrequency: _omitRecFreq,
-  recurrenceDetail: _omitRecDet,
   nextOccurrence: _omitNextOcc,
   lastOccurrence: _omitLastOcc,
   ...TASK_COMPACT_SELECT
@@ -638,6 +635,12 @@ const compression = require('compression');
 
 app.use(compression());
 app.use(cors());
+app.use((req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
@@ -3338,7 +3341,7 @@ app.post('/api/tasks', async (req, res) => {
     taskData.createdBy = finalCreatedBy;
 
     // Sanitize and convert dates
-    ['dueDate', 'assignedDate', 'deliveredDate', 'nextOccurrence', 'lastOccurrence'].forEach(key => {
+    ['startDate', 'endDate', 'dueDate', 'assignedDate', 'deliveredDate', 'nextOccurrence', 'lastOccurrence'].forEach(key => {
       if (taskData[key]) {
         const d = new Date(taskData[key]);
         if (!isNaN(d.getTime())) {
@@ -3554,7 +3557,7 @@ app.put('/api/tasks/:id', async (req, res) => {
     }
 
     // Sanitize and convert dates
-    ['dueDate', 'assignedDate', 'deliveredDate', 'nextOccurrence', 'lastOccurrence'].forEach(key => {
+    ['startDate', 'endDate', 'dueDate', 'assignedDate', 'deliveredDate', 'nextOccurrence', 'lastOccurrence'].forEach(key => {
       if (taskData[key] !== undefined) {
         if (taskData[key]) {
           const d = new Date(taskData[key]);
@@ -4645,9 +4648,9 @@ app.get('/api/reports/status-based', async (req, res) => {
 
     // ── Step 3: fetch task details with optional filters ──────────────────────
     const taskWhere = { id: { in: taskIds } };
-    if (status  && status  !== 'All')          taskWhere.status   = status;
-    if (project && project !== 'All Projects') taskWhere.projectRef = { name: project };
-    if (client  && client  !== 'All Clients')  taskWhere.clientId = client;
+    if (status  && status  !== 'All')          taskWhere.status     = { equals: status, mode: 'insensitive' };
+    if (project && project !== 'All Projects') taskWhere.projectRef = { name: { equals: project, mode: 'insensitive' } };
+    if (client  && client  !== 'All Clients')  taskWhere.OR         = [{ clientId: client }, { projectRef: { clientId: client } }];
 
     const tasks = await prisma.task.findMany({
       where: taskWhere,

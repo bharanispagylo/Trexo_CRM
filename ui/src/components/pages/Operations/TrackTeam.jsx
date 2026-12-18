@@ -252,7 +252,10 @@ export default function TrackTeam({ user, isActive = true, onMemberClick }) {
             padding: 0,
             marginBottom: '1.5rem'
           }}
-          onClick={() => setAddingMember(false)}
+          onClick={() => {
+            setAddingMember(false);
+            setMemberForm({ name: '', designation: '', role: 'Employee' });
+          }}
         >
           ← Back to Team Members
         </button>
@@ -348,7 +351,10 @@ export default function TrackTeam({ user, isActive = true, onMemberClick }) {
             </div>
 
             <div className="form-actions">
-              <button className="saas-btn-secondary" onClick={() => setAddingMember(false)}>Cancel</button>
+              <button className="saas-btn-secondary" onClick={() => {
+                setAddingMember(false);
+                setMemberForm({ name: '', designation: '', role: 'Employee' });
+              }}>Cancel</button>
               <button className="saas-btn-primary" onClick={handleSaveMember}>
                 Save Member
               </button>
@@ -508,7 +514,10 @@ export default function TrackTeam({ user, isActive = true, onMemberClick }) {
                 <button
                   className="saas-btn-submit team-btn-add"
                   style={{ background: '#2563eb', color: 'white', border: 'none', padding: '0.5rem 1rem', fontSize: '12px', borderRadius: '8px', cursor: 'pointer', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '6px' }}
-                  onClick={() => setAddingMember(true)}
+                  onClick={() => {
+                    setMemberForm({ name: '', designation: '', role: 'Employee' });
+                    setAddingMember(true);
+                  }}
                 >
                   <svg className="team-btn-plus-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M12 5v14M5 12h14"></path></svg>
                   <span className="team-btn-text">Add Member</span>

@@ -30,7 +30,9 @@ jobs:
             # --- API ---
             cd /var/projects/Trexo_CRM/api
             npm install --production
-            npx prisma generate
+            npx --no-install prisma generate
+            # Apply any pending migrations from prisma/migrations (fails the deploy on error)
+            npx --no-install prisma migrate deploy
             pm2 restart trexo-api || pm2 start npm --name "trexo-api" -- start
             pm2 save
 
