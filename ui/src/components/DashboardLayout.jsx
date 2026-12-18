@@ -20,6 +20,7 @@ import TimesheetOverall from './pages/Administration/TimesheetOverall';
 import DailyLoadIndividual from './pages/Administration/DailyLoadIndividual';
 import DailyLoadAll from './pages/Administration/DailyLoadAll';
 import BugCapture from './pages/Operations/BugCapture';
+import PendingApproval from './pages/Administration/PendingApproval';
 
 
 // Helper to parse deep-link paths like /projects/Name or /tasks/abc123
@@ -90,6 +91,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   const lastPathnameRef = useRef(window.location.pathname);
   const [visitedTabs, setVisitedTabs] = useState([activeTab]);
   const [dailyLoadUserId, setDailyLoadUserId] = useState(null);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
 
   useEffect(() => {
     if (!visitedTabs.includes(activeTab)) {
@@ -403,6 +405,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         setActiveTab('overview');
       } else if (activeTab === 'edit-user' && !can('users', 'edit') && user?.role?.toLowerCase() !== 'admin') {
         setActiveTab('overview');
+      } else if (activeTab === 'pending-approval' && user?.role?.toLowerCase() !== 'admin') {
+        setActiveTab('overview');
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -424,8 +428,41 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     }
   };
 
+  const fetchPendingRequestsCount = async () => {
+    if (user?.role?.toLowerCase() !== 'admin') {
+      setPendingRequestsCount(0);
+      return;
+    }
+    try {
+      const data = await api.get('/project-access-requests?status=Pending');
+      setPendingRequestsCount(Array.isArray(data) ? data.length : 0);
+    } catch (err) {
+      // Silently ignore polling errors
+    }
+  };
+
   useEffect(() => {
     fetchNotifications();
+    fetchPendingRequestsCount();
+
+    const handleDataChanged = (e) => {
+      const path = e?.detail?.path || '';
+      if (!path || path.includes('/project-access-requests') || path.includes('/projects')) {
+        fetchPendingRequestsCount();
+      }
+    };
+    const handleWindowFocus = () => fetchPendingRequestsCount();
+    window.addEventListener('crmDataChanged', handleDataChanged);
+    window.addEventListener('focus', handleWindowFocus);
+    const interval = user?.role?.toLowerCase() === 'admin'
+      ? setInterval(fetchPendingRequestsCount, 30000)
+      : null;
+
+    return () => {
+      window.removeEventListener('crmDataChanged', handleDataChanged);
+      window.removeEventListener('focus', handleWindowFocus);
+      if (interval) clearInterval(interval);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
@@ -864,6 +901,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
           return <Reports isActive={isTabActive} user={user} onNavigateToTask={(taskData) => navigateToTaskDetail(taskData, 'reports')} />;
         case 'bug-capture':
           return <BugCapture user={user} />;
+        case 'pending-approval':
+          return <PendingApproval isActive={isTabActive} />;
         default:
           return renderOverview(
             setActiveTab,
@@ -877,7 +916,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     const allTabIds = [
       'overview', 'projects', 'estimations', 'wishlist', 'clients', 'track-team', 'tasks', 'task-groups',
       'archive', 'users', 'roles', 'add-user', 'edit-user', 'timesheet-overall', 'daily-load-all',
-      'daily-load-individual', 'reports-status-based', 'reports', 'bug-capture'
+      'daily-load-individual', 'reports-status-based', 'reports', 'bug-capture', 'pending-approval'
     ];
 
     // If activeTab is none of the defined ones, treat it as overview/default
@@ -955,13 +994,14 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     setMobileMoreOpen(false);
   };
 
-  const NavItem = ({ id, label, icon }) => (
+  const NavItem = ({ id, label, icon, className = '', badgeCount = 0 }) => (
     <button 
-      className={`nav-item ${activeTab === id ? 'active' : ''}`} 
+      className={`nav-item ${activeTab === id ? 'active' : ''} ${className}`.trim()} 
       onClick={() => navigateToTab(id)}
     >
       <span className="nav-icon">{icon}</span>
       <span className="nav-label">{label}</span>
+      {badgeCount > 0 && <span className="nav-pending-badge">{badgeCount}</span>}
     </button>
   );
 
@@ -990,6 +1030,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       case 'daily-load-individual': return { title: 'Daily Load - Individual', back: 'Reports', id: 'DailyLoadIndividual' };
       case 'archive': return { title: 'Archive', back: 'Admin', id: 'Archive' };
       case 'bug-capture': return { title: 'Bug Capture Extension', back: 'Operations', id: 'BugCapture' };
+      case 'pending-approval': return { title: 'Pending Approval', back: 'Admin', id: 'PendingApproval' };
 
       default: return { title: 'Dashboard', back: 'Main', id: 'Overview' };
     }
@@ -1078,6 +1119,20 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
 
           <div className="saas-nav-group">
             <NavItem id="bug-capture" label="Bug Capture" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>} />
+            {user?.role?.toLowerCase() === 'admin' && (
+              <NavItem
+                id="pending-approval"
+                label="Pending Approval"
+                className={pendingRequestsCount > 0 ? 'nav-item-pending-alert' : ''}
+                badgeCount={pendingRequestsCount}
+                icon={
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                    <polyline points="22 4 12 14.01 9 11.01" />
+                  </svg>
+                }
+              />
+            )}
           </div>
 
         </div>

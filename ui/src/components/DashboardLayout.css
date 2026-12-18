@@ -199,6 +199,42 @@
   color: #2563eb;
 }
 
+.nav-item.nav-item-pending-alert {
+  background-color: #fef2f2;
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.nav-item.nav-item-pending-alert .nav-icon {
+  color: #dc2626;
+}
+
+.nav-item.nav-item-pending-alert:hover,
+.nav-item.nav-item-pending-alert.active {
+  background-color: #fee2e2;
+  color: #b91c1c;
+}
+
+.nav-item.nav-item-pending-alert:hover .nav-icon,
+.nav-item.nav-item-pending-alert.active .nav-icon {
+  color: #b91c1c;
+}
+
+.nav-pending-badge {
+  margin-left: auto;
+  min-width: 19px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: #dc2626;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* Favorites Section */
 .saas-fav-item {
   display: flex;

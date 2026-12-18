@@ -7,6 +7,7 @@ import './Tasks.css';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { buildProjectColorMap } from '../../../utils/projectColors';
 
 // Session cache for loaded project lists & details so opening or revisiting renders immediately
 const projectDetailCache = new Map();
@@ -135,7 +136,9 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
   const [editingListName, setEditingListName] = useState('');
   const [togglingFavoriteId, setTogglingFavoriteId] = useState(null);
   const [togglingProjectFavId, setTogglingProjectFavId] = useState(null);
-  const [projectListTab, setProjectListTab] = useState('favorites'); // 'favorites' | 'all'
+  const [projectListTab, setProjectListTab] = useState('favorites'); // 'favorites' | 'all' | 'request-access'
+  const [accessRequests, setAccessRequests] = useState([]);
+  const [requestingProjectId, setRequestingProjectId] = useState(null);
   const [deletingListId, setDeletingListId] = useState(null);
   const [detailTab, setDetailTab] = useState(() => {
     const hash = window.location.hash.substring(1);
@@ -365,7 +368,37 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
   const { can, getLevel } = usePermissions();
   const { alert, confirm, toast } = useAlert();
 
-  const isTeamLeadOrAdmin = user?.role?.toLowerCase() === 'team lead' || user?.role?.toLowerCase() === 'admin';
+  const isAdmin = user?.role?.toLowerCase() === 'admin';
+  const isTeamLeadOrAdmin = user?.role?.toLowerCase() === 'team lead' || isAdmin;
+
+  const isUserAssignedToProject = (proj) => {
+    if (!proj || !user) return false;
+    const rawMembers = (proj.members || '').split(',').map(m => m.trim().toLowerCase()).filter(Boolean);
+    const userIdentifiers = [
+      user.id,
+      user.fullName,
+      user.name,
+      user.email,
+      `${user.firstName || ''} ${user.lastName || ''}`.trim()
+    ].filter(Boolean).map(s => s.toLowerCase());
+    return userIdentifiers.some(id => rawMembers.includes(id));
+  };
+
+  const handleRequestProjectAccess = async (e, proj) => {
+    if (e) e.stopPropagation();
+    if (!proj || requestingProjectId) return;
+    setRequestingProjectId(proj.id);
+    try {
+      const created = await api.post('/project-access-requests', { projectId: proj.id });
+      setAccessRequests(prev => [created, ...prev.filter(r => r.id !== created.id)]);
+      toast(`Access request sent for "${proj.name}"`, 'success');
+    } catch (err) {
+      console.error('Request access failed:', err);
+      toast(err?.message || 'Failed to send access request', 'error');
+    } finally {
+      setRequestingProjectId(null);
+    }
+  };
 
   const isMemberOfProject = (proj) => {
     if (!proj) return false;
@@ -628,14 +661,20 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
     }
     if (!silent && !projectsListCache) setLoading(true);
     try {
-      const [projData, clientData, userData] = await Promise.all([
+      const [projData, clientData, userData, accessReqData] = await Promise.all([
         api.get('/projects'),
         api.get('/clients'),
-        users.length === 0 ? api.get('/users') : Promise.resolve(null)
+        users.length === 0 ? api.get('/users') : Promise.resolve(null),
+        !isAdmin && user?.id
+          ? api.get(`/project-access-requests?userId=${encodeURIComponent(user.id)}`).catch(() => [])
+          : Promise.resolve(null)
       ]);
       if (userData) {
         usersListCache = userData;
         setUsers(userData);
+      }
+      if (Array.isArray(accessReqData)) {
+        setAccessRequests(accessReqData);
       }
       projectsListCache = projData || [];
       clientsListCache = clientData || [];
@@ -700,7 +739,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
 
   useAutoRefresh(() => {
     fetchData(true, true);
-  }, isActive, ['/projects', '/tasks', '/task-lists', '/project-queries', '/users', '/clients', '/estimations', '/wishlists']);
+  }, isActive, ['/projects', '/tasks', '/task-lists', '/project-queries', '/users', '/clients', '/estimations', '/wishlists', '/project-access-requests']);
 
   const toggleProjExpand = (projId) => {
     setExpandedProj(prev => ({
@@ -3587,30 +3626,40 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
     const viewLevel = getLevel('projects', 'view');
     let allowedProjects = projects;
 
-  if (viewLevel === 'Self') {
-    const loggedInId = user?.id || '';
-    allowedProjects = allowedProjects.filter(p => {
-      const rawMembers = (p.members || '').split(',').map(m => m.trim()).filter(m => m !== "");
-      if (!rawMembers.includes(loggedInId)) return false;
-      return true;
-    });
-  }
-
-  // Sort projects by name in ascending order (case-insensitive)
-  const sortedProjects = [...allowedProjects].sort((a, b) => {
-    const nameA = (a.name || '').toLowerCase();
-    const nameB = (b.name || '').toLowerCase();
-    if (nameA < nameB) return -1;
-    if (nameA > nameB) return 1;
-    return 0;
-  });
-
-  const favoriteProjectsCount = sortedProjects.filter(p => Boolean(p.isFavorite)).length;
-
-  const filteredProjects = sortedProjects.filter(p => {
-    if (projectListTab === 'favorites' && !p.isFavorite) {
-      return false;
+    if (!isAdmin) {
+      allowedProjects = allowedProjects.filter(p => isUserAssignedToProject(p));
+    } else if (viewLevel === 'Self') {
+      allowedProjects = allowedProjects.filter(p => isUserAssignedToProject(p));
     }
+
+    const sortByName = (list) => [...list].sort((a, b) => {
+      const nameA = (a.name || '').toLowerCase();
+      const nameB = (b.name || '').toLowerCase();
+      if (nameA < nameB) return -1;
+      if (nameA > nameB) return 1;
+      return 0;
+    });
+
+    const sortedProjects = sortByName(allowedProjects);
+    const requestableProjects = !isAdmin
+      ? sortByName(projects.filter(p => !isUserAssignedToProject(p)))
+      : [];
+
+    const pendingRequestByProjectId = new Map();
+    accessRequests.forEach(req => {
+      if (req.status === 'Pending' && !pendingRequestByProjectId.has(req.projectId)) {
+        pendingRequestByProjectId.set(req.projectId, req);
+      }
+    });
+
+    const favoriteProjectsCount = sortedProjects.filter(p => Boolean(p.isFavorite)).length;
+    const isRequestAccessTab = !isAdmin && projectListTab === 'request-access';
+    const tabSourceProjects = isRequestAccessTab ? requestableProjects : sortedProjects;
+
+    const filteredProjects = tabSourceProjects.filter(p => {
+      if (projectListTab === 'favorites' && !p.isFavorite) {
+        return false;
+      }
     if (statusFilter !== 'All') {
       const status = p.status || 'Active';
       if (status !== statusFilter) return false;
@@ -3631,6 +3680,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
   const startIndex = (currentPage - 1) * pageSize;
   const endIndex = startIndex + pageSize;
   const paginatedProjects = filteredProjects.slice(startIndex, endIndex);
+  const projectColorMap = buildProjectColorMap(projects);
 
   const handleSelectAll = (e) => {
     if (e.target.checked) {
@@ -3683,7 +3733,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
       {/* Add Project Form */}
       {showForm && renderForm()}
 
-      {/* Project List Tabs — Favorite Projects first, then All Projects */}
+      {/* Project List Tabs */}
       <div className="projects-list-tabs" role="tablist" aria-label="Project views">
         <button
           type="button"
@@ -3702,16 +3752,35 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
           className={`proj-list-tab ${projectListTab === 'all' ? 'active' : ''}`}
           onClick={() => { setProjectListTab('all'); setCurrentPage(1); }}
         >
-          All Projects
+          {isAdmin ? 'All Projects' : 'Assigned Projects'}
           <span className="proj-tab-count">{sortedProjects.length}</span>
         </button>
+        {!isAdmin && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={projectListTab === 'request-access'}
+            className={`proj-list-tab ${projectListTab === 'request-access' ? 'active' : ''}`}
+            onClick={() => { setProjectListTab('request-access'); setCurrentPage(1); }}
+          >
+            Request Access
+          </button>
+        )}
       </div>
 
       {/* Projects Table Container */}
       <div className="saas-table-container" style={{ padding: '0', border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>
         {/* Table Top Bar */}
         <div className="projects-table-header-bar">
-          <span style={{ fontWeight: '700', color: '#0f172a', fontSize: '0.95rem' }}>{projectListTab === 'favorites' ? 'Favorite Projects' : 'Total Projects'}: {filteredProjects.length || 0}</span>
+          <span style={{ fontWeight: '700', color: '#0f172a', fontSize: '0.95rem' }}>
+            {projectListTab === 'favorites'
+              ? 'Favorite Projects'
+              : isRequestAccessTab
+                ? 'Request Access'
+                : isAdmin
+                  ? 'Total Projects'
+                  : 'Assigned Projects'}: {filteredProjects.length || 0}
+          </span>
           
           <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
             <select
@@ -3778,16 +3847,16 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
                   <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
                     {projectListTab === 'favorites' ? (
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.65rem' }}>
-                        <span>No favorite projects yet. Star any project from All Projects to add it here.</span>
+                        <span>No favorite projects yet. Star any project from {isAdmin ? 'All Projects' : 'Assigned Projects'} to add it here.</span>
                         <button
                           type="button"
                           onClick={() => { setProjectListTab('all'); setCurrentPage(1); }}
                           style={{ padding: '0.4rem 0.9rem', borderRadius: '7px', border: '1px solid #bfdbfe', background: '#eff6ff', color: '#2563eb', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
                         >
-                          View All Projects
+                          {isAdmin ? 'View All Projects' : 'View Assigned Projects'}
                         </button>
                       </div>
-                    ) : 'No projects in this view.'}
+                    ) : isRequestAccessTab ? 'All available projects are already assigned to you.' : 'No projects in this view.'}
                   </td>
                 </tr>
               ) : (
@@ -3812,13 +3881,19 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
                         {startIndex + idx + 1}
                       </td>
                       <td style={{ padding: '0.55rem 1rem' }}>
-                        <span 
-                          className="project-name-link"
-                          style={{ color: '#2563eb', fontWeight: 400, fontSize: '12px', cursor: 'pointer', transition: 'color 0.15s' }}
-                          onMouseEnter={() => prefetchProjectDetail(proj)}
-                          onClick={() => openProjectDetail(proj, 'Tasks')}
-                        >
-                          {proj.name}
+                        <span className="project-name-cell">
+                          <span
+                            className="project-color-dot"
+                            style={{ backgroundColor: projectColorMap.get(proj.id)?.activeBg || '#cbd5e1' }}
+                          />
+                          <span 
+                            className="project-name-link"
+                            style={{ color: '#2563eb', fontWeight: 400, fontSize: '12px', cursor: 'pointer', transition: 'color 0.15s' }}
+                            onMouseEnter={() => prefetchProjectDetail(proj)}
+                            onClick={() => openProjectDetail(proj, 'Tasks')}
+                          >
+                            {proj.name}
+                          </span>
                         </span>
                       </td>
                       <td style={{ padding: '0.55rem 1rem' }}>
@@ -3840,29 +3915,46 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
                       </td>
                       <td style={{ padding: '0.55rem 1.5rem', textAlign: 'center' }}>
                         <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', alignItems: 'center' }}>
-                          {projectListTab === 'all' && (
-                            <button
-                              type="button"
-                              className={`proj-fav-btn ${proj.isFavorite ? 'is-fav' : ''}`}
-                              disabled={togglingProjectFavId === proj.id}
-                              title={proj.isFavorite ? 'Remove from Favorite Projects' : 'Add to Favorite Projects'}
-                              aria-label={proj.isFavorite ? 'Remove from Favorite Projects' : 'Add to Favorite Projects'}
-                              onClick={(e) => handleToggleProjectFavorite(e, proj)}
-                            >
-                              <svg viewBox="0 0 24 24" width="16" height="16" fill={proj.isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
-                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-                              </svg>
-                            </button>
-                          )}
-                          {/* Delete Button */}
-                          {canDeleteProject(proj) && (
-                            <button 
-                              style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.25rem' }} 
-                              title="Delete Project"
-                              onClick={() => handleRemove(proj.id)}
-                            >
-                              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                            </button>
+                          {isRequestAccessTab ? (
+                            pendingRequestByProjectId.has(proj.id) ? (
+                              <span className="proj-pending-badge">Pending Approval</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="proj-request-access-btn"
+                                disabled={requestingProjectId === proj.id}
+                                onClick={(e) => handleRequestProjectAccess(e, proj)}
+                              >
+                                {requestingProjectId === proj.id ? 'Requesting...' : 'Request Access'}
+                              </button>
+                            )
+                          ) : (
+                            <>
+                              {projectListTab === 'all' && (
+                                <button
+                                  type="button"
+                                  className={`proj-fav-btn ${proj.isFavorite ? 'is-fav' : ''}`}
+                                  disabled={togglingProjectFavId === proj.id}
+                                  title={proj.isFavorite ? 'Remove from Favorite Projects' : 'Add to Favorite Projects'}
+                                  aria-label={proj.isFavorite ? 'Remove from Favorite Projects' : 'Add to Favorite Projects'}
+                                  onClick={(e) => handleToggleProjectFavorite(e, proj)}
+                                >
+                                  <svg viewBox="0 0 24 24" width="16" height="16" fill={proj.isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
+                                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                                  </svg>
+                                </button>
+                              )}
+                              {/* Delete Button */}
+                              {canDeleteProject(proj) && (
+                                <button 
+                                  style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.25rem' }} 
+                                  title="Delete Project"
+                                  onClick={() => handleRemove(proj.id)}
+                                >
+                                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>
@@ -3880,16 +3972,16 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
             <div style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8', fontSize: '0.9rem' }}>
               {projectListTab === 'favorites' ? (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.65rem' }}>
-                  <span>No favorite projects yet. Star any project from All Projects to add it here.</span>
+                  <span>No favorite projects yet. Star any project from {isAdmin ? 'All Projects' : 'Assigned Projects'} to add it here.</span>
                   <button
                     type="button"
                     onClick={() => { setProjectListTab('all'); setCurrentPage(1); }}
                     style={{ padding: '0.4rem 0.9rem', borderRadius: '7px', border: '1px solid #bfdbfe', background: '#eff6ff', color: '#2563eb', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
                   >
-                    View All Projects
+                    {isAdmin ? 'View All Projects' : 'View Assigned Projects'}
                   </button>
                 </div>
-              ) : 'No projects in this view.'}
+              ) : isRequestAccessTab ? 'All available projects are already assigned to you.' : 'No projects in this view.'}
             </div>
           ) : (
             paginatedProjects.map((proj, idx) => {
@@ -3905,12 +3997,18 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
                 <div className="mobile-project-row" key={proj.id}>
                   <div className="mpr-left">
                     <span className="mp-index">#{startIndex + idx + 1}</span>
-                    <span 
-                      onTouchStart={() => prefetchProjectDetail(proj)}
-                      onClick={() => openProjectDetail(proj, 'Tasks')}
-                      className="mp-name-link"
-                    >
-                      {proj.name}
+                    <span className="project-name-cell">
+                      <span
+                        className="project-color-dot"
+                        style={{ backgroundColor: projectColorMap.get(proj.id)?.activeBg || '#cbd5e1' }}
+                      />
+                      <span 
+                        onTouchStart={() => prefetchProjectDetail(proj)}
+                        onClick={() => openProjectDetail(proj, 'Tasks')}
+                        className="mp-name-link"
+                      >
+                        {proj.name}
+                      </span>
                     </span>
                   </div>
                   <div className="mpr-right">
@@ -3918,28 +4016,45 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
                       {displayStatus}
                     </span>
                     <div className="mpr-actions">
-                      {projectListTab === 'all' && (
-                        <button
-                          type="button"
-                          className={`proj-fav-btn ${proj.isFavorite ? 'is-fav' : ''}`}
-                          disabled={togglingProjectFavId === proj.id}
-                          title={proj.isFavorite ? 'Remove from Favorite Projects' : 'Add to Favorite Projects'}
-                          aria-label={proj.isFavorite ? 'Remove from Favorite Projects' : 'Add to Favorite Projects'}
-                          onClick={(e) => handleToggleProjectFavorite(e, proj)}
-                        >
-                          <svg viewBox="0 0 24 24" width="15" height="15" fill={proj.isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
-                            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-                          </svg>
-                        </button>
-                      )}
-                      {canDeleteProject(proj) && (
-                        <button
-                          className="mp-action-btn delete"
-                          title="Delete Project"
-                          onClick={() => handleRemove(proj.id)}
-                        >
-                          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                        </button>
+                      {isRequestAccessTab ? (
+                        pendingRequestByProjectId.has(proj.id) ? (
+                          <span className="proj-pending-badge">Pending Approval</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="proj-request-access-btn"
+                            disabled={requestingProjectId === proj.id}
+                            onClick={(e) => handleRequestProjectAccess(e, proj)}
+                          >
+                            {requestingProjectId === proj.id ? 'Requesting...' : 'Request Access'}
+                          </button>
+                        )
+                      ) : (
+                        <>
+                          {projectListTab === 'all' && (
+                            <button
+                              type="button"
+                              className={`proj-fav-btn ${proj.isFavorite ? 'is-fav' : ''}`}
+                              disabled={togglingProjectFavId === proj.id}
+                              title={proj.isFavorite ? 'Remove from Favorite Projects' : 'Add to Favorite Projects'}
+                              aria-label={proj.isFavorite ? 'Remove from Favorite Projects' : 'Add to Favorite Projects'}
+                              onClick={(e) => handleToggleProjectFavorite(e, proj)}
+                            >
+                              <svg viewBox="0 0 24 24" width="15" height="15" fill={proj.isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
+                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                              </svg>
+                            </button>
+                          )}
+                          {canDeleteProject(proj) && (
+                            <button
+                              className="mp-action-btn delete"
+                              title="Delete Project"
+                              onClick={() => handleRemove(proj.id)}
+                            >
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
