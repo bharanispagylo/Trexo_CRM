@@ -1233,5 +1233,6 @@ module.exports = {
   ensureDefaultRequiredDocumentsForAllEmployees,
   addRequiredDocumentsForEmployee,
   computeEmployeeDocumentStatus,
+  toVisibleDocuments,
   registerEmployeeDocumentRoutes
 };

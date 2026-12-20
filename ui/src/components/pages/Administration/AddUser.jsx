@@ -488,7 +488,7 @@ export default function AddUser({ onBack }) {
 
               <div className="doc-req-summary">
                 {selectedDocs.length + customDocs.length === 0
-                  ? 'No documents selected yet. You can also add documents later from Employee Documents.'
+                  ? 'No documents selected yet. You can also add documents later in the Documents tab of the employee record.'
                   : `${selectedDocs.length + customDocs.length} document${selectedDocs.length + customDocs.length > 1 ? 's' : ''} will be assigned to this employee.`}
               </div>
             </div>

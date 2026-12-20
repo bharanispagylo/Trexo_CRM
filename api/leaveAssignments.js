@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const { COMP_OFF, EXPIRY_MONTHS, getExpiry, summarizeCompOff, getAvailableFor, getExpiryWarnings } = require('./compOff');
 
 // Leave assignment ledger: named accrual rules, per-employee rule + accrual window, and an
 // append-only history of every leave credit. An employee's earned leave for a year is the sum
@@ -7,10 +8,12 @@ const jwt = require('jsonwebtoken');
 
 const CASUAL = 'Casual Leave';
 const SICK = 'Sick Leave';
-const LEAVE_TYPES = [CASUAL, SICK];
+const LEAVE_TYPES = [CASUAL, SICK]; // Types that accrue monthly
 const EARNED_ENTRY_TYPES = ['Accrual', 'Reversal', 'Manual'];
+const DEFAULT_RULE = { id: 'rule_standard', name: 'Standard Accrual' }; // Given to every new employee
 const MAX_RATE_PER_MONTH = 31;
 const MAX_MANUAL_DAYS = 365;
+const MAX_CARRYOVER_DAYS = 365;
 
 const roundDays = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
@@ -19,6 +22,11 @@ const isValidDateKey = (value) => {
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
+
+// Comp-off expiry depends on the exact day, so it follows the office's date rather than the server's
+const todayKey = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+}).format(new Date());
 
 const displayName = (user) =>
   user.fullName || `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email || 'Employee';
@@ -67,6 +75,32 @@ async function ensureLeaveAssignmentSchema(prisma) {
   await prisma.$executeRawUnsafe(
     `CREATE INDEX IF NOT EXISTS leave_assignment_history_user_id_year_idx ON public.leave_assignment_history (user_id, year)`
   );
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS public.leave_carryover_limits (
+      year INTEGER PRIMARY KEY,
+      max_days DOUBLE PRECISION,
+      updated_by TEXT,
+      updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+    )`);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS public.comp_off_requests (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      work_date TEXT NOT NULL,
+      days DOUBLE PRECISION NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Pending',
+      rejection_reason TEXT,
+      action_by TEXT,
+      action_date TIMESTAMP(3),
+      created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+    )`);
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS comp_off_requests_user_id_idx ON public.comp_off_requests (user_id)`);
+  // One open or approved request per employee and date worked
+  await prisma.$executeRawUnsafe(
+    `CREATE UNIQUE INDEX IF NOT EXISTS comp_off_requests_one_per_day ON public.comp_off_requests (user_id, work_date) WHERE status <> 'Rejected'`
+  );
 
   // One-time move from the single global policy to rules: the old rates become "Standard Accrual",
   // assigned to every existing employee with the dates that applied to them until now. Runs in one
@@ -76,12 +110,12 @@ async function ensureLeaveAssignmentSchema(prisma) {
   await prisma.$transaction([
     prisma.$executeRawUnsafe(`
       INSERT INTO public.leave_accrual_rules (id, name, casual_per_month, sick_per_month)
-      SELECT 'rule_standard', 'Standard Accrual', casual_per_month, sick_per_month
+      SELECT '${DEFAULT_RULE.id}', '${DEFAULT_RULE.name}', casual_per_month, sick_per_month
       FROM public.leave_settings WHERE id = 'default' AND ledger_start_year IS NULL
       ON CONFLICT DO NOTHING`),
     prisma.$executeRawUnsafe(`
       INSERT INTO public.leave_rule_assignments (user_id, rule_id, accrual_start_date, accrual_end_date)
-      SELECT u.id::text, 'rule_standard',
+      SELECT u.id::text, '${DEFAULT_RULE.id}',
         GREATEST(
           COALESCE(
             (SELECT b.join_date FROM public.leave_balances b
@@ -212,6 +246,162 @@ async function postAutoAccruals(prisma, users, targetYear, now = new Date()) {
   return { frozen: false, earnedByUser, assignmentsByUser };
 }
 
+// Returns (year) => the most days an employee may carry into that year, or null for no limit.
+// A limit stays in force for later years until another one is set.
+async function getCarryoverLimits(prisma) {
+  const limits = await prisma.leaveCarryoverLimit.findMany({ orderBy: { year: 'desc' } });
+  return (year) => limits.find(l => l.year <= year)?.maxDays ?? null;
+}
+
+// Comp-off credits, corrections and leave for one employee, or for everyone
+async function loadCompOffRecords(prisma, userId) {
+  const where = userId ? { userId } : {};
+  const [entries, requests, limitFor, balances] = await Promise.all([
+    prisma.leaveAssignmentHistory.findMany({
+      where: { ...where, entryType: 'Manual', leaveType: COMP_OFF },
+      select: { userId: true, days: true, effectiveDate: true }
+    }),
+    prisma.leaveRequest.findMany({
+      where: { ...where, status: { in: ['Approved', 'Pending'] }, leaveType: { contains: 'comp', mode: 'insensitive' } },
+      select: { userId: true, startDate: true, endDate: true, totalDays: true, status: true }
+    }),
+    getCarryoverLimits(prisma),
+    prisma.leaveBalance.findMany({ where, select: { userId: true, year: true, casualBf: true, medicalBf: true } })
+  ]);
+  const carriedByUserYear = new Map(balances.map(b => [`${b.userId}|${b.year}`, b.casualBf + b.medicalBf]));
+  const toUsage = (r) => ({ start: r.startDate, end: r.endDate || r.startDate, days: r.totalDays });
+
+  return (id) => {
+    const own = entries.filter(e => e.userId === id);
+    const ownRequests = requests.filter(r => r.userId === id);
+    return {
+      credits: own.filter(e => e.days > 0).map(e => ({ date: e.effectiveDate, days: e.days })),
+      corrections: own.filter(e => e.days < 0).map(e => ({ start: e.effectiveDate, end: e.effectiveDate, days: -e.days })),
+      approved: ownRequests.filter(r => r.status === 'Approved').map(toUsage),
+      nextYearLimit: (year) => limitFor(year + 1),
+      pending: ownRequests.filter(r => r.status === 'Pending').map(toUsage),
+      // Comp-off may use whatever casual and sick leave left of the limit
+      carryRoom: (year) => {
+        const limit = limitFor(year);
+        return limit === null ? Infinity : Math.max(0, limit - (carriedByUserYear.get(`${id}|${year}`) || 0));
+      }
+    };
+  };
+}
+
+// Adds the comp-off figures, and this year's expiry warnings, to balance rows. Worked out on every
+// read, because days expire daily. Pass userId when the rows are for one employee.
+async function withCompOff(prisma, balances, year, userId) {
+  const recordsFor = await loadCompOffRecords(prisma, userId);
+  const today = todayKey();
+  return balances.map(balance => {
+    const { credits, corrections, approved, carryRoom, nextYearLimit } = recordsFor(balance.userId);
+    return {
+      ...balance,
+      compOff: summarizeCompOff({ credits, corrections, leaves: approved, carryRoom, year, today }),
+      expiryWarnings: year !== Number(today.slice(0, 4)) ? [] : getExpiryWarnings({
+        casual: balance.casualLeave.balance,
+        sick: balance.medicalLeave.balance,
+        credits,
+        usages: [...approved, ...corrections],
+        carryRoom,
+        limit: nextYearLimit(year),
+        today
+      })
+    };
+  });
+}
+
+// One employee's leave for this year, with every entry ever made in their leave history
+async function getLeaveRecord(prisma, userId) {
+  const year = Number(todayKey().slice(0, 4));
+  const [row, history] = await Promise.all([
+    prisma.leaveBalance.findUnique({ where: { userId_year: { userId, year } } }),
+    prisma.leaveAssignmentHistory.findMany({ where: { userId }, orderBy: [{ effectiveDate: 'desc' }, { createdAt: 'desc' }] })
+  ]);
+  const summarize = (leaveType, bf = 0, earned = 0, used = 0) => {
+    const accrued = roundDays(history
+      .filter(e => e.year === year && e.source === 'Auto' && e.leaveType === leaveType)
+      .reduce((total, e) => total + e.days, 0));
+    const total = roundDays(bf + earned);
+    return { carriedOver: bf, accrued, manual: roundDays(earned - accrued), total, used, balance: roundDays(Math.max(0, total - used)) };
+  };
+  const casualLeave = summarize(CASUAL, row?.casualBf, row?.casualEarn, row?.casualUsed);
+  const medicalLeave = summarize(SICK, row?.medicalBf, row?.medicalEarn, row?.medicalUsed);
+  const [{ compOff, expiryWarnings }] = await withCompOff(prisma, [{ userId, casualLeave, medicalLeave }], year, userId);
+  return { year, casualLeave, medicalLeave, compOff, expiryWarnings, history };
+}
+
+// The id survives a rename; the name covers a database where an Admin had already made a rule with that name
+async function getDefaultRule(prisma) {
+  return await prisma.leaveAccrualRule.findUnique({ where: { id: DEFAULT_RULE.id } }) ||
+    prisma.leaveAccrualRule.findFirst({ where: { name: { equals: DEFAULT_RULE.name, mode: 'insensitive' } } });
+}
+
+/**
+ * Gives a new employee an accrual rule. Does nothing if an Admin has already set one up for them.
+ * @param ruleId     the rule an Admin chose, or empty for the default rule
+ * @param startDate  when leave starts accruing, YYYY-MM-DD (today if empty)
+ * @param actor      who added or approved the employee
+ * @returns whether a rule was assigned
+ */
+async function assignInitialRule(prisma, { user, ruleId, startDate, actor }) {
+  const rule = ruleId
+    ? await prisma.leaveAccrualRule.findUnique({ where: { id: ruleId } })
+    : await getDefaultRule(prisma);
+  if (!rule) return false;
+  const accrualStartDate = startDate || todayKey();
+  const { count } = await prisma.leaveRuleAssignment.createMany({
+    data: [{ userId: user.id, ruleId: rule.id, accrualStartDate }],
+    skipDuplicates: true
+  });
+  if (count === 0) return false;
+  await recordManualEntry(prisma, {
+    user,
+    admin: actor,
+    entryType: 'Rule Change',
+    year: Number(todayKey().slice(0, 4)),
+    ruleId: rule.id,
+    ruleName: rule.name,
+    effectiveDate: accrualStartDate,
+    remarks: `${ruleId ? 'Assigned' : 'Assigned by default:'} rule "${rule.name}" for a new employee, from ${accrualStartDate}`
+  });
+  return true;
+}
+
+// Puts each expiry warning in the employee's notifications once. There is no scheduled job, so this
+// runs when they open the app. The id is derived from the warning, so it is never repeated and stays read.
+const EXPIRY_NOTICE_TITLE = 'Leave expiring soon';
+async function syncExpiryNotifications(prisma, userId, warnings) {
+  const notices = warnings.map(({ leaveType, days, date, reason }) => {
+    const hash = crypto.createHash('sha256').update(`leave-expiry|${userId}|${leaveType}|${date}|${reason}`).digest('hex');
+    return {
+      id: `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`,
+      message: `Use ${days} ${days === 1 ? 'day' : 'days'} of ${leaveType === SICK ? 'Medical Leave' : leaveType} by ${date.split('-').reverse().join('-')}${reason === 'carryover' ? '. This is over the year-end carry-over limit' : ''}.`
+    };
+  });
+  // Leave that has since been used or has expired no longer needs a notice
+  await prisma.notification.deleteMany({ where: { userId, title: EXPIRY_NOTICE_TITLE, id: { notIn: notices.map(n => n.id) } } });
+  await prisma.notification.createMany({ data: notices.map(n => ({ ...n, userId, title: EXPIRY_NOTICE_TITLE })), skipDuplicates: true });
+  for (const { id, message } of notices) {
+    await prisma.notification.updateMany({ where: { id, message: { not: message } }, data: { message } });
+  }
+}
+
+// How many of the requested days the employee's comp-offs can cover on those dates
+async function getCompOffAvailable(prisma, userId, usage) {
+  const { credits, corrections, approved, pending, carryRoom } = (await loadCompOffRecords(prisma, userId))(userId);
+  return getAvailableFor({ credits, usages: [...approved, ...pending, ...corrections], carryRoom, usage });
+}
+
+// Same rule as the Holiday Calendar: Sundays and listed holidays are off, unless marked as a working day
+async function isNonWorkingDay(prisma, dateKey) {
+  const entry = await prisma.holiday.findFirst({ where: { date: dateKey } });
+  if (entry?.isWorkingDay) return false;
+  if (entry && entry.isLeave !== false) return true;
+  return new Date(`${dateKey}T00:00:00Z`).getUTCDay() === 0;
+}
+
 // Records an admin action. Entries with a type outside EARNED_ENTRY_TYPES are informational and
 // do not count towards earned leave (bring-forward is stored on the balance itself).
 async function recordManualEntry(prisma, { user, admin, ...entry }) {
@@ -262,8 +452,9 @@ function createLeaveAuth(prisma, JWT_SECRET) {
 /**
  * @param deps.refreshBalances  () => posts this month's accruals if that has not happened yet
  * @param deps.resyncFromYear   (year) => recalculates balances from that year to now and returns the current year's
+ * @param deps.refreshYear      (year) => recalculates that year, which may be a future one, and every later year up to now
  */
-function registerLeaveAssignmentRoutes(app, prisma, { requireUser, requireAdmin, ensureSchema, refreshBalances, resyncFromYear }) {
+function registerLeaveAssignmentRoutes(app, prisma, { requireUser, requireAdmin, ensureSchema, refreshBalances, resyncFromYear, refreshYear }) {
   const handle = (fn) => async (req, res) => {
     try {
       await ensureSchema();
@@ -290,11 +481,14 @@ function registerLeaveAssignmentRoutes(app, prisma, { requireUser, requireAdmin,
   });
 
   app.get('/api/leaves/accrual-rules', requireAdmin, handle(async (req, res) => {
-    const rules = await prisma.leaveAccrualRule.findMany({
-      orderBy: { name: 'asc' },
-      include: { _count: { select: { assignments: true } } }
-    });
-    res.json(rules.map(({ _count, ...rule }) => ({ ...rule, employeeCount: _count.assignments })));
+    const [rules, defaultRule] = await Promise.all([
+      prisma.leaveAccrualRule.findMany({
+        orderBy: { name: 'asc' },
+        include: { _count: { select: { assignments: true } } }
+      }),
+      getDefaultRule(prisma)
+    ]);
+    res.json(rules.map(({ _count, ...rule }) => ({ ...rule, employeeCount: _count.assignments, isDefault: rule.id === defaultRule?.id })));
   }));
 
   app.post('/api/leaves/accrual-rules', requireAdmin, handle(async (req, res) => {
@@ -326,6 +520,9 @@ function registerLeaveAssignmentRoutes(app, prisma, { requireUser, requireAdmin,
       include: { _count: { select: { assignments: true } } }
     });
     if (!rule) return res.status(404).json({ error: 'Accrual rule not found.' });
+    if (rule.id === (await getDefaultRule(prisma))?.id) {
+      return res.status(409).json({ error: `"${rule.name}" is given to new employees, so it cannot be deleted.` });
+    }
     if (rule._count.assignments > 0) {
       return res.status(409).json({ error: `"${rule.name}" is assigned to ${rule._count.assignments} employee(s). Move them to another rule first.` });
     }
@@ -376,16 +573,138 @@ function registerLeaveAssignmentRoutes(app, prisma, { requireUser, requireAdmin,
     res.json(balances.find(b => b.userId === userId) || null);
   }));
 
+  // The limit for this year and the next, for the Leave Assignment and Policy pages
+  app.get('/api/leaves/carryover-limits', requireUser, handle(async (req, res) => {
+    const limitFor = await getCarryoverLimits(prisma);
+    const currentYear = Number(todayKey().slice(0, 4));
+    res.json([currentYear, currentYear + 1].map(year => ({ year, maxDays: limitFor(year) })));
+  }));
+
+  app.put('/api/leaves/carryover-limits/:year', requireAdmin, handle(async (req, res) => {
+    const year = Number(req.params.year);
+    const currentYear = Number(todayKey().slice(0, 4));
+    if (![currentYear, currentYear + 1].includes(year)) {
+      return res.status(400).json({ error: `The limit can be set for ${currentYear} or ${currentYear + 1}.` });
+    }
+    const value = req.body?.maxDays;
+    const maxDays = value === null || value === '' ? null : roundDays(value);
+    if (value === undefined || (maxDays !== null && (!Number.isFinite(Number(value)) || maxDays < 0 || maxDays > MAX_CARRYOVER_DAYS))) {
+      return res.status(400).json({ error: `Enter a limit between 0 and ${MAX_CARRYOVER_DAYS} days, or leave it empty for no limit.` });
+    }
+    // Changing this year's limit must not change next year's, if that was already set
+    const data = { maxDays, updatedBy: displayName(req.leaveUser) };
+    await prisma.leaveCarryoverLimit.upsert({ where: { year }, create: { year, ...data }, update: data });
+    await refreshYear(year);
+    res.json({ year, maxDays });
+  }));
+
+  // The signed-in user's own warnings. The app calls this when it opens, so it also updates their notifications.
+  app.get('/api/leaves/expiry-warnings', requireUser, handle(async (req, res) => {
+    await refreshBalances();
+    const { expiryWarnings } = await getLeaveRecord(prisma, req.leaveUser.id);
+    await syncExpiryNotifications(prisma, req.leaveUser.id, expiryWarnings);
+    res.json(expiryWarnings);
+  }));
+
+  const withExpiry = (request) => ({ ...request, expires: getExpiry(request.workDate) });
+
+  // Admins see everyone's comp-off requests; other employees only ever get their own
+  app.get('/api/leaves/comp-off-requests', requireUser, handle(async (req, res) => {
+    const requests = await prisma.compOffRequest.findMany({
+      where: req.isLeaveAdmin ? {} : { userId: req.leaveUser.id },
+      orderBy: { createdAt: 'desc' }
+    });
+    res.json(requests.map(withExpiry));
+  }));
+
+  // Always for the signed-in user, whoever the request body names
+  app.post('/api/leaves/comp-off-requests', requireUser, handle(async (req, res) => {
+    const workDate = String(req.body?.workDate || '');
+    const days = Number(req.body?.days);
+    const reason = String(req.body?.reason || '').trim().slice(0, 500);
+    if (!isValidDateKey(workDate)) return res.status(400).json({ error: 'Enter the date you worked.' });
+    if (workDate > todayKey()) return res.status(400).json({ error: 'The date worked cannot be in the future.' });
+    if (getExpiry(workDate) < todayKey()) {
+      return res.status(400).json({ error: `Comp-offs expire after ${EXPIRY_MONTHS} months, so one for that date has already expired.` });
+    }
+    if (!(await isNonWorkingDay(prisma, workDate))) {
+      return res.status(400).json({ error: 'That date is a working day. Comp-off can only be requested for a Sunday or a holiday in the Holiday Calendar.' });
+    }
+    if (![0.5, 1].includes(days)) return res.status(400).json({ error: 'Choose a full day or a half day.' });
+    if (!reason) return res.status(400).json({ error: 'Describe the work you did.' });
+    try {
+      const request = await prisma.compOffRequest.create({
+        data: { userId: req.leaveUser.id, userName: displayName(req.leaveUser), workDate, days, reason }
+      });
+      res.status(201).json(withExpiry(request));
+    } catch (error) {
+      if (error.code !== 'P2002') throw error;
+      res.status(409).json({ error: 'You already have a comp-off request for that date.' });
+    }
+  }));
+
+  app.put('/api/leaves/comp-off-requests/:id/status', requireAdmin, handle(async (req, res) => {
+    const { id } = req.params;
+    const status = req.body?.status;
+    if (!['Approved', 'Rejected'].includes(status)) return res.status(400).json({ error: 'Choose Approve or Reject.' });
+    const request = await prisma.compOffRequest.findUnique({ where: { id } });
+    if (!request) return res.status(404).json({ error: 'Comp-off request not found. It may have been cancelled.' });
+    const isApproved = status === 'Approved';
+    const expiry = getExpiry(request.workDate);
+    if (isApproved && expiry < todayKey()) {
+      return res.status(400).json({ error: `This comp-off expired after ${expiry.split('-').reverse().join('-')}, so it can only be rejected.` });
+    }
+
+    // The status change and the credit succeed or fail together, and only one Admin's decision counts
+    const updated = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.compOffRequest.updateMany({
+        where: { id, status: 'Pending' },
+        data: {
+          status,
+          rejectionReason: isApproved ? null : String(req.body?.rejectionReason || '').trim().slice(0, 500) || null,
+          actionBy: displayName(req.leaveUser),
+          actionDate: new Date()
+        }
+      });
+      if (count === 0) return null;
+      if (isApproved) {
+        await recordManualEntry(tx, {
+          user: { id: request.userId, fullName: request.userName },
+          admin: req.leaveUser,
+          entryType: 'Manual',
+          leaveType: COMP_OFF,
+          days: request.days,
+          year: Number(request.workDate.slice(0, 4)),
+          effectiveDate: request.workDate,
+          remarks: `Approved request: ${request.reason}. Expires after ${expiry.split('-').reverse().join('-')}`
+        });
+      }
+      return tx.compOffRequest.findUnique({ where: { id } });
+    });
+    if (!updated) return res.status(409).json({ error: 'This request has already been approved, rejected or cancelled.' });
+    res.json(withExpiry(updated));
+  }));
+
+  // Employees can cancel their own request until it is reviewed
+  app.delete('/api/leaves/comp-off-requests/:id', requireUser, handle(async (req, res) => {
+    const { count } = await prisma.compOffRequest.deleteMany({
+      where: { id: req.params.id, userId: req.leaveUser.id, status: 'Pending' }
+    });
+    if (count === 0) return res.status(409).json({ error: 'Only your own pending requests can be cancelled.' });
+    res.json({ success: true });
+  }));
+
   app.post('/api/leaves/manual-assignments', requireAdmin, handle(async (req, res) => {
     const userId = String(req.body?.userId || '');
     const leaveType = String(req.body?.leaveType || '');
     const days = roundDays(req.body?.days);
     const effectiveDate = String(req.body?.effectiveDate || '');
+    const isCompOff = leaveType === COMP_OFF;
     const remarks = String(req.body?.remarks || '').trim().slice(0, 500);
 
     const user = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
     if (!user) return res.status(404).json({ error: 'Employee not found.' });
-    if (!LEAVE_TYPES.includes(leaveType)) return res.status(400).json({ error: 'Choose Casual Leave or Sick Leave.' });
+    if (!isCompOff && !LEAVE_TYPES.includes(leaveType)) return res.status(400).json({ error: 'Choose Casual, Sick or Comp-Off Leave.' });
     if (days === 0 || Math.abs(days) > MAX_MANUAL_DAYS) {
       return res.status(400).json({ error: `Days must be non-zero and no more than ${MAX_MANUAL_DAYS}.` });
     }
@@ -401,7 +720,14 @@ function registerLeaveAssignmentRoutes(app, prisma, { requireUser, requireAdmin,
       });
     }
 
-    if (days < 0) {
+    if (isCompOff && days > 0) {
+      return res.status(400).json({ error: 'Comp-off days are added by approving the employee\'s comp-off request.' });
+    } else if (isCompOff) {
+      const available = await getCompOffAvailable(prisma, userId, { start: effectiveDate, end: effectiveDate, days: -days });
+      if (available < -days) {
+        return res.status(400).json({ error: `Cannot deduct ${-days} day(s). ${displayName(user)} has ${available} Comp-Off day(s) available on that date.` });
+      }
+    } else if (days < 0) {
       const current = (await resyncFromYear(year)).find(b => b.userId === userId);
       const available = (leaveType === CASUAL ? current?.casualLeave?.balance : current?.medicalLeave?.balance) ?? 0;
       if (available + days < 0) {
@@ -437,6 +763,11 @@ function registerLeaveAssignmentRoutes(app, prisma, { requireUser, requireAdmin,
 }
 
 module.exports = {
+  getCarryoverLimits,
+  withCompOff,
+  getLeaveRecord,
+  assignInitialRule,
+  getCompOffAvailable,
   ensureLeaveAssignmentSchema,
   postAutoAccruals,
   recordManualEntry,

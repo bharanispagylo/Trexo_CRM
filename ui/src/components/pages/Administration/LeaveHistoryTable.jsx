@@ -8,7 +8,8 @@ const ENTRY_LABELS = {
   Reversal: 'Accrual reversed',
   Manual: 'Manual assignment',
   'Bring Forward': 'Bring forward edit',
-  'Rule Change': 'Accrual setup'
+  'Rule Change': 'Accrual setup',
+  'Leave Taken': 'Leave taken'
 };
 
 export const formatDate = (value) => {

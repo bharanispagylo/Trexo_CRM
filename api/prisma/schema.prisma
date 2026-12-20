@@ -416,6 +416,35 @@ model LeaveRuleAssignment {
   @@map("leave_rule_assignments")
 }
 
+// Most unused days an employee may carry into a year, all leave types together.
+// Applies to later years too, until another row replaces it. An empty maxDays means no limit.
+model LeaveCarryoverLimit {
+  year      Int      @id
+  maxDays   Float?   @map("max_days")
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("leave_carryover_limits")
+}
+
+// An employee's request to be credited for a day worked. Approving it adds the credit to the history below.
+model CompOffRequest {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  userName        String    @map("user_name")
+  workDate        String    @map("work_date") // YYYY-MM-DD
+  days            Float
+  reason          String
+  status          String    @default("Pending") // Pending | Approved | Rejected
+  rejectionReason String?   @map("rejection_reason")
+  actionBy        String?   @map("action_by")
+  actionDate      DateTime? @map("action_date")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("comp_off_requests")
+}
+
 // Append-only record of every automatic and manual leave assignment
 model LeaveAssignmentHistory {
   id            String   @id @default(uuid())
@@ -495,3 +524,79 @@ model EmployeeDocumentVersion {
 
 
 
+
+// Personal and job details; the login itself stays in User
+// "Forgot password" codes, one row per email (see auth.js)
+model PasswordReset {
+  email       String   @id
+  codeHash    String?  @map("code_hash")
+  tokenHash   String?  @map("token_hash")
+  guesses     Int      @default(0)
+  codesSent   Int      @default(1) @map("codes_sent")
+  windowStart DateTime @default(now()) @map("window_start") @db.Timestamptz(6)
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@map("password_resets")
+}
+
+model EmployeeProfile {
+  userId            String    @id @map("user_id")
+  lifecycle         String    @default("Active") // Onboarding | Active | Exiting | Exited
+  departmentId      String?   @map("department_id")
+  managerId         String?   @map("manager_id")
+  joinDate          String?   @map("join_date")
+  employmentType    String?   @map("employment_type")
+  workLocation      String?   @map("work_location")
+  probationEndDate  String?   @map("probation_end_date")
+  dateOfBirth       String?   @map("date_of_birth")
+  gender            String?
+  bloodGroup        String?   @map("blood_group")
+  personalEmail     String?   @map("personal_email")
+  street            String?
+  city              String?
+  state             String?
+  pincode           String?
+  country           String?
+  emergencyName     String?   @map("emergency_name")
+  emergencyRelation String?   @map("emergency_relation")
+  emergencyPhone    String?   @map("emergency_phone")
+  education         Json      @default("[]")
+  experience        Json      @default("[]")
+  exitType          String?   @map("exit_type")
+  resignationDate   String?   @map("resignation_date")
+  lastWorkingDay    String?   @map("last_working_day")
+  exitReason        String?   @map("exit_reason")
+  exitedAt          DateTime? @map("exited_at")
+  exitedBy          String?   @map("exited_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([managerId])
+  @@map("employee_profiles")
+}
+
+// Departments, designations, and the onboarding / exit checklist templates
+model EmployeeListItem {
+  id        String   @id @default(uuid())
+  kind      String // department | designation | onboarding | exit
+  name      String
+  position  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("employee_list_items")
+}
+
+model EmployeeChecklistItem {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  process   String // onboarding | exit
+  title     String
+  position  Int       @default(0)
+  isDone    Boolean   @default(false) @map("is_done")
+  doneAt    DateTime? @map("done_at")
+  doneBy    String?   @map("done_by")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("employee_checklist_items")
+}

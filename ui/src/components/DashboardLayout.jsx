@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client';
 import './DashboardLayout.css';
+import DepartmentSelect from './DepartmentSelect';
+import Employees from './pages/Employees/Employees';
+import { isHrUser } from './pages/Employees/employeeShared';
 import { usePermissions } from '../hooks/usePermissions';
 import Projects from './pages/Operations/Projects';
 import TrackTeam from './pages/Operations/TrackTeam';
@@ -23,23 +26,17 @@ import Attendance from './pages/Operations/Attendance';
 import Calendar from './pages/Operations/Calendar';
 import Leaves from './pages/Operations/Leaves';
 import LeavePolicy from './pages/Operations/LeavePolicy';
-import MyDocuments from './pages/Operations/MyDocuments';
-import EmployeeDocuments from './pages/Administration/EmployeeDocuments';
-import LeaveAssignment from './pages/Administration/LeaveAssignment';
 
 
 // Helper to parse deep-link paths like /projects/Name or /tasks/abc123
 const parseRoutePath = (pathname) => {
   const path = pathname.startsWith('/') ? pathname.substring(1) : pathname;
   const segments = path.split('/');
-  if (path === 'my-documents') {
-    return { tab: 'my-documents', projectName: null, taskId: null };
+  if (path === 'employee-documents' || path === 'my-documents') { // Old links: documents are now a tab on each employee record
+    return { tab: 'employees', projectName: null, taskId: null };
   }
-  if (path === 'employee-documents') {
-    return { tab: 'employee-documents', projectName: null, taskId: null };
-  }
-  if (path === 'leave-assignment') {
-    return { tab: 'leave-assignment', projectName: null, taskId: null };
+  if (path === 'leave-assignment') { // Old link: Leave Assignment is now a tab on the Leave page
+    return { tab: 'leaves', projectName: null, taskId: null };
   }
   if (path === 'calendar') {
     return { tab: 'calendar', projectName: null, taskId: null };
@@ -74,7 +71,7 @@ const parseRoutePath = (pathname) => {
 // Pages not listed here (Dashboard, Roles, Archive, Bug Capture) always show.
 const DEPARTMENT_PAGES = {
   operations: ['tasks', 'projects', 'track-team', 'estimations', 'reports', 'clients'],
-  hr: ['attendance', 'calendar', 'leaves', 'policy', 'my-documents', 'employee-documents', 'users', 'leave-assignment']
+  hr: ['employees', 'attendance', 'calendar', 'leaves', 'policy', 'users']
 };
 
 // Pages opened from within a menu page
@@ -93,6 +90,10 @@ const getDepartment = (pageId) => {
   return Object.keys(DEPARTMENT_PAGES).find(key => DEPARTMENT_PAGES[key].includes(page)) || null;
 };
 
+const DEPARTMENT_OPTIONS = [
+  { value: 'operations', label: 'Operations' },
+  { value: 'hr', label: 'HR' },
+];
 const DEPARTMENT_STORAGE_KEY = 'crm_department';
 
 export default function DashboardLayout({ user, onLogout, renderOverview }) {
@@ -140,6 +141,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   const lastPathnameRef = useRef(window.location.pathname);
   const [visitedTabs, setVisitedTabs] = useState([activeTab]);
   const [dailyLoadUserId, setDailyLoadUserId] = useState(null);
+  const [employeeOpenRequest, setEmployeeOpenRequest] = useState(null); // Employee record opened from the Leave page
 
   useEffect(() => {
     if (!visitedTabs.includes(activeTab)) {
@@ -148,6 +150,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   }, [activeTab, visitedTabs]);
 
   const isAdminUser = user?.role?.toLowerCase() === 'admin';
+  // HR manages everyone there; other people see their own record and their team
+  const employeesLabel = isHrUser(user) ? 'Employees' : 'My Profile';
   const [department, setDepartment] = useState(() => (
     localStorage.getItem(DEPARTMENT_STORAGE_KEY) === 'hr' ? 'hr' : 'operations'
   ));
@@ -243,7 +247,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     },
     {
       id: 'calendar',
-      label: 'Calendar',
+      label: 'Holiday Calendar',
       module: 'calendar',
       bottomNavIcon: (
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -300,60 +304,23 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       drawerBg: '#6366f1'
     },
     {
-      id: 'my-documents',
-      label: 'My Documents',
-      module: 'myDocuments',
+      id: 'employees',
+      label: employeesLabel,
       bottomNavIcon: (
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-          <polyline points="14 2 14 8 20 8"></polyline>
-          <path d="M9 15l2 2 4-4"></path>
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>
         </svg>
       ),
       drawerIcon: (
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-          <polyline points="14 2 14 8 20 8"></polyline>
-          <path d="M9 15l2 2 4-4"></path>
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>
         </svg>
       ),
       drawerBg: '#2563eb'
-    },
-    {
-      id: 'employee-documents',
-      label: 'Employee Documents',
-      module: 'employeeDocuments',
-      bottomNavIcon: (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-          <path d="M9 14l2 2 4-4"></path>
-        </svg>
-      ),
-      drawerIcon: (
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-          <path d="M9 14l2 2 4-4"></path>
-        </svg>
-      ),
-      drawerBg: '#2563eb'
-    },
-    {
-      id: 'leave-assignment',
-      label: 'Leave Assignment',
-      module: 'leaveAssignment', // Not a role permission, so only Admins pass can()
-      bottomNavIcon: (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"></path>
-          <path d="m9 15 2 2 4-4"></path>
-        </svg>
-      ),
-      drawerIcon: (
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"></path>
-          <path d="m9 15 2 2 4-4"></path>
-        </svg>
-      ),
-      drawerBg: '#10b981'
     },
     {
       id: 'estimations',
@@ -476,7 +443,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
 
   const permittedModules = modulesConfig.filter(m => {
     if (!isInDepartment(m.id)) return false;
-    if (m.id === 'my-documents' && isAdminUser) return false; // Admins use Employee Documents
+    if (m.id === 'employees') return true; // The API limits what each person sees
     if (m.id === 'reports') return canReport('tasks-report') || canReport('reports-status-based') || canReport('timesheet-overall') || canReport('daily-load-all') || canReport('daily-load-individual');
     return can(m.module, 'view');
   });
@@ -587,10 +554,6 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         setActiveTab('overview');
       } else if (activeTab === 'policy' && !can('leaves', 'view')) {
         setActiveTab('overview');
-      } else if (activeTab === 'employee-documents' && user?.role?.toLowerCase() !== 'admin') {
-        setActiveTab('overview');
-      } else if (activeTab === 'leave-assignment' && user?.role?.toLowerCase() !== 'admin') {
-        setActiveTab('overview');
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -613,7 +576,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   };
 
   useEffect(() => {
-    fetchNotifications();
+    // Adds any leave expiry warnings to the notifications first; they still load if that fails
+    if (user?.id) api.get('/leaves/expiry-warnings').catch(() => {}).then(fetchNotifications);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
@@ -1039,21 +1003,20 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             />
           );
         case 'leaves':
-          return <Leaves user={user} isActive={isTabActive} />;
+          return (
+            <Leaves
+              user={user}
+              isActive={isTabActive}
+              onOpenEmployee={(id) => {
+                setEmployeeOpenRequest(prev => ({ id, tab: 'leave', seq: (prev?.seq || 0) + 1, onBack: () => setActiveTab('leaves') }));
+                setActiveTab('employees');
+              }}
+            />
+          );
         case 'policy':
           return <LeavePolicy user={user} isActive={isTabActive} />;
-        case 'my-documents':
-          return <MyDocuments user={user} isActive={isTabActive} onLogout={onLogout} />;
-        case 'employee-documents':
-          if (user?.role?.toLowerCase() !== 'admin') {
-            return renderOverview(setActiveTab, (taskData) => navigateToTaskDetail(taskData, 'overview'), isTabActive);
-          }
-          return <EmployeeDocuments user={user} isActive={isTabActive} />;
-        case 'leave-assignment':
-          if (user?.role?.toLowerCase() !== 'admin') {
-            return renderOverview(setActiveTab, (taskData) => navigateToTaskDetail(taskData, 'overview'), isTabActive);
-          }
-          return <LeaveAssignment user={user} isActive={isTabActive} />;
+        case 'employees':
+          return <Employees user={user} isActive={isTabActive} openRequest={employeeOpenRequest} />;
         case 'bug-capture':
           return <BugCapture user={user} />;
         default:
@@ -1067,8 +1030,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
 
     // Render all visited tabs wrapper
     const allTabIds = [
-      'overview', 'projects', 'estimations', 'clients', 'track-team', 'attendance', 'calendar', 'leaves', 'policy', 'my-documents', 'employee-documents', 'tasks', 'task-groups',
-      'archive', 'users', 'roles', 'add-user', 'edit-user', 'leave-assignment', 'timesheet-overall', 'daily-load-all',
+      'overview', 'projects', 'estimations', 'clients', 'track-team', 'attendance', 'calendar', 'leaves', 'policy', 'employees', 'tasks', 'task-groups',
+      'archive', 'users', 'roles', 'add-user', 'edit-user', 'timesheet-overall', 'daily-load-all',
       'daily-load-individual', 'reports-status-based', 'reports', 'bug-capture'
     ];
 
@@ -1172,18 +1135,16 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         : { title: 'Projects', back: 'Operations', id: 'Projects' };
       case 'track-team': return { title: 'Track your Team', back: 'Operations', id: 'TrackTeam' };
       case 'attendance': return { title: isAdminUser ? 'Attendance' : 'Attendance & Work Hours', mobileTitle: 'Attendance', back: 'Operations', id: 'Attendance' };
-      case 'calendar': return { title: 'Company Calendar & Holidays', mobileTitle: 'Calendar', back: 'Operations', id: 'Calendar' };
+      case 'calendar': return { title: 'Holiday Calendar', mobileTitle: 'Holiday Calendar', back: 'Operations', id: 'Calendar' };
       case 'leaves': return { title: 'Leave Management & Balances', mobileTitle: 'Leave', back: 'Operations', id: 'Leaves' };
       case 'policy': return { title: 'Leave Policy', mobileTitle: 'Policy', back: 'Operations', id: 'LeavePolicy' };
-      case 'my-documents': return { title: 'My Documents', mobileTitle: 'My Docs', back: 'Operations', id: 'MyDocuments' };
-      case 'employee-documents': return { title: 'Employee Documents', mobileTitle: 'Emp Docs', back: 'Admin', id: 'EmployeeDocuments' };
-      case 'leave-assignment': return { title: 'Leave Assignment', mobileTitle: 'Leave Assignment', back: 'Admin', id: 'LeaveAssignment' };
       case 'estimations': return { title: 'Estimations', back: 'Operations', id: 'Estimations' };
       case 'clients': return { title: 'Clients', back: 'Operations', id: 'Clients' };
       case 'tasks': return (isTaskDetailOpen || selectedTaskId)
         ? { title: 'Task Details', back: 'Tasks', id: 'TaskDetails' }
         : { title: 'Tasks', back: 'Operations', id: 'Tasks' };
       case 'task-groups': return { title: 'Task Groups', back: 'Tasks', id: 'TaskGroups' };
+      case 'employees': return { title: employeesLabel, back: 'Operations', id: 'Employees' };
       case 'users': return { title: 'User Management', back: 'Admin', id: 'Users' };
       case 'roles': return { title: 'Role Permissions', back: 'Admin', id: 'Roles' };
       case 'add-user': return { title: 'Create New User', back: 'Users', id: 'NewUser' };
@@ -1239,10 +1200,10 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             {can('projects', 'view') && <NavItem id="projects" label="Projects" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>} />}
             {can('teams', 'view') && <NavItem id="track-team" label="My Team" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>} />}
             {can('attendance', 'view') && <NavItem id="attendance" label="Attendance" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>} />}
-            {can('calendar', 'view') && <NavItem id="calendar" label="Calendar" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>} />}
+            {can('calendar', 'view') && <NavItem id="calendar" label="Holiday Calendar" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>} />}
+            <NavItem id="employees" label={employeesLabel} icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path></svg>} />
             {can('leaves', 'view') && <NavItem id="leaves" label="Leave" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>} />}
             {can('leaves', 'view') && <NavItem id="policy" label="Policy" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>} />}
-            {!isAdminUser && can('myDocuments', 'view') && <NavItem id="my-documents" label="My Documents" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><path d="M9 15l2 2 4-4"></path></svg>} />}
             {can('estimations', 'view') && <NavItem id="estimations" label="Estimations" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>} />}
             {(canReport('tasks-report') || canReport('reports-status-based') || canReport('timesheet-overall') || canReport('daily-load-all') || canReport('daily-load-individual')) && <NavItem id="reports" label="Reports" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>} />}
             {['reports','reports-status-based','timesheet-overall','daily-load-all','daily-load-individual'].includes(activeTab) && (
@@ -1280,8 +1241,6 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
           {(can('users', 'view') || can('roles', 'view') || can('archive', 'view') || user?.role?.toLowerCase() === 'admin') && (
             <div className="saas-nav-group">
               {can('users', 'view') && <NavItem id="users" label="Users" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-3-3.87"></path><path d="M2 21v-2a4 4 0 0 1 3-3.87"></path><circle cx="12" cy="7" r="4"></circle></svg>} />}
-              {user?.role?.toLowerCase() === 'admin' && <NavItem id="employee-documents" label="Employee Documents" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><path d="M9 14l2 2 4-4"></path></svg>} />}
-              {user?.role?.toLowerCase() === 'admin' && <NavItem id="leave-assignment" label="Leave Assignment" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"></path><path d="m9 15 2 2 4-4"></path></svg>} />}
               {can('roles', 'view') && <NavItem id="roles" label="Roles" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>} />}
               {can('archive', 'view') && <NavItem id="archive" label="Archive" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="21 8 21 21 3 21 3 8"></polyline><rect x="1" y="3" width="22" height="5"></rect><line x1="10" y1="12" x2="14" y2="12"></line></svg>} />}
             </div>
@@ -1475,7 +1434,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
               <h1 className="saas-header-title">{header.title}</h1>
               <button className="saas-star-btn">☆</button>
             </div></div>
-          {!['leaves', 'policy', 'attendance', 'calendar'].includes(activeTab) && (
+          {!['leaves', 'policy', 'attendance', 'calendar', 'employees'].includes(activeTab) && (
             <div className="saas-header-center-search" ref={searchContainerRef} style={{ position: 'relative' }}>
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
               <input
@@ -1561,15 +1520,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
 
           <div className="saas-header-right">
             {activeTab === 'overview' && (
-              <select
-                className="saas-department-select"
-                aria-label="Department"
-                value={department}
-                onChange={e => setDepartment(e.target.value)}
-              >
-                <option value="operations">Operations</option>
-                <option value="hr">HR</option>
-              </select>
+              <DepartmentSelect value={department} options={DEPARTMENT_OPTIONS} onChange={setDepartment} />
             )}
             {/* Action Icons Group */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>

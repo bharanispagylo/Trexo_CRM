@@ -40,7 +40,7 @@ const ATTENDANCE_ACTIONS = [
 ];
 
 const CALENDAR_ACTIONS = [
-  { id: 'view',   label: 'View Calendar & Holidays' },
+  { id: 'view',   label: 'View Holiday Calendar' },
   { id: 'edit',   label: 'Manage Public Holidays (Override Working Days)' },
 ];
 
@@ -62,7 +62,7 @@ const MODULES = [
   { id: 'teams', label: 'My Team' },
   { id: 'attendance', label: 'Attendance' },
   { id: 'leaves', label: 'Leaves' },
-  { id: 'calendar', label: 'Calendar' },
+  { id: 'calendar', label: 'Holiday Calendar' },
   { id: 'estimations', label: 'Estimations' },
   { id: 'reports', label: 'Reports' },
   { id: 'clients', label: 'Clients' },

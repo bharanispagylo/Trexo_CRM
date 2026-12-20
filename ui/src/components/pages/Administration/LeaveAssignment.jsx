@@ -7,6 +7,8 @@ import './LeaveAssignment.css';
 
 const EMPTY_RULE = { id: '', name: '', casualPerMonth: 0.5, sickPerMonth: 0.5 };
 
+const COMP_OFF = 'Comp-Off Leave'; // Can only be deducted here: it is added by approving the employee's request
+
 const todayKey = () => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -17,10 +19,11 @@ export default function LeaveAssignment({ user, isActive = true }) {
   const isAdmin = (user?.role || '').toLowerCase() === 'admin';
   const currentYear = new Date().getFullYear();
 
-  const [activeTab, setActiveTab] = useState('employees'); // 'employees' | 'rules' | 'history'
+  const [activeTab, setActiveTab] = useState('employees'); // 'employees' | 'rules' | 'carryover' | 'history'
   const [employees, setEmployees] = useState([]);
   const [rules, setRules] = useState([]);
   const [history, setHistory] = useState([]);
+  const [carryoverLimits, setCarryoverLimits] = useState([]); // [{ year, maxDays }] for this year and the next
   const [historyYear, setHistoryYear] = useState(currentYear);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -33,17 +36,20 @@ export default function LeaveAssignment({ user, isActive = true }) {
   const [accrualForm, setAccrualForm] = useState(null);
   const [manualForm, setManualForm] = useState(null);
   const [ruleForm, setRuleForm] = useState(null);
+  const [carryoverForm, setCarryoverForm] = useState(null);
 
   const fetchData = useCallback(async () => {
     try {
-      const [balances, ruleList, entries] = await Promise.all([
+      const [balances, ruleList, entries, limits] = await Promise.all([
         api.get(`/leaves/balances?year=${currentYear}`),
         api.get('/leaves/accrual-rules'),
-        api.get(`/leaves/assignment-history?year=${historyYear}`)
+        api.get(`/leaves/assignment-history?year=${historyYear}`),
+        api.get('/leaves/carryover-limits')
       ]);
       setEmployees([...(balances || [])].sort((a, b) => (a.userName || '').localeCompare(b.userName || '')));
       setRules(ruleList || []);
       setHistory(entries || []);
+      setCarryoverLimits(limits || []);
     } catch (error) {
       alert(`Unable to load leave assignments: ${error.message}`, 'error', 'Load Failed');
     } finally {
@@ -73,6 +79,7 @@ export default function LeaveAssignment({ user, isActive = true }) {
     setAccrualForm(null);
     setManualForm(null);
     setRuleForm(null);
+    setCarryoverForm(null);
   };
 
   const switchTab = (tab) => {
@@ -149,6 +156,18 @@ export default function LeaveAssignment({ user, isActive = true }) {
     );
   };
 
+  const submitCarryover = (event) => {
+    event.preventDefault();
+    const { year } = carryoverForm;
+    const maxDays = carryoverForm.maxDays === '' ? null : Number(carryoverForm.maxDays);
+    const saveLimit = () => save(
+      () => api.put(`/leaves/carryover-limits/${year}`, { maxDays }),
+      maxDays === null ? `No limit on leave carried into ${year}.` : `Up to ${maxDays} day(s) can be carried into ${year}.`
+    );
+    if (year > currentYear) saveLimit();
+    else confirm(`Change the limit for ${year}? This recalculates everyone's current balances now.`, saveLimit, 'Change Carry-Over Limit');
+  };
+
   const deleteRule = (rule) => {
     confirm(
       `Delete the accrual rule "${rule.name}"? Past history entries are kept.`,
@@ -167,13 +186,9 @@ export default function LeaveAssignment({ user, isActive = true }) {
   );
 
   return (
-    <main className="leave-assignment-page">
+    <div className="leave-assignment-page">
       <header className="leave-assignment-header">
-        <div>
-          <p className="leave-assignment-eyebrow">ADMINISTRATION / LEAVE</p>
-          <h1>Leave Assignment</h1>
-          <p>Assign accrual rules and dates to employees, or add leave manually.</p>
-        </div>
+        <p>Assign accrual rules and dates to employees, or add leave manually.</p>
         {!loading && (
           <div className="leave-assignment-status" aria-live="polite">
             <span className={unassignedCount === 0 ? 'assignment-status-dot active' : 'assignment-status-dot'} />
@@ -185,7 +200,7 @@ export default function LeaveAssignment({ user, isActive = true }) {
       <section className="la-panel">
         <div className="la-toolbar">
           <nav className="la-tabs" aria-label="Leave assignment sections">
-            {[['employees', 'Employees'], ['rules', 'Accrual Rules'], ['history', 'Assignment History']].map(([id, label]) => (
+            {[['employees', 'Employees'], ['rules', 'Accrual Rules'], ['carryover', 'Carry-Over'], ['history', 'Assignment History']].map(([id, label]) => (
               <button key={id} type="button" className={activeTab === id ? 'active' : ''} aria-current={activeTab === id ? 'page' : undefined} onClick={() => switchTab(id)}>
                 {label}
               </button>
@@ -263,11 +278,12 @@ export default function LeaveAssignment({ user, isActive = true }) {
                 <select className="la-input" value={manualForm.leaveType} onChange={e => setManualForm({ ...manualForm, leaveType: e.target.value })}>
                   <option>Casual Leave</option>
                   <option>Sick Leave</option>
+                  {manualForm.action === 'deduct' && <option>{COMP_OFF}</option>}
                 </select>
               </label>
               <label>
                 <span>Action</span>
-                <select className="la-input" value={manualForm.action} onChange={e => setManualForm({ ...manualForm, action: e.target.value })}>
+                <select className="la-input" value={manualForm.action} onChange={e => setManualForm({ ...manualForm, action: e.target.value, leaveType: manualForm.leaveType === COMP_OFF ? 'Casual Leave' : manualForm.leaveType })}>
                   <option value="add">Add days</option>
                   <option value="deduct">Deduct days (correction)</option>
                 </select>
@@ -285,6 +301,7 @@ export default function LeaveAssignment({ user, isActive = true }) {
                 <input className="la-input" type="text" maxLength={500} value={manualForm.remarks} onChange={e => setManualForm({ ...manualForm, remarks: e.target.value })} />
               </label>
             </div>
+            {manualForm.action === 'add' && <p className="la-hint">Comp-off days are added by approving the employee's request in the Approvals tab.</p>}
             {formActions(manualForm.action === 'deduct' ? 'Deduct Leave' : 'Assign Leave')}
           </form>
         )}
@@ -311,6 +328,20 @@ export default function LeaveAssignment({ user, isActive = true }) {
           </form>
         )}
 
+        {carryoverForm && (
+          <form className="la-form" onSubmit={submitCarryover}>
+            <h2>Carry-over limit into {carryoverForm.year}</h2>
+            <div className="la-form-grid">
+              <label>
+                <span>Most days each employee can carry over</span>
+                <input className="la-input" type="number" min="0" max="365" step="0.5" placeholder="No limit" value={carryoverForm.maxDays} onChange={e => setCarryoverForm({ ...carryoverForm, maxDays: e.target.value })} autoFocus />
+              </label>
+            </div>
+            <p className="la-hint">Leave this empty for no limit. The same limit applies to later years until you change it.</p>
+            {formActions('Save Limit')}
+          </form>
+        )}
+
         {loading ? <p className="la-empty">Loading...</p> : (
           <>
             {activeTab === 'employees' && (visibleEmployees.length === 0 ? <p className="la-empty">No matching employees.</p> : (
@@ -325,6 +356,7 @@ export default function LeaveAssignment({ user, isActive = true }) {
                       <th>End Date</th>
                       <th className="la-num">CL Balance</th>
                       <th className="la-num">SL Balance</th>
+                      <th className="la-num">Comp-Off Balance</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
@@ -338,6 +370,7 @@ export default function LeaveAssignment({ user, isActive = true }) {
                         <td className="la-nowrap">{e.accrual?.startDate && !e.accrual?.endDate ? 'No end date' : formatDate(e.accrual?.endDate)}</td>
                         <td className="la-num">{e.casualLeave?.balance ?? 0}</td>
                         <td className="la-num">{e.medicalLeave?.balance ?? 0}</td>
+                        <td className="la-num">{e.compOff?.balance ?? 0}</td>
                         <td>
                           <div className="la-row-actions">
                             <button type="button" className="la-btn" onClick={() => openAccrualForm(e)}>Edit Accrual</button>
@@ -369,7 +402,7 @@ export default function LeaveAssignment({ user, isActive = true }) {
                   <tbody>
                     {rules.map(r => (
                       <tr key={r.id}>
-                        <td className="la-strong">{r.name}</td>
+                        <td className="la-strong">{r.name}{r.isDefault && <small className="la-default-note">Given to new employees</small>}</td>
                         <td className="la-num">{r.casualPerMonth}</td>
                         <td className="la-num">{r.sickPerMonth}</td>
                         <td className="la-num">{Number((r.casualPerMonth * 12).toFixed(2))}</td>
@@ -378,7 +411,7 @@ export default function LeaveAssignment({ user, isActive = true }) {
                         <td>
                           <div className="la-row-actions">
                             <button type="button" className="la-btn" onClick={() => openRuleForm(r)}>Edit</button>
-                            <button type="button" className="la-btn" disabled={saving || r.employeeCount > 0} title={r.employeeCount > 0 ? 'Move its employees to another rule first' : undefined} onClick={() => deleteRule(r)}>Delete</button>
+                            <button type="button" className="la-btn" disabled={saving || r.isDefault || r.employeeCount > 0} title={r.isDefault ? 'New employees are given this rule' : r.employeeCount > 0 ? 'Move its employees to another rule first' : undefined} onClick={() => deleteRule(r)}>Delete</button>
                           </div>
                         </td>
                       </tr>
@@ -387,6 +420,32 @@ export default function LeaveAssignment({ user, isActive = true }) {
                 </table>
               </div>
             ))}
+
+            {activeTab === 'carryover' && (
+              <>
+                <div className="la-table-wrap">
+                  <table className="la-table">
+                    <thead>
+                      <tr><th>Takes Effect</th><th>Most Days Carried Over</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                      {carryoverLimits.map(({ year, maxDays }) => (
+                        <tr key={year}>
+                          <td className="la-nowrap la-strong">1 January {year}</td>
+                          <td>{maxDays === null ? 'No limit' : `${maxDays} per employee`}</td>
+                          <td>
+                            <button type="button" className="la-btn" onClick={() => { closeForms(); setCarryoverForm({ year, maxDays: maxDays ?? '' }); }}>Edit</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="la-hint la-carryover-note">
+                  The limit covers unused Casual, Sick and Comp-Off Leave together. It is filled with Casual Leave first, then Sick, then Comp-Off, and anything above it is lost on 1 January. Comp-offs still expire 3 months after the date worked. Bring Forward days you typed in yourself are never reduced.
+                </p>
+              </>
+            )}
 
             {activeTab === 'history' && (
               <LeaveHistoryTable
@@ -399,6 +458,6 @@ export default function LeaveAssignment({ user, isActive = true }) {
           </>
         )}
       </section>
-    </main>
+    </div>
   );
 }

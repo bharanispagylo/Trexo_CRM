@@ -3,40 +3,20 @@
   --assignment-muted: #657775;
   --assignment-line: #dce5e2;
   --assignment-green: #137c68;
-  min-height: 100%;
-  padding: 2rem clamp(1.25rem, 4vw, 3.5rem) 3rem;
   color: var(--assignment-ink);
-  background-color: #f3f7f5;
-  background-image: linear-gradient(110deg, rgba(255,255,255,.85), rgba(235,245,240,.68)), repeating-linear-gradient(0deg, transparent, transparent 39px, rgba(19,124,104,.045) 40px);
 }
 
 .leave-assignment-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 1.5rem;
-  max-width: 1280px;
-  margin: 0 auto 2rem;
+  margin: 0 0 1rem;
   animation: assignment-enter .35s ease-out both;
 }
 
-.leave-assignment-eyebrow {
-  margin: 0 0 .65rem;
-  color: var(--assignment-green);
-  font-size: .72rem;
-  font-weight: 800;
-  letter-spacing: .08em;
-}
-
-.leave-assignment-header h1 {
+.leave-assignment-header p {
   margin: 0;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 2rem;
-  font-weight: 600;
-}
-
-.leave-assignment-header > div > p:last-child {
-  margin: .55rem 0 0;
   color: var(--assignment-muted);
   font-size: .94rem;
 }
@@ -45,7 +25,6 @@
   display: inline-flex;
   align-items: center;
   gap: .55rem;
-  padding-bottom: .35rem;
   color: var(--assignment-muted);
   font-size: .82rem;
   white-space: nowrap;
@@ -63,8 +42,6 @@
 }
 
 .la-panel {
-  max-width: 1280px;
-  margin: 0 auto;
   background: rgba(255,255,255,.94);
   border: 1px solid var(--assignment-line);
   border-radius: 6px;
@@ -204,6 +181,11 @@
   line-height: 1.5;
 }
 
+/* Wrapped headings keep the action buttons in view */
+.la-table th.la-num { min-width: 5.5rem; white-space: normal; }
+
+.la-carryover-note { margin: 0; padding: 1rem 1.25rem 1.25rem; }
+
 .la-form-actions {
   display: flex;
   justify-content: flex-end;
@@ -318,19 +300,11 @@
 }
 
 @media (max-width: 640px) {
-  .leave-assignment-page {
-    padding: 1.35rem 1rem 2rem;
-  }
-
   .leave-assignment-header {
     align-items: flex-start;
     flex-direction: column;
     gap: .8rem;
     margin-bottom: 1.25rem;
-  }
-
-  .leave-assignment-header h1 {
-    font-size: 1.65rem;
   }
 
   .la-tabs {
@@ -344,3 +318,4 @@
     animation: none;
   }
 }
+.la-default-note { display: block; color: #64748b; font-weight: 400; }

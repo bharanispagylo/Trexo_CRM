@@ -1,24 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
-import { isOptionalDocument } from '../../../utils/employeeDocuments';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import './EmployeeDocuments.css';
 
 const ALLOWED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx'];
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const OTHER_DOCUMENT = 'other';
-
-// Listed by name when the employee's own records cannot be loaded (keep in step with api/employeeDocuments.js)
-const STANDARD_DOCUMENTS = [
-  'Aadhaar Card',
-  'PAN Card',
-  'Educational Certificates',
-  'Experience / Relieving Letter',
-  'Passport Size Photo',
-  'Bank Account / Passbook',
-  'Resume / CV'
-];
 
 function formatFileSize(bytes) {
   if (!bytes || bytes <= 0) return '-';
@@ -38,23 +26,11 @@ function getStatusClass(status) {
   return `doc-status-${String(status || 'not-uploaded').toLowerCase().replace(/\s+/g, '-')}`;
 }
 
-export default function MyDocuments({ user, isActive = true, onLogout }) {
+// The Documents tab of the signed-in employee's own record: upload, replace and delete documents
+export default function MyDocuments({ isActive = true }) {
   const { alert, confirm } = useAlert();
-  const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
-  const [authError, setAuthError] = useState('');
-  const [docData, setDocData] = useState({
-    employee: null,
-    completionStatus: 'Not Started',
-    requiredCount: 0,
-    requiredUploadedCount: 0,
-    requiredVerifiedCount: 0,
-    additionalCount: 0,
-    additionalVerifiedCount: 0,
-    pendingVerificationCount: 0,
-    rejectedCount: 0,
-    documents: []
-  });
+  const [loadError, setLoadError] = useState('');
+  const [docData, setDocData] = useState(null);
 
   // Upload / Replace modal
   const [uploadTargetDoc, setUploadTargetDoc] = useState(null);
@@ -78,31 +54,17 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
   const [previewState, setPreviewState] = useState(null); // { url, fileName, mimeType, downloadUrl }
   const [loadingModal, setLoadingModal] = useState(false);
 
-  const fetchMyDocuments = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+  const fetchMyDocuments = useCallback(async () => {
     try {
-      const data = await api.get('/employee-documents/my', { bypassCache: true });
-      setDocData(data);
-      setLoaded(true);
-      setAuthError('');
+      setDocData(await api.get('/employee-documents/my', { bypassCache: true }));
+      setLoadError('');
     } catch (err) {
-      if ((err.message || '').toLowerCase().includes('sign in') || (err.message || '').toLowerCase().includes('token') || (err.message || '').includes('401')) {
-        setAuthError('Your session needs to be refreshed for secure document access. Please sign in again to see your document status and upload files.');
-      } else if ((err.message || '').includes('not found or inactive')) {
-        setAuthError('This login does not have an active account on this server, so documents cannot be uploaded. Please sign in with the email shown for you in Users, or ask your admin to add you.');
-      } else if (!silent) {
-        setAuthError(`Your documents could not be loaded, so uploading is turned off. Refresh the page to try again. (${err.message})`);
-      }
-    } finally {
-      if (!silent) setLoading(false);
+      setLoadError(err.message);
     }
   }, []);
 
-  useEffect(() => {
-    fetchMyDocuments();
-  }, [fetchMyDocuments]);
-
-  useAutoRefresh(() => fetchMyDocuments(true), isActive, ['/employee-documents']);
+  useEffect(() => { fetchMyDocuments(); }, [fetchMyDocuments]);
+  useAutoRefresh(fetchMyDocuments, isActive, ['/employee-documents']);
 
   const validateFileClient = (file) => {
     if (!file) return 'Please choose a file to upload.';
@@ -138,7 +100,7 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
       );
       setUploadTargetDoc(null);
       setSelectedFile(null);
-      fetchMyDocuments(true);
+      fetchMyDocuments();
     } catch (err) {
       alert(err.message || 'Failed to upload document', 'error', 'Upload Failed');
     } finally {
@@ -175,7 +137,7 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
       setAdditionalChoice('');
       setAdditionalName('');
       setAdditionalFile(null);
-      fetchMyDocuments(true);
+      fetchMyDocuments();
     } catch (err) {
       alert(err.message || 'Failed to submit document', 'error', 'Error');
     } finally {
@@ -183,7 +145,7 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
     }
   };
 
-  const selectedDoc = (docData.documents || []).find(d => d.id === selectedDocId) || null;
+  const selectedDoc = (docData?.documents || []).find(d => d.id === selectedDocId) || null;
   const selectedDocStatus = selectedDoc?.status || '';
   const selectedDocVersion = selectedDoc?.currentVersion || 0;
   const selectedDocHasFile = Boolean(selectedDoc?.hasFile);
@@ -246,7 +208,7 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
         if (!keepsSlot) {
           setSelectedDocId(null);
         }
-        fetchMyDocuments(true);
+        fetchMyDocuments();
       } catch (err) {
         alert(err.message || 'Failed to delete document', 'error', 'Error');
       }
@@ -289,7 +251,9 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
     }
   };
 
-  if (loading) return <div className="loading-screen">Loading My Documents...</div>;
+  if (!docData) {
+    return <div className="emp-card emp-empty">{loadError ? `Could not load this: ${loadError}` : 'Loading...'}</div>;
+  }
 
   const allDocs = docData.documents || [];
 
@@ -326,23 +290,12 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
 
   return (
     <div className="emp-docs-page">
-      {authError && (
-        <div className="doc-session-banner">
-          <span>{authError}</span>
-          {onLogout && (
-            <button type="button" className="doc-btn-secondary" onClick={onLogout}>Sign in again</button>
-          )}
-        </div>
-      )}
-
       {selectedDoc ? (
         <>
           <div className="emp-docs-breadcrumb">
             <button type="button" className="emp-docs-breadcrumb-link" onClick={() => setSelectedDocId(null)}>
-              My Documents
+              ← All documents
             </button>
-            <span style={{ color: '#94a3b8' }}>&gt;</span>
-            <span style={{ color: '#0f172a' }}>{selectedDoc.documentName}</span>
           </div>
 
           <div className="emp-docs-summary-card">
@@ -549,48 +502,21 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
       ) : (
         <>
           {/* Employee Document Summary Header */}
-          <div className="emp-docs-summary-card">
-            <div className="emp-docs-summary-left">
-              <div className="emp-docs-avatar">
-                {user?.profileImage ? (
-                  <img src={user.profileImage} alt={docData.employee?.fullName || 'Employee'} />
-                ) : (
-                  (docData.employee?.fullName || user?.fullName || 'E').charAt(0).toUpperCase()
-                )}
-              </div>
-              <div>
-                <h2 className="emp-docs-emp-name">{docData.employee?.fullName || user?.fullName || 'Employee'}</h2>
-                <p className="emp-docs-emp-meta">
-                  {docData.employee?.empId ? `${docData.employee.empId} • ` : ''}
-                  {docData.employee?.designation || docData.employee?.role || 'Employee'}
-                </p>
-              </div>
-            </div>
-
-            <div className="emp-docs-summary-right">
-              {loaded && (
-                <span className={`doc-status-pill ${getStatusClass(docData.completionStatus)}`}>
-                  {docData.completionStatus}
-                </span>
-              )}
-              <button
-                type="button"
-                className="doc-btn-primary"
-                disabled={!loaded}
-                onClick={() => { setShowAddAdditionalModal(true); setAdditionalChoice(''); setAdditionalName(''); setAdditionalFile(null); }}
-              >
-                + Add Document
-              </button>
-            </div>
-          </div>
-
           {/* Unified Documents Table (Required + Additional) */}
           <div className="emp-docs-card">
             <div className="emp-docs-toolbar">
               <div className="emp-docs-toolbar-title">
                 <span>Documents</span>
-                <span className="emp-docs-count-pill">{loaded ? allDocs.length : STANDARD_DOCUMENTS.length}</span>
+                <span className="emp-docs-count-pill">{allDocs.length}</span>
+                <span className={`doc-status-pill ${getStatusClass(docData.completionStatus)}`}>{docData.completionStatus}</span>
               </div>
+              <button
+                type="button"
+                className="doc-btn-primary"
+                onClick={() => { setShowAddAdditionalModal(true); setAdditionalChoice(''); setAdditionalName(''); setAdditionalFile(null); }}
+              >
+                + Add Document
+              </button>
             </div>
             <div className="emp-docs-table-wrap">
               <table className="emp-docs-table">
@@ -604,24 +530,7 @@ export default function MyDocuments({ user, isActive = true, onLogout }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {!loaded ? (
-                    STANDARD_DOCUMENTS.map(name => {
-                      const optional = isOptionalDocument(name, user?.role);
-                      return (
-                      <tr key={name}>
-                        <td>{name}</td>
-                        <td>
-                          <span className={`doc-kind-pill ${optional ? 'additional' : 'required'}`}>
-                            {optional ? 'Optional' : 'Required'}
-                          </span>
-                        </td>
-                        <td>-</td>
-                        <td>-</td>
-                        <td>-</td>
-                      </tr>
-                      );
-                    })
-                  ) : allDocs.length === 0 ? (
+                  {allDocs.length === 0 ? (
                     <tr>
                       <td colSpan="5" style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                         No documents found yet. Use "+ Add Document" to upload one.

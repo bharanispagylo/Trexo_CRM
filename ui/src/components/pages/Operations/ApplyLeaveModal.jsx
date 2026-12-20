@@ -107,11 +107,15 @@ export default function ApplyLeaveModal({
       return (tl.includes('medical') || tl.includes('sick')) ? s + (parseFloat(l.totalDays) || 0) : s;
     }, 0);
 
+    const pendingCompOff = userPending.reduce((s, l) =>
+      (l.leaveType || '').toLowerCase().includes('comp') ? s + (parseFloat(l.totalDays) || 0) : s, 0);
+
     const rawCL = userBalance?.casualLeave?.balance ?? 0;
     const rawSL = userBalance?.medicalLeave?.balance ?? 0;
     return {
       casual: Math.max(0, round2(rawCL - pendingCasual)),
-      sick: Math.max(0, round2(rawSL - pendingSick))
+      sick: Math.max(0, round2(rawSL - pendingSick)),
+      compOff: Math.max(0, round2((userBalance?.compOff?.balance ?? 0) - pendingCompOff))
     };
   }, [userBalance, leaves, selectedUserId, startDate]);
 
@@ -189,8 +193,9 @@ export default function ApplyLeaveModal({
     }
 
     const typeLower = leaveType.toLowerCase();
-    if (typeLower.includes('casual') || typeLower.includes('sick') || typeLower.includes('medical')) {
-      const available = typeLower.includes('casual') ? availableByCategory.casual : availableByCategory.sick;
+    const isCompOff = typeLower.includes('comp');
+    if (typeLower.includes('casual') || typeLower.includes('sick') || typeLower.includes('medical') || isCompOff) {
+      const available = isCompOff ? availableByCategory.compOff : typeLower.includes('casual') ? availableByCategory.casual : availableByCategory.sick;
       if (totalDays > available) {
         alert(
           `Insufficient ${leaveType} balance. Available: ${available} day(s), Requested: ${totalDays} day(s). Please reduce days or apply under Loss of Pay (LOP).`,
@@ -251,6 +256,9 @@ export default function ApplyLeaveModal({
                 <span className={`lv-pill ${(leaveType === 'Sick Leave' || leaveType === 'Medical Leave') ? 'active' : ''}`}>
                   Sick: <strong>{availableByCategory.sick}</strong> / {userBalance.medicalLeave?.total ?? 0} left
                 </span>
+                <span className={`lv-pill ${leaveType === 'Comp-Off Leave' ? 'active' : ''}`}>
+                  Comp-Off: <strong>{availableByCategory.compOff}</strong> / {userBalance.compOff?.total ?? 0} left
+                </span>
               </div>
             </div>
           )}
@@ -266,6 +274,7 @@ export default function ApplyLeaveModal({
             >
               <option value="Casual Leave">🌴 Casual Leave (CL)</option>
               <option value="Sick Leave">🏥 Sick Leave (SL)</option>
+              <option value="Comp-Off Leave">🔄 Comp-Off Leave</option>
               <option value="Loss of Pay">⏳ Loss of Pay (LOP)</option>
             </select>
           </div>

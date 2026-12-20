@@ -1608,6 +1608,7 @@
   font-size: 13px;
   font-weight: 500;
   line-height: 34px;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -1615,4 +1616,42 @@
   border-color: #2563eb;
   outline: none;
   box-shadow: 0 0 0 1px #2563eb;
+}
+
+.saas-department-dropdown {
+  position: relative;
+}
+
+.saas-department-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+}
+
+.saas-department-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px;
+  border-radius: 6px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.saas-department-option.is-highlighted {
+  background: #f1f5f9;
+}
+
+.saas-department-option.is-selected {
+  color: #2563eb;
 }

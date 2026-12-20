@@ -1,11 +1,11 @@
 /**
  * src/api/client.js
- * Connects the React frontend to the Express backend at localhost:5000
+ * Connects the React frontend to the Express backend at localhost:5001
  */
 
 import { getSessionUser } from '../utils/session';
 
-const BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+const BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5001/api';
 
 const getHeaders = (customHeaders = {}) => {
   const headers = { ...customHeaders };
@@ -44,6 +44,20 @@ export const clearClientCache = (keyPrefix = null) => {
   }
 };
 
+// The server no longer accepts this login: sign out, unless the user has changed since the request was sent
+function checkSession(res, headers) {
+  const user = getSessionUser();
+  if (res.status !== 401 || !user) return;
+  if (headers.Authorization !== (user.token ? `Bearer ${user.token}` : undefined)) return;
+  window.dispatchEvent(new CustomEvent('crmSessionExpired'));
+}
+
+async function request(route, options) {
+  const res = await fetch(`${BASE_URL}${route}`, options);
+  checkSession(res, options.headers);
+  return res;
+}
+
 export const api = {
   clearCache: clearClientCache,
 
@@ -64,7 +78,7 @@ export const api = {
     const requestPromise = (async () => {
       try {
         const separator = route.includes('?') ? '&' : '?';
-        const res = await fetch(`${BASE_URL}${route}${separator}t=${Date.now()}`, {
+        const res = await request(`${route}${separator}t=${Date.now()}`, {
           headers: getHeaders()
         });
         if (!res.ok) {
@@ -86,7 +100,7 @@ export const api = {
   async post(route, body) {
     pendingRequests.clear();
     clientCache.clear();
-    const res = await fetch(`${BASE_URL}${route}`, {
+    const res = await request(route, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
@@ -103,7 +117,7 @@ export const api = {
   async postForm(route, formData) {
     pendingRequests.clear();
     clientCache.clear();
-    const res = await fetch(`${BASE_URL}${route}`, {
+    const res = await request(route, {
       method: 'POST',
       headers: getHeaders(),
       body: formData,
@@ -120,7 +134,7 @@ export const api = {
   async put(route, body) {
     pendingRequests.clear();
     clientCache.clear();
-    const res = await fetch(`${BASE_URL}${route}`, {
+    const res = await request(route, {
       method: 'PUT',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
@@ -137,7 +151,7 @@ export const api = {
   async delete(route) {
     pendingRequests.clear();
     clientCache.clear();
-    const res = await fetch(`${BASE_URL}${route}`, {
+    const res = await request(route, {
       method: 'DELETE',
       headers: getHeaders()
     });

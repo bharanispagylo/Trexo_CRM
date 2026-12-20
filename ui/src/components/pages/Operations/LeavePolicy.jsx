@@ -7,12 +7,18 @@ import './Leaves.css';
 // Leave policy page. Rates and dates come from the accrual rule assigned to the signed-in user.
 export default function LeavePolicy({ user, isActive = true }) {
   const [balance, setBalance] = useState(null);
+  const [carryoverLimits, setCarryoverLimits] = useState([]); // This year's and next year's
   const userId = user?.id;
 
   const fetchBalance = useCallback(async () => {
     if (!userId) return;
     try {
-      setBalance(await api.get(`/leaves/balances?userId=${encodeURIComponent(userId)}`));
+      const [balanceRes, limits] = await Promise.all([
+        api.get(`/leaves/balances?userId=${encodeURIComponent(userId)}`),
+        api.get('/leaves/carryover-limits')
+      ]);
+      setBalance(balanceRes);
+      setCarryoverLimits(limits || []);
     } catch (err) {
       console.error('Failed to load leave policy details:', err);
     }
@@ -37,7 +43,7 @@ export default function LeavePolicy({ user, isActive = true }) {
               <li>Accrues at <strong>{casualPerMonth} day per month</strong> within your accrual dates.</li>
               <li>Can be taken as Full Day or Half Day (First Half or Second Half).</li>
               <li>Employees can only apply up to their earned + brought-forward (BF) balance.</li>
-              <li>Unused Casual Leave carries forward into the next year as Bring Forward (BF).</li>
+              <li>Unused Casual Leave carries forward into the next year as Bring Forward (BF), within the carry-over limit.</li>
             </ul>
           </div>
 
@@ -47,7 +53,7 @@ export default function LeavePolicy({ user, isActive = true }) {
               <li>Accrues at <strong>{sickPerMonth} day per month</strong> within your accrual dates.</li>
               <li>Intended for illness, medical consultations, or recovery (Full Day or Half Day).</li>
               <li>Employees can only apply up to their earned + brought-forward (BF) balance.</li>
-              <li>Unused Sick Leave carries forward into the next year as Bring Forward (BF).</li>
+              <li>Unused Sick Leave carries forward into the next year as Bring Forward (BF), within the carry-over limit.</li>
             </ul>
           </div>
 
@@ -62,9 +68,31 @@ export default function LeavePolicy({ user, isActive = true }) {
           </div>
 
           <div className="lv-policy-card">
+            <h4>Comp-Off Leave</h4>
+            <ul>
+              <li>For a day worked on a Sunday or a holiday in the Holiday Calendar, use <strong>Request Comp-Off</strong> on the Leave page. The days are added once an Admin approves.</li>
+              <li>Each comp-off <strong>expires 3 months after the day worked</strong>. The one that expires first is used first.</li>
+            </ul>
+          </div>
+
+          <div className="lv-policy-card">
+            <h4>Year-End Carry-Over</h4>
+            <ul>
+              {carryoverLimits.map(({ year, maxDays }) => (
+                <li key={year}>
+                  Into {year}: <strong>{maxDays === null ? 'no limit' : `up to ${maxDays} ${maxDays === 1 ? 'day' : 'days'} in total`}</strong>
+                </li>
+              ))}
+              <li>The limit covers Casual, Sick and Comp-Off Leave together, and is filled in that order.</li>
+              <li>A comp-off that is carried over still expires on its own date.</li>
+              <li>You are warned <strong>2 months before</strong> any leave expires, on the Leave page and in your notifications.</li>
+            </ul>
+          </div>
+
+          <div className="lv-policy-card">
             <h4>Weekend & Holiday Calculation Rule</h4>
             <ul>
-              <li><strong>Saturdays & Sundays are weekly offs</strong> unless marked as a Working Day in Company Calendar.</li>
+              <li><strong>Saturdays & Sundays are weekly offs</strong> unless marked as a Working Day in Holiday Calendar.</li>
               <li>Weekends and declared company holidays inside a leave range are excluded from leave deductions.</li>
             </ul>
           </div>

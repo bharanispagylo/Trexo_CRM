@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { api } from '../../../api/client';
 import './Calendar.css';
 import { useAlert } from '../../../context/AlertContext';
@@ -27,11 +27,18 @@ const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export default function Calendar({ user, isActive = true }) {
   const today = new Date();
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
-  const [currentMonth, setCurrentMonth] = useState(today.getMonth()); // 0-11
-  const [viewMode, setViewMode] = useState('list'); // 'list' | 'month'
+  const [viewMode, setViewMode] = useState('list'); // 'list' | 'year'
 
   // Date outlined on the calendar after it is opened from the list
   const [selectedDateKey, setSelectedDateKey] = useState(null);
+  const selectedDayRef = useRef(null);
+
+  // The year is taller than the screen, so bring the chosen date into view
+  useEffect(() => {
+    if (viewMode === 'year' && selectedDateKey) {
+      selectedDayRef.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [viewMode, selectedDateKey]);
 
   // Company holidays from backend (managed by HR / Admin)
   const [customHolidays, setCustomHolidays] = useState([]);
@@ -42,6 +49,7 @@ export default function Calendar({ user, isActive = true }) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingHolidayId, setEditingHolidayId] = useState(null);
   const [deleteTargetHoliday, setDeleteTargetHoliday] = useState(null);
+  const [deleteTargetYear, setDeleteTargetYear] = useState(null); // year whose whole calendar is being deleted
   const [newHolidayForm, setNewHolidayForm] = useState({
     date: toDateKey(today.getFullYear(), today.getMonth(), today.getDate()),
     name: '',
@@ -110,100 +118,55 @@ export default function Calendar({ user, isActive = true }) {
     return map;
   }, [tasks]);
 
-  // ── MONTH GRID MATRIX CALCULATION (Monday-first standard) ──
-  const calendarGrid = useMemo(() => {
-    const firstDayOfMonth = new Date(currentYear, currentMonth, 1);
-    const lastDayOfMonth = new Date(currentYear, currentMonth + 1, 0);
-
-    // Get day of week for 1st of month: 0=Sun, 1=Mon, ..., 6=Sat
-    // Convert to Monday=0, ..., Sunday=6
-    let startingDay = firstDayOfMonth.getDay() - 1;
-    if (startingDay === -1) startingDay = 6;
-
-    const totalDaysInMonth = lastDayOfMonth.getDate();
-    const prevMonthLastDay = new Date(currentYear, currentMonth, 0).getDate();
-
+  // ── ALL 12 MONTHS OF THE SELECTED YEAR (Monday-first) ──
+  const yearMonths = useMemo(() => MONTH_NAMES.map((name, month) => {
+    const totalDays = new Date(currentYear, month + 1, 0).getDate();
     const days = [];
-
-    // Leading days from previous month
-    for (let i = startingDay - 1; i >= 0; i--) {
-      const prevDay = prevMonthLastDay - i;
-      const prevDate = new Date(currentYear, currentMonth - 1, prevDay);
-      const key = toDateKey(prevDate.getFullYear(), prevDate.getMonth(), prevDay);
+    for (let day = 1; day <= totalDays; day++) {
+      const dateKey = toDateKey(currentYear, month, day);
+      const entry = getHolidayForDate(dateKey, customHolidays);
+      const isWeekend = isWeeklyOff(new Date(currentYear, month, day));
+      const isWorkingDay = !!entry?.isWorkingDay;
       days.push({
-        date: prevDate,
-        dayNumber: prevDay,
-        dateKey: key,
-        isCurrentMonth: false,
-        holiday: getHolidayForDate(key, customHolidays),
-        isWeekend: isWeeklyOff(prevDate),
-        tasks: tasksByDate.get(key) || []
+        day,
+        dateKey,
+        holiday: entry && !isWorkingDay && entry.isLeave !== false ? entry : null,
+        isWeeklyOffDay: isWeekend && !isWorkingDay,
+        isWorkingOverride: isWeekend && isWorkingDay,
+        tasks: tasksByDate.get(dateKey) || []
       });
     }
-
-    // Days of current month
-    for (let day = 1; day <= totalDaysInMonth; day++) {
-      const d = new Date(currentYear, currentMonth, day);
-      const key = toDateKey(currentYear, currentMonth, day);
-      days.push({
-        date: d,
-        dayNumber: day,
-        dateKey: key,
-        isCurrentMonth: true,
-        holiday: getHolidayForDate(key, customHolidays),
-        isWeekend: isWeeklyOff(d),
-        tasks: tasksByDate.get(key) || []
-      });
-    }
-
-    // Trailing days from next month to make complete weeks (multiples of 7)
-    const remaining = (7 - (days.length % 7)) % 7;
-    for (let i = 1; i <= remaining; i++) {
-      const nextDate = new Date(currentYear, currentMonth + 1, i);
-      const key = toDateKey(nextDate.getFullYear(), nextDate.getMonth(), i);
-      days.push({
-        date: nextDate,
-        dayNumber: i,
-        dateKey: key,
-        isCurrentMonth: false,
-        holiday: getHolidayForDate(key, customHolidays),
-        isWeekend: isWeeklyOff(nextDate),
-        tasks: tasksByDate.get(key) || []
-      });
-    }
-
-    return days;
-  }, [currentYear, currentMonth, customHolidays, tasksByDate]);
+    return {
+      name,
+      // Blank cells before the 1st: Monday = 0 ... Sunday = 6
+      leadingBlanks: (new Date(currentYear, month, 1).getDay() + 6) % 7,
+      days,
+      holidays: days.filter(d => d.holiday)
+    };
+  }), [currentYear, customHolidays, tasksByDate]);
 
   // ── NAVIGATION HANDLERS ──
-  const handlePrevMonth = () => {
-    if (currentMonth === 0) {
-      setCurrentMonth(11);
-      setCurrentYear(prev => prev - 1);
-    } else {
-      setCurrentMonth(prev => prev - 1);
-    }
-  };
-
-  const handleNextMonth = () => {
-    if (currentMonth === 11) {
-      setCurrentMonth(0);
-      setCurrentYear(prev => prev + 1);
-    } else {
-      setCurrentMonth(prev => prev + 1);
-    }
-  };
+  const todayKey = toDateKey(today.getFullYear(), today.getMonth(), today.getDate());
 
   const handleJumpToToday = () => {
-    const now = new Date();
-    setCurrentYear(now.getFullYear());
-    setCurrentMonth(now.getMonth());
-    setSelectedDateKey(null);
+    setCurrentYear(today.getFullYear());
+    setSelectedDateKey(todayKey);
   };
 
-  // 2024 up to five years ahead, plus the year on screen if the month arrows went further
-  const yearOptions = [];
-  for (let y = Math.min(2024, currentYear); y <= Math.max(today.getFullYear() + 5, currentYear); y++) yearOptions.push(y);
+  // Two calendars are maintained at a time: this year's and next year's (the API enforces the same rule).
+  // Other years that have holidays can still be viewed.
+  const thisYear = today.getFullYear();
+  const managedYears = [thisYear, thisYear + 1];
+  const canEditYear = canManageHolidays && managedYears.includes(currentYear);
+  const yearOptions = [...new Set([
+    ...holidayListOnly.map(h => parseInt(h.date.split('-')[0], 10)),
+    ...managedYears,
+    currentYear
+  ])].sort((a, b) => a - b);
+  const canDeleteCalendar = userRole.includes('admin') && canEditYear &&
+    customHolidays.some(h => h.date.startsWith(`${currentYear}-`));
+  const yearIndex = yearOptions.indexOf(currentYear);
+  const yearLabel = (y) => (canManageHolidays && !managedYears.includes(y) ? `${y} (view only)` : y);
 
   const openAddHolidayModal = (defaultDateKey) => {
     setEditingHolidayId(null);
@@ -278,6 +241,26 @@ export default function Calendar({ user, isActive = true }) {
     }
   };
 
+  // ── DELETE A WHOLE YEAR'S CALENDAR (ADMIN) ──
+  const confirmDeleteCalendar = async () => {
+    setIsSaving(true);
+    try {
+      await api.delete(`/holidays/year/${deleteTargetYear}`);
+      alert(`${deleteTargetYear} calendar deleted.`, 'info');
+      setDeleteTargetYear(null);
+      fetchCalendarData();
+    } catch (err) {
+      alert('Failed to delete calendar: ' + err.message, 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const closeDeletePage = () => {
+    setDeleteTargetHoliday(null);
+    setDeleteTargetYear(null);
+  };
+
   // ── EXPORT HOLIDAYS TO EXCEL (.xlsx) ──
   const handleExportHolidaysCSV = () => {
     const list = yearHolidays;
@@ -302,7 +285,7 @@ export default function Calendar({ user, isActive = true }) {
     exportToXlsx(`Company_Holidays_${currentYear}.xlsx`, `${currentYear} Holidays`, headers, rows);
   };
 
-  const isCalendarSubPageOpen = !!(showAddModal || deleteTargetHoliday);
+  const isCalendarSubPageOpen = !!(showAddModal || deleteTargetHoliday || deleteTargetYear);
 
   return (
     <div className="crm-calendar-root">
@@ -333,6 +316,8 @@ export default function Calendar({ user, isActive = true }) {
                 <input
                   type="date"
                   required
+                  min={`${managedYears[0]}-01-01`}
+                  max={`${managedYears[1]}-12-31`}
                   value={newHolidayForm.date}
                   onChange={e => setNewHolidayForm({ ...newHolidayForm, date: e.target.value })}
                 />
@@ -385,19 +370,19 @@ export default function Calendar({ user, isActive = true }) {
             </form>
           </div>
         </div>
-      ) : deleteTargetHoliday ? (
+      ) : (deleteTargetHoliday || deleteTargetYear) ? (
         <div className="cal-page-form-wrap">
           <div className="cal-page-form-card" style={{ maxWidth: '480px' }}>
             <div className="modal-header">
               <div>
-                <h3>Delete Holiday</h3>
+                <h3>{deleteTargetYear ? `Delete ${deleteTargetYear} Calendar` : 'Delete Holiday'}</h3>
                 <p>This action cannot be undone</p>
               </div>
               <button
                 type="button"
                 className="cal-page-back-btn"
                 disabled={isSaving}
-                onClick={() => setDeleteTargetHoliday(null)}
+                onClick={closeDeletePage}
               >
                 ← Back
               </button>
@@ -405,7 +390,15 @@ export default function Calendar({ user, isActive = true }) {
 
             <div className="modal-form" style={{ gap: '0.75rem' }}>
               <p style={{ margin: 0, fontSize: '0.9rem', color: '#334155', lineHeight: 1.5 }}>
-                Are you sure you want to remove <strong>{deleteTargetHoliday.name}</strong> from the company holiday calendar?
+                {deleteTargetYear ? (
+                  <>
+                    Are you sure you want to delete the <strong>{deleteTargetYear}</strong> calendar? This removes
+                    all {yearHolidays.length} holiday{yearHolidays.length === 1 ? '' : 's'} and any working-day changes
+                    for the year. Attendance will no longer count those dates as holidays.
+                  </>
+                ) : (
+                  <>Are you sure you want to remove <strong>{deleteTargetHoliday.name}</strong> from the company holiday calendar?</>
+                )}
               </p>
 
               <div className="modal-actions">
@@ -413,14 +406,14 @@ export default function Calendar({ user, isActive = true }) {
                   type="button"
                   className="btn-modal-cancel"
                   disabled={isSaving}
-                  onClick={() => setDeleteTargetHoliday(null)}
+                  onClick={closeDeletePage}
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   disabled={isSaving}
-                  onClick={confirmDeleteHoliday}
+                  onClick={deleteTargetYear ? confirmDeleteCalendar : confirmDeleteHoliday}
                   style={{
                     background: '#dc2626',
                     border: 'none',
@@ -432,7 +425,7 @@ export default function Calendar({ user, isActive = true }) {
                     cursor: 'pointer'
                   }}
                 >
-                  {isSaving ? 'Deleting...' : 'Delete Holiday'}
+                  {isSaving ? 'Deleting...' : (deleteTargetYear ? 'Delete Calendar' : 'Delete Holiday')}
                 </button>
               </div>
             </div>
@@ -465,9 +458,9 @@ export default function Calendar({ user, isActive = true }) {
           <button
             type="button"
             role="tab"
-            aria-selected={viewMode === 'month'}
-            className={`calendar-tab-btn ${viewMode === 'month' ? 'active' : ''}`}
-            onClick={() => setViewMode('month')}
+            aria-selected={viewMode === 'year'}
+            className={`calendar-tab-btn ${viewMode === 'year' ? 'active' : ''}`}
+            onClick={() => setViewMode('year')}
           >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
               <rect x="3" y="3" width="18" height="18" rx="2"></rect>
@@ -476,140 +469,117 @@ export default function Calendar({ user, isActive = true }) {
             Calendar View
           </button>
         </div>
-        {canManageHolidays && viewMode === 'list' && (
-          <button
-            type="button"
-            className="calendar-btn-primary calendar-add-holiday-btn"
-            onClick={() => openAddHolidayModal(currentYear === today.getFullYear() ? undefined : toDateKey(currentYear, 0, 1))}
-          >
-            + Add Holiday
-          </button>
+        {canEditYear && viewMode === 'list' && (
+          <div className="calendar-actions calendar-topbar-actions">
+            {canDeleteCalendar && (
+              <button
+                type="button"
+                className="calendar-btn-secondary calendar-delete-btn"
+                onClick={() => setDeleteTargetYear(currentYear)}
+              >
+                Delete {currentYear} Calendar
+              </button>
+            )}
+            <button
+              type="button"
+              className="calendar-btn-primary calendar-add-holiday-btn"
+              onClick={() => openAddHolidayModal(currentYear === today.getFullYear() ? undefined : toDateKey(currentYear, 0, 1))}
+            >
+              + Add Holiday
+            </button>
+          </div>
         )}
       </div>
 
       {/* ═══════════════════════════════════════════════════
-          VIEW 1: MONTHLY INTERACTIVE CALENDAR GRID
+          VIEW 1: FULL YEAR, 12 MONTHS IN A 4 x 3 GRID
           ═══════════════════════════════════════════════════ */}
-      {viewMode === 'month' && (
+      {viewMode === 'year' && (
         <div className="calendar-main-layout">
-          {/* LEFT: CALENDAR GRID CONTAINER */}
           <div className="calendar-grid-container">
-            {/* NAVIGATOR BAR */}
             <div className="calendar-nav-toolbar">
               <div className="nav-toolbar-left">
-                <button className="nav-arrow-btn" onClick={handlePrevMonth} title="Previous Month">
+                <button type="button" className="nav-arrow-btn" disabled={yearIndex === 0} onClick={() => setCurrentYear(yearOptions[yearIndex - 1])} title="Previous Year" aria-label="Previous Year">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5">
                     <polyline points="15 18 9 12 15 6"></polyline>
                   </svg>
                 </button>
-                <h3 className="current-month-heading">
-                  {MONTH_NAMES[currentMonth]} {currentYear}
-                </h3>
-                <button className="nav-arrow-btn" onClick={handleNextMonth} title="Next Month">
+                <h3 className="current-year-heading">{currentYear}</h3>
+                <button type="button" className="nav-arrow-btn" disabled={yearIndex === yearOptions.length - 1} onClick={() => setCurrentYear(yearOptions[yearIndex + 1])} title="Next Year" aria-label="Next Year">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5">
                     <polyline points="9 18 15 12 9 6"></polyline>
                   </svg>
                 </button>
-                <button className="today-jump-btn" onClick={handleJumpToToday}>
+                <button type="button" className="today-jump-btn" onClick={handleJumpToToday}>
                   Today
                 </button>
               </div>
 
               <div className="nav-toolbar-right">
                 <select
-                  value={currentMonth}
-                  onChange={e => setCurrentMonth(parseInt(e.target.value, 10))}
-                  className="cal-month-select"
-                >
-                  {MONTH_NAMES.map((name, idx) => (
-                    <option key={name} value={idx}>{name}</option>
-                  ))}
-                </select>
-
-                <select
                   value={currentYear}
                   onChange={e => setCurrentYear(parseInt(e.target.value, 10))}
                   className="cal-year-select"
+                  aria-label="Year"
                 >
                   {yearOptions.map(y => (
-                    <option key={y} value={y}>{y}</option>
+                    <option key={y} value={y}>{yearLabel(y)}</option>
                   ))}
                 </select>
               </div>
             </div>
 
-            {/* WEEKDAY LABELS HEADER (Mon - Sun) */}
-            <div className="calendar-weekdays-row">
-              {WEEKDAY_NAMES.map((w, idx) => {
-                const isWknd = idx === 6; // Sun
-                return (
-                  <div key={w} className={`weekday-col-header ${isWknd ? 'weekend-col' : ''}`}>
-                    <span>{w}</span>
-                    {isWknd && <span className="off-pill">Off</span>}
-                  </div>
-                );
-              })}
-            </div>
+            <div className="cal-year-grid">
+              {yearMonths.map(month => (
+                <section key={month.name} className="cal-month" aria-label={`${month.name} ${currentYear}`}>
+                  <h4 className="cal-month-title">{month.name}</h4>
 
-            {/* 7x5 / 7x6 CALENDAR CELLS GRID */}
-            <div className="calendar-cells-grid">
-              {calendarGrid.map((dayObj, index) => {
-                const isToday = toDateKey(today.getFullYear(), today.getMonth(), today.getDate()) === dayObj.dateKey;
-                const isSelected = selectedDateKey === dayObj.dateKey;
-                const isWorkingOverride = !!(dayObj.holiday && dayObj.holiday.isWorkingDay);
-                const hasHoliday = !!(dayObj.holiday && !isWorkingOverride && dayObj.holiday.isLeave !== false);
-                const effectiveWeekend = dayObj.isWeekend && !isWorkingOverride;
-                const showWorkingOverride = dayObj.isWeekend && isWorkingOverride;
+                  <div className="cal-month-days">
+                    {WEEKDAY_NAMES.map(w => (
+                      <span key={w} className={`cal-month-weekday ${w === 'Sun' ? 'is-off' : ''}`}>{w.slice(0, 2)}</span>
+                    ))}
+                    {month.days.map(d => {
+                      const details = [
+                        d.holiday && d.holiday.name,
+                        d.isWorkingOverride && 'Working Day',
+                        d.tasks.length > 0 && `${d.tasks.length} Task${d.tasks.length > 1 ? 's' : ''} Due:\n${d.tasks.map(t => t.title).join('\n')}`
+                      ].filter(Boolean).join('\n');
+                      const classes = [
+                        'cal-month-day',
+                        d.isWeeklyOffDay && 'is-off',
+                        d.isWorkingOverride && 'is-working',
+                        d.holiday && 'is-holiday',
+                        d.dateKey === todayKey && 'is-today',
+                        d.dateKey === selectedDateKey && 'is-selected'
+                      ].filter(Boolean).join(' ');
 
-                return (
-                  <div
-                    key={index}
-                    className={`cal-day-cell 
-                      ${!dayObj.isCurrentMonth ? 'other-month' : ''} 
-                      ${effectiveWeekend ? 'weekend-day' : ''} 
-                      ${hasHoliday ? 'holiday-day' : ''} 
-                      ${showWorkingOverride ? 'working-override-day' : ''} 
-                      ${isToday ? 'today-day' : ''}
-                      ${isSelected ? 'selected-day' : ''}
-                    `}
-                  >
-                    <div className="cell-top-bar">
-                      <span className={`day-number ${isToday ? 'today-circle' : ''}`}>
-                        {dayObj.dayNumber}
-                      </span>
-                      {isToday && <span className="today-chip">Today</span>}
-                    </div>
-
-                    <div className="cell-content-area">
-                      {/* HOLIDAY BADGE */}
-                      {hasHoliday && (
-                        <div
-                          className="cal-holiday-chip"
-                          title={`${dayObj.holiday.name} (${dayObj.holiday.category || 'Company Holiday'})`}
+                      return (
+                        <span
+                          key={d.dateKey}
+                          ref={d.dateKey === selectedDateKey ? selectedDayRef : undefined}
+                          className={classes}
+                          style={d.day === 1 ? { gridColumnStart: month.leadingBlanks + 1 } : undefined}
+                          title={details || undefined}
                         >
-                          <span className="chip-icon">{dayObj.holiday.icon || '🎉'}</span>
-                          <span className="chip-text">{dayObj.holiday.name}</span>
-                        </div>
-                      )}
-
-                      {/* WORKING DAY OVERRIDE BADGE */}
-                      {showWorkingOverride && (
-                        <div className="cal-working-chip" title="Changed from Weekly Off to Working Day">
-                          <span className="chip-text">Working Day</span>
-                        </div>
-                      )}
-
-                      {/* TASK DEADLINE PILL */}
-                      {dayObj.tasks.length > 0 && (
-                        <div className="cal-task-chip" title={dayObj.tasks.map(t => t.title).join('\n')}>
-                          <span className="chip-task-dot"></span>
-                          <span className="chip-text">{dayObj.tasks.length} Task{dayObj.tasks.length > 1 ? 's' : ''} Due</span>
-                        </div>
-                      )}
-                    </div>
+                          {d.day}
+                          {d.tasks.length > 0 && <span className="cal-month-task-dot" />}
+                        </span>
+                      );
+                    })}
                   </div>
-                );
-              })}
+
+                  {month.holidays.length > 0 && (
+                    <ul className="cal-month-holidays">
+                      {month.holidays.map(d => (
+                        <li key={d.dateKey}>
+                          <span className="cal-month-holiday-day">{d.day}</span>
+                          <span>{d.holiday.name}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              ))}
             </div>
 
             {/* CALENDAR LEGEND FOOTER */}
@@ -621,6 +591,14 @@ export default function Calendar({ user, isActive = true }) {
               <div className="legend-item">
                 <span className="legend-color-box leg-weekend"></span>
                 <span>Weekly Off (Sunday)</span>
+              </div>
+              <div className="legend-item">
+                <span className="legend-color-box leg-working"></span>
+                <span>Working Sunday</span>
+              </div>
+              <div className="legend-item">
+                <span className="cal-month-task-dot"></span>
+                <span>Task Due</span>
               </div>
             </div>
           </div>
@@ -666,7 +644,7 @@ export default function Calendar({ user, isActive = true }) {
                   className="cal-year-select"
                 >
                   {yearOptions.map(y => (
-                    <option key={y} value={y}>{y}</option>
+                    <option key={y} value={y}>{yearLabel(y)}</option>
                   ))}
                 </select>
 
@@ -681,13 +659,13 @@ export default function Calendar({ user, isActive = true }) {
               </div>
             </div>
 
-            <div className={`holidays-table-card ${canManageHolidays ? '' : 'is-compact'}`}>
+            <div className={`holidays-table-card ${canEditYear ? '' : 'is-compact'}`}>
               {filteredList.length === 0 ? (
                 <div className="holidays-empty-state">
                   <div style={{ fontSize: '2.2rem', marginBottom: '0.5rem' }}>🗓️</div>
                   <h4>No holidays scheduled for {currentYear}</h4>
                   <p>
-                    {canManageHolidays
+                    {canEditYear
                       ? 'Click "+ Add Holiday" to schedule one.'
                       : 'No company holidays have been published by HR / Admin yet.'}
                   </p>
@@ -700,7 +678,7 @@ export default function Calendar({ user, isActive = true }) {
                         <th className="col-date">Date</th>
                         <th className="col-day">Day</th>
                         <th className="col-name">Description</th>
-                        {canManageHolidays && <th className="col-actions">Actions</th>}
+                        {canEditYear && <th className="col-actions">Actions</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -719,9 +697,8 @@ export default function Calendar({ user, isActive = true }) {
                                 onClick={() => {
                                   const parts = h.date.split('-');
                                   setCurrentYear(parseInt(parts[0], 10));
-                                  setCurrentMonth(parseInt(parts[1], 10) - 1);
                                   setSelectedDateKey(h.date);
-                                  setViewMode('month');
+                                  setViewMode('year');
                                 }}
                                 title="View on calendar"
                               >
@@ -740,7 +717,7 @@ export default function Calendar({ user, isActive = true }) {
                                 </div>
                               </div>
                             </td>
-                            {canManageHolidays && (
+                            {canEditYear && (
                               <td className="col-actions">
                                 <div className="hol-row-actions">
                                   <button

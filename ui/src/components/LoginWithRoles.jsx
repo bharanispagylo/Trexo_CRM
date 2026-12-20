@@ -34,11 +34,11 @@ const logDashboardPerformance = (dashboardType, apiTimings, methodTimings, pageS
 // ══════════════════════════════════════════════════════════
 //  LOGIN PAGE
 // ══════════════════════════════════════════════════════════
-function LoginPage({ onLogin, onRegisterClick, onForgotPasswordClick }) {
+function LoginPage({ onLogin, onRegisterClick, onForgotPasswordClick, notice = "" }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(notice);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -337,6 +337,7 @@ function ForgotPasswordPage({ onBackToLogin }) {
   const [step, setStep] = useState(1); // 1: Enter Email/Send OTP, 2: Enter OTP/Verify, 3: Enter New Password/Reset
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
+  const [resetToken, setResetToken] = useState(""); // Proves to the server that this browser entered the code
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
@@ -367,6 +368,7 @@ function ForgotPasswordPage({ onBackToLogin }) {
     setLoading(true);
     try {
       const res = await api.post('/forgot-password/verify-otp', { email, otp });
+      setResetToken(res.resetToken);
       setMessage(res.message || "OTP verified successfully.");
       setStep(3);
     } catch (err) {
@@ -384,7 +386,7 @@ function ForgotPasswordPage({ onBackToLogin }) {
     if (newPassword.length < 6) { setError("Password must be at least 6 characters."); return; }
     setLoading(true);
     try {
-      const res = await api.post('/forgot-password/reset-password', { email, newPassword, confirmPassword });
+      const res = await api.post('/forgot-password/reset-password', { email, resetToken, newPassword, confirmPassword });
       setMessage(res.message || "Password has been successfully reset.");
       setTimeout(() => {
         onBackToLogin();
@@ -1507,8 +1509,10 @@ export default function LoginWithRoles() {
   const [user, setUser] = useState(getSessionUser);
   const [isRegistering, setIsRegistering] = useState(false);
   const [isForgotPwd, setIsForgotPwd] = useState(false);
+  const [loginNotice, setLoginNotice] = useState('');
 
   const handleLogin = (u) => {
+    setLoginNotice('');
     api.clearCache();
     saveSessionUser(u);
     setUser(u);
@@ -1523,6 +1527,15 @@ export default function LoginWithRoles() {
 
   useEffect(() => onSignedOutElsewhere(handleLogout), []);
 
+  useEffect(() => {
+    const handleExpired = () => {
+      setLoginNotice('Your session has expired. Please sign in again.');
+      handleLogout();
+    };
+    window.addEventListener('crmSessionExpired', handleExpired);
+    return () => window.removeEventListener('crmSessionExpired', handleExpired);
+  }, []);
+
   if (!user) {
     if (isRegistering) {
       return <RegisterPage onRegister={handleLogin} onLoginClick={() => setIsRegistering(false)} />;
@@ -1530,7 +1543,7 @@ export default function LoginWithRoles() {
     if (isForgotPwd) {
       return <ForgotPasswordPage onBackToLogin={() => setIsForgotPwd(false)} />;
     }
-    return <LoginPage onLogin={handleLogin} onRegisterClick={() => setIsRegistering(true)} onForgotPasswordClick={() => setIsForgotPwd(true)} />;
+    return <LoginPage notice={loginNotice} onLogin={handleLogin} onRegisterClick={() => setIsRegistering(true)} onForgotPasswordClick={() => setIsForgotPwd(true)} />;
   }
 
   return (
