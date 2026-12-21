@@ -367,6 +367,7 @@ model CrmLead {
   email              String?
   phone              String?
   source             String?       @default("Website")
+  sourceDetail       String?       @map("source_detail")
   stage              String?       @default("New")
   profileTier        String?       @default("Standard") @map("profile_tier")
   requirement        String?

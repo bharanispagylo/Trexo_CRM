@@ -3,7 +3,21 @@ const { sendCrmEmail } = require('./emailSender');
 const { applyMergeTags, isLikelyHtml, attachEmailMarketingRoutes } = require('./crmEmailMarketingRoutes');
 
 const DEFAULT_LEAD_STAGES = ['New', 'Contacted', 'Qualified', 'Proposal Sent', 'Converted', 'Lost'];
-const DEFAULT_LEAD_SOURCES = ['Website', 'Facebook', 'Google', 'Referral', 'LinkedIn', 'Email', 'Other'];
+const LEGACY_LEAD_SOURCES_KEY = 'Website|Facebook|Google|Referral|LinkedIn|Email|Other';
+const DEFAULT_LEAD_SOURCES = [
+  'Website',
+  'Email Click',
+  'SEO / Organic Search',
+  'ChatGPT',
+  'Claude',
+  'Perplexity / AI Search',
+  'Google Ads',
+  'Facebook',
+  'LinkedIn',
+  'Referral',
+  'Visiting Card',
+  'Other'
+];
 const DEFAULT_CONTACT_TAGS = ['VIP', 'Newsletter', 'Customer', 'Partner', 'Hot'];
 
 const SAFE_USER_SELECT = {
@@ -164,6 +178,7 @@ async function ensureCrmTables(prisma) {
       );
     `);
 
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "source_detail" TEXT;');
     await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "profile_tier" TEXT DEFAULT \'Standard\';');
     await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "requirement" TEXT;');
     await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "is_opportunity" BOOLEAN DEFAULT false;');
@@ -354,7 +369,13 @@ function createCrmRouter(prisma) {
         prisma.crmActivity.count(),
         prisma.crmLead.count({ where: { createdAt: { gte: startOfMonth } } }),
         prisma.crmLead.findMany({
-          select: { stage: true, source: true, isOpportunity: true, estimatedValue: true }
+          select: {
+            stage: true,
+            source: true,
+            sourceDetail: true,
+            isOpportunity: true,
+            estimatedValue: true
+          }
         }),
         prisma.crmActivity.findMany({
           take: 10,
@@ -383,19 +404,47 @@ function createCrmRouter(prisma) {
       ]);
 
       const stageCountsMap = {};
-      const sourceCountsMap = {};
+      const sourceStatsMap = {};
       let opportunitiesCount = 0;
       let totalPipelineValue = 0;
       allLeads.forEach((l) => {
         const s = l.stage || 'New';
         const src = l.source || 'Website';
         stageCountsMap[s] = (stageCountsMap[s] || 0) + 1;
-        sourceCountsMap[src] = (sourceCountsMap[src] || 0) + 1;
+        if (!sourceStatsMap[src]) {
+          sourceStatsMap[src] = {
+            source: src,
+            count: 0,
+            convertedCount: 0,
+            opportunityCount: 0,
+            pipelineValue: 0,
+            sampleDetails: []
+          };
+        }
+        const entry = sourceStatsMap[src];
+        entry.count += 1;
+        if (s === 'Converted') entry.convertedCount += 1;
+        if (l.isOpportunity) {
+          entry.opportunityCount += 1;
+          entry.pipelineValue += Number(l.estimatedValue) || 0;
+        }
+        if (l.sourceDetail && !entry.sampleDetails.includes(l.sourceDetail) && entry.sampleDetails.length < 3) {
+          entry.sampleDetails.push(l.sourceDetail);
+        }
         if (l.isOpportunity) {
           opportunitiesCount += 1;
           totalPipelineValue += Number(l.estimatedValue) || 0;
         }
       });
+
+      const totalLeadsCountForShare = allLeads.length;
+      const leadsBySource = Object.values(sourceStatsMap)
+        .map((item) => ({
+          ...item,
+          percentage: totalLeadsCountForShare > 0 ? Math.round((item.count / totalLeadsCountForShare) * 100) : 0,
+          conversionRate: item.count > 0 ? Math.round((item.convertedCount / item.count) * 100) : 0
+        }))
+        .sort((a, b) => b.count - a.count);
 
       const emailCampaignStats = allCampaigns.reduce(
         (acc, c) => {
@@ -419,7 +468,7 @@ function createCrmRouter(prisma) {
         totalPipelineValue,
         emailCampaignStats,
         leadsByStage: Object.entries(stageCountsMap).map(([stage, count]) => ({ stage, count })),
-        leadsBySource: Object.entries(sourceCountsMap).map(([source, count]) => ({ source, count })),
+        leadsBySource,
         recentActivities,
         upcomingFollowUps
       });
@@ -442,7 +491,9 @@ function createCrmRouter(prisma) {
           { name: { contains: q, mode: 'insensitive' } },
           { company: { contains: q, mode: 'insensitive' } },
           { email: { contains: q, mode: 'insensitive' } },
-          { phone: { contains: q, mode: 'insensitive' } }
+          { phone: { contains: q, mode: 'insensitive' } },
+          { source: { contains: q, mode: 'insensitive' } },
+          { sourceDetail: { contains: q, mode: 'insensitive' } }
         ];
       }
       const leads = await prisma.crmLead.findMany({
@@ -470,6 +521,7 @@ function createCrmRouter(prisma) {
         email,
         phone,
         source,
+        sourceDetail,
         stage,
         profileTier,
         requirement,
@@ -503,6 +555,7 @@ function createCrmRouter(prisma) {
           email: email ? String(email).trim() : null,
           phone: phone ? String(phone).trim() : null,
           source: source || 'Website',
+          sourceDetail: sourceDetail ? String(sourceDetail).trim() : null,
           stage: stage || 'New',
           profileTier: profileTier || 'Standard',
           requirement: requirement ? String(requirement).trim() : null,
@@ -537,6 +590,7 @@ function createCrmRouter(prisma) {
         email,
         phone,
         source,
+        sourceDetail,
         stage,
         profileTier,
         requirement,
@@ -568,6 +622,7 @@ function createCrmRouter(prisma) {
           ...(email !== undefined ? { email: email ? String(email).trim() : null } : {}),
           ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
           ...(source !== undefined ? { source } : {}),
+          ...(sourceDetail !== undefined ? { sourceDetail: sourceDetail ? String(sourceDetail).trim() : null } : {}),
           ...(stage !== undefined ? { stage } : {}),
           ...(profileTier !== undefined ? { profileTier: profileTier || 'Standard' } : {}),
           ...(requirement !== undefined ? { requirement: requirement ? String(requirement).trim() : null } : {}),
@@ -1177,10 +1232,14 @@ function createCrmRouter(prisma) {
           }
         });
       }
+      const resolvedLeadSources =
+        Array.isArray(settings.leadSources) && settings.leadSources.join('|') !== LEGACY_LEAD_SOURCES_KEY
+          ? settings.leadSources
+          : DEFAULT_LEAD_SOURCES;
       res.json({
         ...settings,
         leadStages: Array.isArray(settings.leadStages) ? settings.leadStages : DEFAULT_LEAD_STAGES,
-        leadSources: Array.isArray(settings.leadSources) ? settings.leadSources : DEFAULT_LEAD_SOURCES,
+        leadSources: resolvedLeadSources,
         contactTags: Array.isArray(settings.contactTags) ? settings.contactTags : DEFAULT_CONTACT_TAGS
       });
     } catch (err) {

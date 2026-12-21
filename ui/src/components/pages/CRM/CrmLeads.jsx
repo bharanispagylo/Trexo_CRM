@@ -5,6 +5,7 @@ import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCustomFieldsInput from './CrmCustomFieldsInput';
 import CrmEmailModal from './CrmEmailModal';
 import CrmCardScannerModal from './CrmCardScannerModal';
+import CrmSourceAnalysisGrid from './CrmSourceAnalysisGrid';
 import './CrmModule.css';
 
 const STAGE_BADGE_MAP = {
@@ -26,6 +27,7 @@ const EMPTY_LEAD = {
   email: '',
   phone: '',
   source: 'Website',
+  sourceDetail: '',
   stage: 'New',
   profileTier: 'Standard',
   requirement: '',
@@ -37,6 +39,21 @@ const EMPTY_LEAD = {
   notes: '',
   customFields: {}
 };
+
+const DEFAULT_SOURCES = [
+  'Website',
+  'Email Click',
+  'SEO / Organic Search',
+  'ChatGPT',
+  'Claude',
+  'Perplexity / AI Search',
+  'Google Ads',
+  'Facebook',
+  'LinkedIn',
+  'Referral',
+  'Visiting Card',
+  'Other'
+];
 
 const PROFILE_TIERS = ['High Profile', 'Enterprise', 'Mid-Market', 'Standard'];
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED'];
@@ -54,7 +71,8 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
   const [users, setUsers] = useState([]);
   const [customFields, setCustomFields] = useState([]);
   const [stages, setStages] = useState(['New', 'Contacted', 'Qualified', 'Proposal Sent', 'Converted', 'Lost']);
-  const [sources, setSources] = useState(['Website', 'Facebook', 'Google', 'Referral', 'LinkedIn', 'Email', 'Other']);
+  const [sources, setSources] = useState(DEFAULT_SOURCES);
+  const [showSourceAnalysis, setShowSourceAnalysis] = useState(true);
   const [loading, setLoading] = useState(true);
 
   const [stageFilter, setStageFilter] = useState('All');
@@ -130,10 +148,43 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
         (lead.name || '').toLowerCase().includes(q) ||
         (lead.company || '').toLowerCase().includes(q) ||
         (lead.email || '').toLowerCase().includes(q) ||
-        (lead.phone || '').toLowerCase().includes(q)
+        (lead.phone || '').toLowerCase().includes(q) ||
+        (lead.source || '').toLowerCase().includes(q) ||
+        (lead.sourceDetail || '').toLowerCase().includes(q) ||
+        (lead.requirement || '').toLowerCase().includes(q)
       );
     });
   }, [leads, stageFilter, sourceFilter, searchQuery]);
+
+  const sourceAnalytics = useMemo(() => {
+    const map = {};
+    leads.forEach((l) => {
+      const src = l.source || 'Website';
+      if (!map[src]) {
+        map[src] = {
+          source: src,
+          count: 0,
+          converted: 0,
+          opportunities: 0,
+          pipelineValue: 0
+        };
+      }
+      map[src].count += 1;
+      if (l.stage === 'Converted' || l.convertedContactId) map[src].converted += 1;
+      if (l.isOpportunity) {
+        map[src].opportunities += 1;
+        map[src].pipelineValue += Number(l.estimatedValue) || 0;
+      }
+    });
+    const total = leads.length || 1;
+    return Object.values(map)
+      .map((item) => ({
+        ...item,
+        sharePct: Math.round((item.count / total) * 100),
+        convPct: item.count > 0 ? Math.round((item.converted / item.count) * 100) : 0
+      }))
+      .sort((a, b) => b.count - a.count);
+  }, [leads]);
 
   const openCreateModal = () => {
     setEditingLead(null);
@@ -154,6 +205,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       email: lead.email || '',
       phone: lead.phone || '',
       source: lead.source || 'Website',
+      sourceDetail: lead.sourceDetail || '',
       stage: lead.stage || 'New',
       profileTier: lead.profileTier || 'Standard',
       requirement: lead.requirement || '',
@@ -319,6 +371,13 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
           </select>
         </div>
         <div className="crm-toolbar-right">
+          <button
+            type="button"
+            className="crm-btn-secondary"
+            onClick={() => setShowSourceAnalysis((v) => !v)}
+          >
+            {showSourceAnalysis ? 'Hide Source Analysis' : 'Lead Source Analysis'}
+          </button>
           <button type="button" className="crm-btn-secondary" onClick={() => setShowCardScanner(true)}>
             Scan Visiting Card
           </button>
@@ -327,6 +386,33 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
           </button>
         </div>
       </div>
+
+      {showSourceAnalysis && (
+        <div className="crm-card" style={{ marginBottom: '1rem' }}>
+          <div className="crm-card-header">
+            <div>
+              <h3 className="crm-card-title">Lead Source & Acquisition Analysis</h3>
+              <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                See where leads arrive from (Email clicks, Website, SEO, ChatGPT, Claude, Referrals, etc.). Click any channel to filter.
+              </div>
+            </div>
+            {sourceFilter !== 'All' && (
+              <button type="button" className="crm-link-btn" onClick={() => setSourceFilter('All')}>
+                Clear Channel Filter ({sourceFilter})
+              </button>
+            )}
+          </div>
+          <div className="crm-card-body">
+            <CrmSourceAnalysisGrid
+              items={sourceAnalytics}
+              totalCount={leads.length}
+              selectedSource={sourceFilter}
+              onSelectSource={(src) => setSourceFilter((prev) => (prev === src ? 'All' : src))}
+              emptyMessage="Add leads with an acquisition channel (Website, Email Click, SEO, ChatGPT, Claude, etc.) to see source analysis."
+            />
+          </div>
+        </div>
+      )}
 
       <div className="crm-card">
         <div className="crm-table-scroll">
@@ -366,6 +452,11 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                         <span className="crm-pill-badge slate" style={{ marginTop: '0.2rem', fontSize: '10.5px' }}>
                           {lead.source || 'Website'}
                         </span>
+                        {lead.sourceDetail && (
+                          <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                            {lead.sourceDetail}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td>{lead.companyRef?.name || lead.company || '—'}</td>
@@ -543,7 +634,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                   />
                 </div>
                 <div className="crm-form-field">
-                  <label className="crm-field-label">Lead Source</label>
+                  <label className="crm-field-label">Acquisition Source (Where lead came from)</label>
                   <select
                     className="crm-select"
                     value={form.source}
@@ -553,6 +644,15 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                       <option key={s} value={s}>{s}</option>
                     ))}
                   </select>
+                </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Source Details / Origin Link</label>
+                  <input
+                    className="crm-input"
+                    placeholder="e.g. Clicked email link, ChatGPT citation, Google SEO keyword"
+                    value={form.sourceDetail}
+                    onChange={(e) => setForm({ ...form, sourceDetail: e.target.value })}
+                  />
                 </div>
                 <div className="crm-form-field">
                   <label className="crm-field-label">Stage</label>
@@ -633,6 +733,10 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                 <h3 className="crm-modal-title">{detailLead.name}</h3>
                 <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
                   {detailLead.companyRef?.name || detailLead.company || 'No Company'} • {detailLead.email || 'No email'} {detailLead.phone ? `• ${detailLead.phone}` : ''}
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#1d4ed8', marginTop: '4px' }}>
+                  <strong>Source:</strong> {detailLead.source || 'Website'}
+                  {detailLead.sourceDetail ? ` — ${detailLead.sourceDetail}` : ''}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

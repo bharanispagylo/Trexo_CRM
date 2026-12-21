@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import CrmSourceAnalysisGrid from './CrmSourceAnalysisGrid';
 import './CrmModule.css';
 
 export default function CrmDashboard({ isActive = true, onNavigate }) {
@@ -238,6 +239,27 @@ export default function CrmDashboard({ isActive = true, onNavigate }) {
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      <div className="crm-card" style={{ marginTop: '1.15rem' }}>
+        <div className="crm-card-header">
+          <div>
+            <h3 className="crm-card-title">Lead Source & Acquisition Channel Analysis</h3>
+            <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+              Breakdown of where leads come from (Website, Email Click, SEO, ChatGPT, Claude, Referrals, etc.)
+            </div>
+          </div>
+          <button type="button" className="crm-link-btn" onClick={() => onNavigate('crm-leads')}>
+            Analyze in Leads →
+          </button>
+        </div>
+        <div className="crm-card-body">
+          <CrmSourceAnalysisGrid
+            items={stats.leadsBySource}
+            totalCount={stats.totalLeads}
+            emptyMessage="No lead source data recorded yet."
+          />
         </div>
       </div>
     </div>
