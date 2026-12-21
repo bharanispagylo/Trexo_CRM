@@ -225,10 +225,12 @@ model User {
   status        String?        @default("Active")
   fcmToken      String?        @map("fcm_token")
   createdAt     DateTime?      @default(now()) @map("created_at") @db.Timestamptz(6)
-  comments       Comment[]
-  notifications  Notification[]
-  workLogs       WorkLog[]
-  accessRequests ProjectAccessRequest[]
+  comments         Comment[]
+  notifications    Notification[]
+  workLogs         WorkLog[]
+  accessRequests   ProjectAccessRequest[]
+  crmAssignedLeads CrmLead[]              @relation("CrmLeadAssignee")
+  crmActivities    CrmActivity[]          @relation("CrmActivityOwner")
 
   @@map("users")
 }
@@ -331,4 +333,144 @@ model ProjectAccessRequest {
   @@index([userId], map: "idx_project_access_requests_user_id")
   @@index([status], map: "idx_project_access_requests_status")
   @@map("project_access_requests")
+}
+
+model CrmCompany {
+  id           String        @id @default(uuid())
+  name         String
+  industry     String?
+  website      String?
+  phone        String?
+  email        String?
+  address      String?
+  city         String?
+  country      String?
+  size         String?
+  notes        String?
+  customFields Json?         @map("custom_fields")
+  createdById  String?       @map("created_by_id")
+  createdAt    DateTime?     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime?     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  leads        CrmLead[]
+  contacts     CrmContact[]
+  activities   CrmActivity[]
+
+  @@index([name], map: "idx_crm_companies_name")
+  @@map("crm_companies")
+}
+
+model CrmLead {
+  id                 String        @id @default(uuid())
+  name               String
+  company            String?
+  companyId          String?       @map("company_id")
+  email              String?
+  phone              String?
+  source             String?       @default("Website")
+  stage              String?       @default("New")
+  assignedToId       String?       @map("assigned_to_id")
+  notes              String?
+  customFields       Json?         @map("custom_fields")
+  convertedContactId String?       @map("converted_contact_id")
+  convertedAt        DateTime?     @map("converted_at") @db.Timestamptz(6)
+  createdById        String?       @map("created_by_id")
+  createdAt          DateTime?     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime?     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  companyRef         CrmCompany?   @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  assignedTo         User?         @relation("CrmLeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  activities         CrmActivity[]
+
+  @@index([stage], map: "idx_crm_leads_stage")
+  @@index([source], map: "idx_crm_leads_source")
+  @@index([assignedToId], map: "idx_crm_leads_assigned_to_id")
+  @@index([companyId], map: "idx_crm_leads_company_id")
+  @@map("crm_leads")
+}
+
+model CrmContact {
+  id           String        @id @default(uuid())
+  name         String
+  email        String?
+  phone        String?
+  designation  String?
+  company      String?
+  companyId    String?       @map("company_id")
+  tags         String?
+  status       String?       @default("Subscribed")
+  notes        String?
+  customFields Json?         @map("custom_fields")
+  sourceLeadId String?       @map("source_lead_id")
+  createdById  String?       @map("created_by_id")
+  createdAt    DateTime?     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime?     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  companyRef   CrmCompany?   @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  activities   CrmActivity[]
+
+  @@index([email], map: "idx_crm_contacts_email")
+  @@index([companyId], map: "idx_crm_contacts_company_id")
+  @@map("crm_contacts")
+}
+
+model CrmActivity {
+  id          String      @id @default(uuid())
+  type        String      @default("Note")
+  subject     String
+  description String?
+  dueDate     DateTime?   @map("due_date") @db.Timestamptz(6)
+  completed   Boolean?    @default(false)
+  completedAt DateTime?   @map("completed_at") @db.Timestamptz(6)
+  leadId      String?     @map("lead_id")
+  contactId   String?     @map("contact_id")
+  companyId   String?     @map("company_id")
+  ownerId     String?     @map("owner_id")
+  createdBy   String?     @map("created_by")
+  createdAt   DateTime?   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime?   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  leadRef     CrmLead?    @relation(fields: [leadId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  contactRef  CrmContact? @relation(fields: [contactId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  companyRef  CrmCompany? @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  ownerRef    User?       @relation("CrmActivityOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([leadId], map: "idx_crm_activities_lead_id")
+  @@index([contactId], map: "idx_crm_activities_contact_id")
+  @@index([companyId], map: "idx_crm_activities_company_id")
+  @@index([type], map: "idx_crm_activities_type")
+  @@map("crm_activities")
+}
+
+model CrmCustomField {
+  id         String    @id @default(uuid())
+  entityType String    @map("entity_type")
+  label      String
+  fieldKey   String    @map("field_key")
+  fieldType  String    @default("Text") @map("field_type")
+  options    String?
+  isRequired Boolean?  @default(false) @map("is_required")
+  sortOrder  Int?      @default(0) @map("sort_order")
+  createdAt  DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime? @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([entityType], map: "idx_crm_custom_fields_entity_type")
+  @@map("crm_custom_fields")
+}
+
+model CrmSetting {
+  id            String    @id @default("default")
+  companyName   String?   @default("Spagylo CRM") @map("company_name")
+  companyEmail  String?   @map("company_email")
+  companyPhone  String?   @map("company_phone")
+  companyAddress String?  @map("company_address")
+  brandColor    String?   @default("#2563eb") @map("brand_color")
+  leadStages    Json?     @map("lead_stages")
+  leadSources   Json?     @map("lead_sources")
+  contactTags   Json?     @map("contact_tags")
+  emailProvider String?   @default("AWS SES") @map("email_provider")
+  smtpHost      String?   @map("smtp_host")
+  smtpPort      Int?      @default(587) @map("smtp_port")
+  smtpUser      String?   @map("smtp_user")
+  smtpFromName  String?   @map("smtp_from_name")
+  smtpFromEmail String?   @map("smtp_from_email")
+  updatedAt     DateTime? @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("crm_settings")
 }
