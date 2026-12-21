@@ -302,7 +302,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
       statusId
     });
     setInlineTitle('');
-    setInlineAssignee(localStorage.getItem('lastTaskAssignee') || '');
+    setInlineAssignee(localStorage.getItem('lastTaskAssignee') || user?.id || '');
     setInlineDueDate('');
     setInlinePriority('Medium');
     setInlineTaskType('Task');
@@ -313,7 +313,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
   const closeInlineAdd = () => {
     setInlineAdd(null);
     setInlineTitle('');
-    setInlineAssignee(localStorage.getItem('lastTaskAssignee') || '');
+    setInlineAssignee(localStorage.getItem('lastTaskAssignee') || user?.id || '');
     setInlineDueDate('');
     setInlinePriority('Medium');
     setInlineTaskType('Task');
@@ -917,7 +917,17 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
         await api.put(`/projects/${form.id}`, form);
         toast('Project updated successfully!', 'success');
       } else {
-        await api.post('/projects', form);
+        const adminIds = users
+          .filter(u => (u.role || '').trim().toLowerCase() === 'admin' && (u.status || '').trim().toLowerCase() === 'active')
+          .map(u => u.id);
+        const existingMemberIds = String(form.members || '')
+          .split(',')
+          .map(m => m.trim())
+          .filter(Boolean);
+        const defaultMembers = Array.from(
+          new Set([...existingMemberIds, ...(user?.id ? [user.id] : []), ...adminIds])
+        ).join(',');
+        await api.post('/projects', { ...form, members: defaultMembers });
         toast('Project created successfully!', 'success');
       }
       setForm({ name: '', status: 'Active', description: '', client: '', clientId: '', estimatedHours: 0, actualHours: 0, billableHours: 0 });
