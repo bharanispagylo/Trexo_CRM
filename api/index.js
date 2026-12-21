@@ -1506,6 +1506,29 @@ app.get('/api/projects/:idOrSlug', async (req, res) => {
   }
 });
 
+async function appendDefaultProjectMembers(prisma, rawMembers, actorUserId) {
+  const memberSet = new Set(
+    String(rawMembers || '')
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean)
+  );
+  if (actorUserId) {
+    memberSet.add(String(actorUserId).trim());
+  }
+  const admins = await prisma.user.findMany({
+    where: {
+      role: { equals: 'Admin', mode: 'insensitive' },
+      status: { equals: 'Active', mode: 'insensitive' }
+    },
+    select: { id: true }
+  }).catch(() => []);
+  admins.forEach((a) => {
+    if (a?.id) memberSet.add(a.id);
+  });
+  return Array.from(memberSet).join(',');
+}
+
 app.post('/api/projects', async (req, res) => {
   try {
     clearApiCache('projects');
@@ -1516,9 +1539,11 @@ app.post('/api/projects', async (req, res) => {
     if (billableHours !== undefined) data.billableHours = parseFloat(billableHours) || 0;
     if (data.clientId === '') data.clientId = null;
 
+    const userIdFromHeader = req.headers['x-user-id'] || data.creatorId || null;
+    data.members = await appendDefaultProjectMembers(prisma, data.members, userIdFromHeader);
+
     const project = await prisma.project.create({ data });
     if (project.members) {
-      const userIdFromHeader = req.headers['x-user-id'];
       let creatorName = 'Admin';
       if (userIdFromHeader) {
         const userObj = await prisma.user.findUnique({
@@ -2111,6 +2136,9 @@ app.post('/api/tasks', async (req, res) => {
 
     taskData.creatorId = finalCreatorId;
     taskData.createdBy = finalCreatedBy;
+    if ((!taskData.assignees || !String(taskData.assignees).trim()) && finalCreatorId) {
+      taskData.assignees = finalCreatorId;
+    }
 
     // Sanitize and convert dates
     ['startDate', 'endDate', 'dueDate', 'assignedDate', 'deliveredDate', 'nextOccurrence', 'lastOccurrence'].forEach(key => {
@@ -3412,9 +3440,17 @@ app.post('/api/wishlists', async (req, res) => {
     let resolvedProjectId = projectId || null;
     let resolvedProjectName = (project || '').trim() || null;
     if (resolvedProjectId) {
-      const proj = await prisma.project.findUnique({ where: { id: resolvedProjectId }, select: { id: true, name: true } });
+      const proj = await prisma.project.findUnique({ where: { id: resolvedProjectId }, select: { id: true, name: true, members: true } });
       if (proj) {
         resolvedProjectName = proj.name;
+        const currentMembers = String(proj.members || '').split(',').map(m => m.trim()).filter(Boolean);
+        if (currentMembers.length === 0 && finalCreatorId) {
+          const updatedMembers = await appendDefaultProjectMembers(prisma, proj.members, finalCreatorId);
+          await prisma.project.update({
+            where: { id: proj.id },
+            data: { members: updatedMembers }
+          }).catch(() => {});
+        }
       }
     }
 
@@ -3563,7 +3599,7 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
 
     const requestedAssigneeId = req.body?.assigneeId || req.body?.userId;
     const headerUserId = req.headers['x-user-id'];
-    const takerUserId = requestedAssigneeId || headerUserId;
+    const takerUserId = requestedAssigneeId || existing.creatorId || headerUserId;
     if (!takerUserId) {
       return res.status(400).json({ error: 'Assignee user is required to take a wishlist item' });
     }

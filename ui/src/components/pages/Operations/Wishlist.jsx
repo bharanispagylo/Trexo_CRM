@@ -81,6 +81,17 @@ const findProjectForWishlistItem = (item, allProjects) => {
 };
 
 const LAST_WISHLIST_PROJECT_KEY = 'wishlist_last_project_id';
+const DISMISSED_WISHLIST_PINS_KEY = 'wishlist_dismissed_pins';
+
+const loadDismissedPins = () => {
+  try {
+    const raw = localStorage.getItem(DISMISSED_WISHLIST_PINS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+};
 
 const getLastWishlistedProjectId = (wishlists, activeProjects) => {
   if (!Array.isArray(activeProjects) || activeProjects.length === 0) return '';
@@ -180,6 +191,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
   const [isSavingInline, setIsSavingInline] = useState(false);
   const [isInlineProjectOpen, setIsInlineProjectOpen] = useState(false);
   const [isPillDropdownOpen, setIsPillDropdownOpen] = useState(false);
+  const [dismissedPinIds, setDismissedPinIds] = useState(loadDismissedPins);
   const [maxVisiblePills, setMaxVisiblePills] = useState(null);
   const inlineInputRef = useRef(null);
   const inlineProjectDropdownRef = useRef(null);
@@ -429,11 +441,15 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
   };
 
   const getAssignableUsersForProject = () => {
-    return users.filter(u => (u.status || '').trim().toLowerCase() === 'active');
+    return users.filter(u => {
+      if ((u.status || '').trim().toLowerCase() !== 'active') return false;
+      const name = getUserDisplayName(u).trim();
+      return !/^place\s*holder$/i.test(name);
+    });
   };
 
   const openTakeModal = async (item) => {
-    const preselectedAssignee = rowAssignees[item.id] || user?.id || '';
+    const preselectedAssignee = rowAssignees[item.id] || item.creatorId || user?.id || '';
     setTakeModal({ isOpen: true, item });
     setTakeForm({
       projectId: item.projectId || '',
@@ -473,7 +489,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
       return;
     }
 
-    const chosenAssigneeId = takeForm.assigneeId || user?.id || '';
+    const chosenAssigneeId = takeForm.assigneeId || takeModal.item.creatorId || user?.id || '';
     if (!chosenAssigneeId) {
       alert('Please select an Assignee.', 'warning', 'Assignee Required');
       return;
@@ -524,13 +540,16 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
     return (a.name || '').localeCompare(b.name || '');
   });
 
+  const dismissedPinSet = new Set(dismissedPinIds);
+  const pinnableProjects = filterDropdownProjects.filter(p => !dismissedPinSet.has(p.id));
+
   const effectiveProjectFilter = projects.some(p => p.id === projectFilter)
     ? projectFilter
-    : (filterDropdownProjects[0]?.id || '');
+    : (pinnableProjects[0]?.id || filterDropdownProjects[0]?.id || '');
 
   const visiblePillCount =
-    maxVisiblePills === null ? filterDropdownProjects.length : Math.min(maxVisiblePills, filterDropdownProjects.length);
-  const visibleProjectPills = filterDropdownProjects.slice(0, visiblePillCount);
+    maxVisiblePills === null ? pinnableProjects.length : Math.min(maxVisiblePills, pinnableProjects.length);
+  const visibleProjectPills = pinnableProjects.slice(0, visiblePillCount);
   const visiblePillIds = new Set(visibleProjectPills.map(p => p.id));
   const nonPillDropdownProjects = projects
     .filter(p => !visiblePillIds.has(p.id))
@@ -540,9 +559,35 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
       return (a.name || '').localeCompare(b.name || '');
     });
   const selectedOverflowProject = nonPillDropdownProjects.find(p => p.id === effectiveProjectFilter) || null;
-  const sortedPillOrderKey = filterDropdownProjects
+  const sortedPillOrderKey = pinnableProjects
     .map(p => `${p.id}:${projectItemCounts.get(p.id) || 0}`)
     .join('|');
+
+  const updateDismissedPins = (nextIds) => {
+    setDismissedPinIds(nextIds);
+    try {
+      localStorage.setItem(DISMISSED_WISHLIST_PINS_KEY, JSON.stringify(nextIds));
+    } catch (e) {
+      // Ignore storage errors
+    }
+  };
+
+  const handleDismissPin = (e, projectId) => {
+    e.stopPropagation();
+    if (dismissedPinSet.has(projectId)) return;
+    const nextDismissed = [...dismissedPinIds, projectId];
+    updateDismissedPins(nextDismissed);
+    if (effectiveProjectFilter === projectId) {
+      const nextVisible = filterDropdownProjects.find(p => p.id !== projectId && !nextDismissed.includes(p.id));
+      if (nextVisible) setProjectFilter(nextVisible.id);
+    }
+  };
+
+  const handleRestorePin = (e, projectId) => {
+    e.stopPropagation();
+    const nextDismissed = dismissedPinIds.filter(id => id !== projectId);
+    updateDismissedPins(nextDismissed);
+  };
 
   useLayoutEffect(() => {
     if (viewingItem || loading) return;
@@ -709,8 +754,10 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
 
   const renderAssigneePicker = (item) => {
     const assignable = getAssignableUsersForProject(item.projectId);
-    const selectedId = rowAssignees[item.id] || '';
-    const selectedUser = assignable.find(u => u.id === selectedId);
+    const defaultId = item.creatorId || user?.id || '';
+    const candidateId = rowAssignees[item.id] !== undefined ? rowAssignees[item.id] : defaultId;
+    const selectedUser = assignable.find(u => u.id === candidateId) || assignable[0] || null;
+    const selectedId = selectedUser?.id || '';
     const selectedName = getUserDisplayName(selectedUser);
 
     return (
@@ -731,7 +778,6 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
           onChange={e => setRowAssignees(prev => ({ ...prev, [item.id]: e.target.value }))}
           title={selectedName ? `Assignee: ${selectedName}` : 'Select Assignee'}
         >
-          <option value="">Assign to me</option>
           {assignable.map(u => (
             <option key={u.id} value={u.id}>
               {getUserDisplayName(u)}
@@ -739,7 +785,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
           ))}
         </select>
         {selectedUser && (
-          <span className="wishlist-assignee-badge" title={selectedName}>
+          <span className="wishlist-assignee-badge" title={`Default Assignee: ${selectedName}`}>
             {getInitials(selectedName)}
           </span>
         )}
@@ -855,9 +901,10 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
             <div className="wishlist-filters">
               <div className="wishlist-project-pills" ref={pillsContainerRef} role="group" aria-label="Filter by project">
                 <div className="wishlist-project-pills-measure" ref={pillsMeasureRef} aria-hidden="true">
-                  {filterDropdownProjects.map(p => (
+                  {pinnableProjects.map(p => (
                     <span key={p.id} className="wishlist-project-pill">
                       <span>{p.name}</span>
+                      <span className="wishlist-project-pill-close">×</span>
                     </span>
                   ))}
                 </div>
@@ -866,11 +913,18 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                   const isSelected = effectiveProjectFilter === p.id;
                   const count = projectItemCounts.get(p.id) || 0;
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       className={`wishlist-project-pill ${isSelected ? 'active' : ''}`}
                       onClick={() => setProjectFilter(p.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setProjectFilter(p.id);
+                        }
+                      }}
                       style={{
                         backgroundColor: isSelected ? tone.activeBg : tone.bg,
                         borderColor: isSelected ? tone.activeBg : tone.border,
@@ -878,16 +932,25 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                       }}
                     >
                       <span>{p.name}</span>
+                      <button
+                        type="button"
+                        className="wishlist-project-pill-close"
+                        title={`Remove ${p.name} pin (keeps in dropdown)`}
+                        aria-label={`Remove ${p.name} pin`}
+                        onClick={(e) => handleDismissPin(e, p.id)}
+                      >
+                        ×
+                      </button>
                       <span
                         className="wishlist-project-pill-hover-count"
                         style={{ color: tone.activeBg || tone.text }}
                       >
                         {count}
                       </span>
-                    </button>
+                    </div>
                   );
                 })}
-                {nonPillDropdownProjects.length > 0 && (
+                {(projects.length > 0 || nonPillDropdownProjects.length > 0) && (
                   <div className="wishlist-pills-dropdown" ref={pillDropdownRef}>
                     <button
                       type="button"
@@ -926,40 +989,58 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                           aria-selected={!selectedOverflowProject}
                           className={`wishlist-pills-dropdown-option ${!selectedOverflowProject ? 'selected' : ''}`}
                           onClick={() => {
-                            setProjectFilter(filterDropdownProjects[0]?.id || '');
+                            setProjectFilter(pinnableProjects[0]?.id || filterDropdownProjects[0]?.id || '');
                             setIsPillDropdownOpen(false);
                           }}
                         >
                           <span>Projects</span>
                         </button>
                         <div className="wishlist-pills-dropdown-divider" />
-                        {nonPillDropdownProjects.map((p, idx) => {
-                          const tone = projectColorMap.get(p.id) || PROJECT_PILL_PALETTE[idx % PROJECT_PILL_PALETTE.length];
-                          const isSelected = effectiveProjectFilter === p.id;
-                          const count = projectItemCounts.get(p.id) || 0;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              className={`wishlist-pills-dropdown-option ${isSelected ? 'selected' : ''}`}
-                              onClick={() => {
-                                setProjectFilter(p.id);
-                                setIsPillDropdownOpen(false);
-                              }}
-                            >
-                              <span className="wishlist-pills-dropdown-opt-left">
-                                <span
-                                  className="wishlist-pills-dropdown-dot"
-                                  style={{ backgroundColor: isSelected ? '#ffffff' : tone.activeBg }}
-                                />
-                                <span>{p.name}</span>
-                              </span>
-                              <span className="wishlist-pills-dropdown-count">{count}</span>
-                            </button>
-                          );
-                        })}
+                        {nonPillDropdownProjects.length === 0 ? (
+                          <div style={{ padding: '0.45rem 0.65rem', fontSize: '11.5px', color: '#94a3b8' }}>
+                            All projects are pinned above
+                          </div>
+                        ) : (
+                          nonPillDropdownProjects.map((p, idx) => {
+                            const tone = projectColorMap.get(p.id) || PROJECT_PILL_PALETTE[idx % PROJECT_PILL_PALETTE.length];
+                            const isSelected = effectiveProjectFilter === p.id;
+                            const isDismissed = dismissedPinSet.has(p.id);
+                            const count = projectItemCounts.get(p.id) || 0;
+                            return (
+                              <div
+                                key={p.id}
+                                role="option"
+                                aria-selected={isSelected}
+                                className={`wishlist-pills-dropdown-option ${isSelected ? 'selected' : ''}`}
+                                onClick={() => {
+                                  setProjectFilter(p.id);
+                                  setIsPillDropdownOpen(false);
+                                }}
+                              >
+                                <span className="wishlist-pills-dropdown-opt-left">
+                                  <span
+                                    className="wishlist-pills-dropdown-dot"
+                                    style={{ backgroundColor: isSelected ? '#ffffff' : tone.activeBg }}
+                                  />
+                                  <span>{p.name}</span>
+                                </span>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                  {isDismissed && (
+                                    <button
+                                      type="button"
+                                      className="wishlist-pills-restore-pin-btn"
+                                      title="Restore pin to bar"
+                                      onClick={(e) => handleRestorePin(e, p.id)}
+                                    >
+                                      Pin
+                                    </button>
+                                  )}
+                                  <span className="wishlist-pills-dropdown-count">{count}</span>
+                                </span>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
                     )}
                   </div>
@@ -1362,7 +1443,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                   value={takeForm.assigneeId}
                   onChange={e => setTakeForm({ ...takeForm, assigneeId: e.target.value })}
                 >
-                  <option value="">-- Select Assignee --</option>
+                  {!takeForm.assigneeId && <option value="">Select Assignee</option>}
                   {getAssignableUsersForProject(takeForm.projectId).map(u => (
                     <option key={u.id} value={u.id}>
                       {getUserDisplayName(u)}
