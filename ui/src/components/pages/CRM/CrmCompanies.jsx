@@ -20,7 +20,7 @@ const EMPTY_COMPANY = {
   customFields: {}
 };
 
-export default function CrmCompanies({ isActive = true }) {
+export default function CrmCompanies({ isActive = true, onNavigate }) {
   const [companies, setCompanies] = useState([]);
   const [customFields, setCustomFields] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -366,27 +366,8 @@ export default function CrmCompanies({ isActive = true }) {
       <CrmCardScannerModal
         isOpen={showCardScanner}
         onClose={() => setShowCardScanner(false)}
-        targetLabel="Company"
-        onApply={(parsed) => {
-          const extraNotes = [
-            parsed.name ? `Contact Person: ${parsed.name}` : '',
-            parsed.designation ? `Designation: ${parsed.designation}` : '',
-            parsed.alternatePhone ? `Alt Phone: ${parsed.alternatePhone}` : ''
-          ]
-            .filter(Boolean)
-            .join('\n');
-          setEditingCompany(null);
-          setForm({
-            ...EMPTY_COMPANY,
-            name: parsed.company || parsed.name || '',
-            email: parsed.email || '',
-            phone: parsed.phone || '',
-            website: parsed.website || '',
-            address: parsed.address || '',
-            notes: extraNotes
-          });
-          setShowModal(true);
-        }}
+        targetLabel="Companies"
+        onNavigate={onNavigate}
       />
     </div>
   );

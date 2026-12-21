@@ -1050,33 +1050,8 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       <CrmCardScannerModal
         isOpen={showCardScanner}
         onClose={() => setShowCardScanner(false)}
-        targetLabel="Lead"
-        onApply={(parsed) => {
-          const matchedComp = companies.find(
-            (c) => parsed.company && c.name.toLowerCase() === parsed.company.toLowerCase()
-          );
-          const extraNotes = [
-            parsed.designation ? `Designation: ${parsed.designation}` : '',
-            parsed.website ? `Website: ${parsed.website}` : '',
-            parsed.address ? `Address: ${parsed.address}` : '',
-            parsed.alternatePhone ? `Alt Phone: ${parsed.alternatePhone}` : ''
-          ]
-            .filter(Boolean)
-            .join('\n');
-          setEditingLead(null);
-          setForm({
-            ...EMPTY_LEAD,
-            name: parsed.name || '',
-            company: parsed.company || '',
-            companyId: matchedComp ? matchedComp.id : '',
-            email: parsed.email || '',
-            phone: parsed.phone || '',
-            source: sources.includes('Referral') ? 'Referral' : sources[0] || 'Website',
-            stage: stages[0] || 'New',
-            notes: extraNotes
-          });
-          setShowModal(true);
-        }}
+        targetLabel="Leads"
+        onNavigate={onNavigate}
       />
     </div>
   );

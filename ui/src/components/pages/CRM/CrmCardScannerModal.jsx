@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { api } from '../../../api/client';
 import { scanVisitingCardImage } from '../../../utils/cardScanner';
 import { useAlert } from '../../../context/AlertContext';
 import './CrmModule.css';
@@ -6,12 +7,14 @@ import './CrmModule.css';
 export default function CrmCardScannerModal({
   isOpen,
   onClose,
-  targetLabel = 'Lead',
-  onApply
+  targetLabel = 'Scanned Contacts',
+  onSaved,
+  onNavigate
 }) {
   const [scanMode, setScanMode] = useState('upload'); // 'upload' | 'camera'
   const [previewUrl, setPreviewUrl] = useState('');
   const [scanning, setScanning] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState(0);
   const [extracted, setExtracted] = useState(null);
   const [showRawText, setShowRawText] = useState(false);
@@ -77,6 +80,7 @@ export default function CrmCardScannerModal({
       stopCamera();
       setScanMode('upload');
       setScanning(false);
+      setSaving(false);
       setProgress(0);
       setExtracted(null);
       setShowRawText(false);
@@ -114,7 +118,7 @@ export default function CrmCardScannerModal({
       if (!parsed.rawText) {
         toast('Could not detect text on this image. Please try a clearer photo.', 'warning');
       } else {
-        toast('Card details extracted! Review and click Apply.', 'success');
+        toast('Card details extracted! Review and save to Scanned Contacts.', 'success');
       }
     } catch (err) {
       console.error('Visiting card scan failed:', err);
@@ -162,12 +166,34 @@ export default function CrmCardScannerModal({
     }
   };
 
-  const handleConfirm = (e) => {
-    e.preventDefault();
+  const saveScannedCard = async (openScannedSection = false) => {
     if (!extracted) return;
-    stopCamera();
-    onApply(extracted);
-    onClose();
+    setSaving(true);
+    try {
+      const saved = await api.post('/crm/scanned-contacts', {
+        name: extracted.name,
+        company: extracted.company,
+        designation: extracted.designation,
+        email: extracted.email,
+        phone: extracted.phone,
+        alternatePhone: extracted.alternatePhone,
+        website: extracted.website,
+        address: extracted.address,
+        rawText: extracted.rawText,
+        scannedFrom: targetLabel || 'Scanned Contacts'
+      });
+      toast('Saved to Scanned Contacts!', 'success');
+      stopCamera();
+      if (onSaved) onSaved(saved);
+      onClose();
+      if (openScannedSection && onNavigate) {
+        onNavigate('crm-scanned-contacts');
+      }
+    } catch (err) {
+      toast(err.message || 'Failed to save scanned contact', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -175,9 +201,9 @@ export default function CrmCardScannerModal({
       <div className="crm-modal-card" style={{ maxWidth: '720px' }} onClick={(e) => e.stopPropagation()}>
         <div className="crm-modal-header">
           <div>
-            <h3 className="crm-modal-title">Scan Visiting Card ({targetLabel})</h3>
+            <h3 className="crm-modal-title">Scan Visiting Card</h3>
             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-              Upload an image or use your live camera to extract name, company, email, phone, and address.
+              Upload a photo or use your live camera. Extracted cards are saved to <strong>Scanned Contacts</strong> where you can convert them into Contacts or Leads.
             </div>
           </div>
           <button type="button" className="crm-btn-icon-ghost" onClick={() => { stopCamera(); onClose(); }}>✕</button>
@@ -316,7 +342,13 @@ export default function CrmCardScannerModal({
         )}
 
         {extracted && !scanning && (
-          <form onSubmit={handleConfirm} style={{ marginTop: '1rem' }}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveScannedCard(false);
+            }}
+            style={{ marginTop: '1rem' }}
+          >
             <div className="crm-form-grid">
               <div className="crm-form-field">
                 <label className="crm-field-label">Extracted Name</label>
@@ -386,16 +418,26 @@ export default function CrmCardScannerModal({
                 >
                   {showRawText ? 'Hide OCR Raw Text' : 'Show OCR Raw Text'}
                 </button>
-                {showRawText && (
-                  <pre className="crm-ocr-raw-box">{extracted.rawText}</pre>
-                )}
+                {showRawText && <pre className="crm-ocr-raw-box">{extracted.rawText}</pre>}
               </div>
             )}
 
             <div className="crm-modal-actions">
-              <button type="button" className="crm-btn-secondary" onClick={() => { stopCamera(); onClose(); }}>Cancel</button>
-              <button type="submit" className="crm-btn-primary">
-                Apply to {targetLabel} Form
+              <button type="button" className="crm-btn-secondary" onClick={() => { stopCamera(); onClose(); }}>
+                Cancel
+              </button>
+              {onNavigate && targetLabel !== 'Scanned Contacts' && (
+                <button
+                  type="button"
+                  className="crm-btn-secondary"
+                  disabled={saving}
+                  onClick={() => saveScannedCard(true)}
+                >
+                  {saving ? 'Saving...' : 'Save & View Scanned Contacts'}
+                </button>
+              )}
+              <button type="submit" className="crm-btn-primary" disabled={saving}>
+                {saving ? 'Saving...' : 'Save to Scanned Contacts'}
               </button>
             </div>
           </form>

@@ -33,11 +33,12 @@ import CrmEmailTemplates from './pages/CRM/CrmEmailTemplates';
 import CrmCampaigns from './pages/CRM/CrmCampaigns';
 import CrmCampaignReports from './pages/CRM/CrmCampaignReports';
 import CrmNurturing from './pages/CRM/CrmNurturing';
+import CrmScannedContacts from './pages/CRM/CrmScannedContacts';
 import { CrmUsersRolesView, CrmCustomFieldsView, CrmSettingsView } from './pages/CRM/CrmAdminAndSettings';
 
 const HR_TABS = ['hr-home', 'hr-employees', 'hr-attendance', 'hr-leave', 'hr-holidays'];
 const CRM_TABS = [
-  'crm-dashboard', 'crm-leads', 'crm-nurturing', 'crm-contacts', 'crm-companies', 'crm-activities',
+  'crm-dashboard', 'crm-leads', 'crm-nurturing', 'crm-contacts', 'crm-scanned-contacts', 'crm-companies', 'crm-activities',
   'crm-lists', 'crm-segments', 'crm-campaigns', 'crm-templates', 'crm-campaign-reports',
   'crm-users-roles', 'crm-custom-fields', 'crm-settings'
 ];
@@ -938,9 +939,11 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         case 'crm-nurturing':
           return <CrmNurturing isActive={isTabActive} onNavigate={navigateToTab} />;
         case 'crm-contacts':
-          return <CrmContacts isActive={isTabActive} />;
+          return <CrmContacts isActive={isTabActive} onNavigate={navigateToTab} />;
+        case 'crm-scanned-contacts':
+          return <CrmScannedContacts isActive={isTabActive} onNavigate={navigateToTab} />;
         case 'crm-companies':
-          return <CrmCompanies isActive={isTabActive} />;
+          return <CrmCompanies isActive={isTabActive} onNavigate={navigateToTab} />;
         case 'crm-activities':
           return <CrmActivities isActive={isTabActive} />;
         case 'crm-lists':
@@ -1098,6 +1101,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       case 'crm-leads': return { title: 'Leads', back: 'CRM', id: 'CRMLeads' };
       case 'crm-nurturing': return { title: 'Follow-Up Sequences', back: 'CRM', id: 'CRMFollowUp' };
       case 'crm-contacts': return { title: 'Contacts', back: 'CRM', id: 'CRMContacts' };
+      case 'crm-scanned-contacts': return { title: 'Scanned Contacts', back: 'CRM', id: 'CRMScannedContacts' };
       case 'crm-companies': return { title: 'Companies', back: 'CRM', id: 'CRMCompanies' };
       case 'crm-activities': return { title: 'Activities', back: 'CRM', id: 'CRMActivities' };
       case 'crm-lists': return { title: 'Email Lists / Audiences', back: 'Email Marketing', id: 'CRMLists' };
@@ -1255,6 +1259,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
                 <NavItem id="crm-leads" label="Leads" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>} />
                 <NavItem id="crm-nurturing" label="Follow-Up Sequences" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v6m0 0l3-3m-3 3L9 5"></path><path d="M5 12h14"></path><path d="M5 12a7 7 0 0 0 14 0"></path></svg>} />
                 <NavItem id="crm-contacts" label="Contacts" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>} />
+                <NavItem id="crm-scanned-contacts" label="Scanned Contacts" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="8.5" cy="10.5" r="1.5"></circle><path d="M13 10h5M13 14h5M7 15c0-1 1-1.5 1.5-1.5S10 14 10 15"></path></svg>} />
                 <NavItem id="crm-companies" label="Companies" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 22V12h6v10"></path></svg>} />
                 <NavItem id="crm-activities" label="Activities" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>} />
               </div>

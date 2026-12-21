@@ -2,6 +2,7 @@ const express = require('express');
 const { sendCrmEmail } = require('./emailSender');
 const { applyMergeTags, isLikelyHtml, attachEmailMarketingRoutes } = require('./crmEmailMarketingRoutes');
 const { attachNurturingRoutes, autoEnrollLeadInWorkflows } = require('./crmNurturingRoutes');
+const { attachScannedContactsRoutes } = require('./crmScannedContactsRoutes');
 
 const DEFAULT_LEAD_STAGES = ['New', 'Contacted', 'Qualified', 'Proposal Sent', 'Converted', 'Lost'];
 const LEGACY_LEAD_SOURCES_KEY = 'Website|Facebook|Google|Referral|LinkedIn|Email|Other';
@@ -454,6 +455,31 @@ async function ensureCrmTables(prisma) {
     await prisma.$executeRawUnsafe('CREATE UNIQUE INDEX IF NOT EXISTS "uq_crm_nurturing_enrollment" ON "crm_nurturing_enrollments"("workflow_id", "lead_id");');
     await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_nurturing_enrollments_workflow_id" ON "crm_nurturing_enrollments"("workflow_id");');
     await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_nurturing_enrollments_lead_id" ON "crm_nurturing_enrollments"("lead_id");');
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_scanned_contacts" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "company" TEXT,
+        "designation" TEXT,
+        "email" TEXT,
+        "phone" TEXT,
+        "alternate_phone" TEXT,
+        "website" TEXT,
+        "address" TEXT,
+        "raw_text" TEXT,
+        "scanned_from" TEXT DEFAULT 'Scanned Contacts',
+        "status" TEXT DEFAULT 'Pending',
+        "linked_lead_id" TEXT,
+        "linked_contact_id" TEXT,
+        "notes" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_scanned_contacts_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_scanned_contacts_status" ON "crm_scanned_contacts"("status");');
 
     const constraints = [
       ['crm_leads_company_id_fkey', 'ALTER TABLE "crm_leads" ADD CONSTRAINT "crm_leads_company_id_fkey" FOREIGN KEY ("company_id") REFERENCES "crm_companies"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
@@ -1699,6 +1725,11 @@ function createCrmRouter(prisma) {
     onContactSynced: (contact, userId) => ensureLeadForContact(prisma, contact, userId, autoEnrollLeadInWorkflows)
   });
   attachNurturingRoutes(router, prisma);
+  attachScannedContactsRoutes(router, prisma, {
+    ensureContactForLead,
+    ensureLeadForContact,
+    autoEnrollLeadInWorkflows
+  });
 
   return router;
 }

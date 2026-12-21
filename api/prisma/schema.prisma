@@ -644,3 +644,27 @@ model CrmNurturingEnrollment {
   @@index([leadId], map: "idx_crm_nurturing_enrollments_lead_id")
   @@map("crm_nurturing_enrollments")
 }
+
+model CrmScannedContact {
+  id              String    @id @default(uuid())
+  name            String
+  company         String?
+  designation     String?
+  email           String?
+  phone           String?
+  alternatePhone  String?   @map("alternate_phone")
+  website         String?
+  address         String?
+  rawText         String?   @map("raw_text")
+  scannedFrom     String?   @default("Scanned Contacts") @map("scanned_from")
+  status          String?   @default("Pending")
+  linkedLeadId    String?   @map("linked_lead_id")
+  linkedContactId String?   @map("linked_contact_id")
+  notes           String?
+  createdById     String?   @map("created_by_id")
+  createdAt       DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime? @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status], map: "idx_crm_scanned_contacts_status")
+  @@map("crm_scanned_contacts")
+}

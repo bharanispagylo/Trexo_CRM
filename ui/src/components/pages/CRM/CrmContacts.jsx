@@ -20,7 +20,7 @@ const EMPTY_CONTACT = {
   customFields: {}
 };
 
-export default function CrmContacts({ isActive = true }) {
+export default function CrmContacts({ isActive = true, onNavigate }) {
   const [contacts, setContacts] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [customFields, setCustomFields] = useState([]);
@@ -608,31 +608,8 @@ export default function CrmContacts({ isActive = true }) {
       <CrmCardScannerModal
         isOpen={showCardScanner}
         onClose={() => setShowCardScanner(false)}
-        targetLabel="Contact"
-        onApply={(parsed) => {
-          const matchedComp = companies.find(
-            (c) => parsed.company && c.name.toLowerCase() === parsed.company.toLowerCase()
-          );
-          const extraNotes = [
-            parsed.website ? `Website: ${parsed.website}` : '',
-            parsed.address ? `Address: ${parsed.address}` : '',
-            parsed.alternatePhone ? `Alt Phone: ${parsed.alternatePhone}` : ''
-          ]
-            .filter(Boolean)
-            .join('\n');
-          setEditingContact(null);
-          setForm({
-            ...EMPTY_CONTACT,
-            name: parsed.name || '',
-            company: parsed.company || '',
-            companyId: matchedComp ? matchedComp.id : '',
-            designation: parsed.designation || '',
-            email: parsed.email || '',
-            phone: parsed.phone || '',
-            notes: extraNotes
-          });
-          setShowModal(true);
-        }}
+        targetLabel="Contacts"
+        onNavigate={onNavigate}
       />
     </div>
   );
