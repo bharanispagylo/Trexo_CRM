@@ -3633,9 +3633,6 @@ app.post('/api/wishlists/:id/take', async (req, res) => {
       if (!proj) {
         return res.status(404).json({ error: 'Selected project not found' });
       }
-      if (!isUserMemberOfProject(proj, takerUser)) {
-        return res.status(403).json({ error: 'Only users who are members of this project can take this wishlist item' });
-      }
     }
 
     // Generate next sequential taskNo (matching POST /api/tasks)

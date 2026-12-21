@@ -129,23 +129,6 @@ const getProjectsForTab = (wishlists, projects, tab) => {
   return projects.filter(p => ids.has(p.id));
 };
 
-const isUserProjectMember = (proj, u) => {
-  if (!proj || !u) return false;
-  if ((u.role || '').trim().toLowerCase() === 'admin') return true;
-  const memberTokens = (proj.members || '').split(',').map(m => m.trim().toLowerCase()).filter(Boolean);
-  if (memberTokens.length === 0) return false;
-  const uId = (u.id || '').toLowerCase();
-  const uFull = (u.fullName || u.name || '').toLowerCase();
-  const uFirstLast = `${(u.firstName || '').toLowerCase()} ${(u.lastName || '').toLowerCase()}`.trim();
-  const uEmail = (u.email || '').toLowerCase();
-  return (
-    (uId && memberTokens.includes(uId)) ||
-    (uFull && memberTokens.includes(uFull)) ||
-    (uFirstLast && memberTokens.includes(uFirstLast)) ||
-    (uEmail && memberTokens.includes(uEmail))
-  );
-};
-
 export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
   const handleWishlistRowClick = async (item) => {
     if (item?.taskId && onNavigateToTask) {
@@ -445,12 +428,8 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
     }, 'Delete Wishlist Item');
   };
 
-  const getAssignableUsersForProject = (projectId) => {
-    const activeUsers = users.filter(u => (u.status || '').trim().toLowerCase() === 'active');
-    if (!projectId) return activeUsers;
-    const proj = projects.find(p => p.id === projectId);
-    if (!proj) return [];
-    return activeUsers.filter(u => isUserProjectMember(proj, u));
+  const getAssignableUsersForProject = () => {
+    return users.filter(u => (u.status || '').trim().toLowerCase() === 'active');
   };
 
   const openTakeModal = async (item) => {
@@ -661,7 +640,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
   }
 
   const editProjectOptions = projects;
-  const canTakeItem = can('wishlist', 'edit') || can('tasks', 'create');
+  const canTakeItem = Boolean(user?.id) || can('wishlist', 'edit') || can('tasks', 'create') || can('wishlist', 'view');
   const canReorder = can('wishlist', 'edit') && activeTab === 'open';
 
   const handleRowDragStart = (e, id) => {
@@ -725,10 +704,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
   };
   const canUserTakeItem = (item) => {
     if (!canTakeItem || item?.takenBy || item?.taskId) return false;
-    if (!item?.projectId) return true;
-    const itemProj = item.projectRef || projects.find(p => p.id === item.projectId);
-    if (!itemProj) return false;
-    return isUserProjectMember(itemProj, user);
+    return true;
   };
 
   const renderAssigneePicker = (item) => {
@@ -1341,9 +1317,7 @@ export default function Wishlist({ user, isActive = true, onNavigateToTask }) {
                     }}
                   >
                     <option value="">-- Select Project --</option>
-                    {projects
-                      .filter(p => isUserProjectMember(p, user))
-                      .map(p => (
+                    {projects.map(p => (
                         <option key={p.id} value={p.id}>
                           {p.name}
                         </option>
