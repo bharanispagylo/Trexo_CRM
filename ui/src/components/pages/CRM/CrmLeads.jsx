@@ -547,10 +547,10 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                             type="button"
                             className="crm-btn-secondary"
                             style={{ padding: '0.26rem 0.6rem', fontSize: '11.5px' }}
-                            title="Enroll in Lead Nurturing Workflow"
+                            title="Add to Follow-Up Sequence"
                             onClick={() => openNurtureModal(lead)}
                           >
-                            Nurture
+                            Follow-Up
                           </button>
                         )}
                         {!lead.convertedContactId ? (
@@ -1001,7 +1001,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
           <div className="crm-modal-card" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <div>
-                <h3 className="crm-modal-title">Enroll in Lead Nurturing Workflow</h3>
+                <h3 className="crm-modal-title">Add to Follow-Up Sequence</h3>
                 <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
                   Lead: <strong>{nurtureLead.name}</strong> ({nurtureLead.source || 'Website'})
                 </div>
@@ -1038,7 +1038,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <button type="button" className="crm-btn-secondary" onClick={() => setNurtureLead(null)}>Cancel</button>
                   <button type="submit" className="crm-btn-primary" disabled={enrollingNurture || !selectedWorkflowId}>
-                    {enrollingNurture ? 'Enrolling...' : 'Start Nurturing'}
+                    {enrollingNurture ? 'Adding...' : 'Start Sequence'}
                   </button>
                 </div>
               </div>

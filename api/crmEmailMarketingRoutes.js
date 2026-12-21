@@ -128,6 +128,8 @@ async function evaluateSegmentMembers(prisma, segment) {
   const tagFilter = normalizeFilterValue(segment.tagFilter);
 
   const members = [];
+  const seenLeadIds = new Set();
+  const seenEmails = new Set();
 
   if (targetEntity === 'Both' || targetEntity === 'Leads') {
     const leads = await prisma.crmLead.findMany({
@@ -146,6 +148,8 @@ async function evaluateSegmentMembers(prisma, segment) {
         const hay = `${l.profileTier || ''} ${l.requirement || ''}`.toLowerCase();
         if (!hay.includes(tagFilter)) return;
       }
+      seenLeadIds.add(l.id);
+      if (l.email) seenEmails.add(String(l.email).trim().toLowerCase());
       members.push({
         entityType: 'Lead',
         id: l.id,
@@ -172,6 +176,10 @@ async function evaluateSegmentMembers(prisma, segment) {
     });
     contacts.forEach((c) => {
       if (c.status === 'Unsubscribed') return;
+      if (targetEntity === 'Both') {
+        if (c.sourceLeadId && seenLeadIds.has(c.sourceLeadId)) return;
+        if (c.email && seenEmails.has(String(c.email).trim().toLowerCase())) return;
+      }
       const tags = parseTagsString(c.tags);
       if (profileTier && profileTier !== 'standard') {
         const matchesTagTier = tags.some((t) => t.toLowerCase() === profileTier);
@@ -231,7 +239,7 @@ const handleCampaignOpenPixel = (prisma) => async (req, res) => {
   res.send(TRANSPARENT_GIF);
 };
 
-function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName }) {
+function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName, onContactSynced }) {
   // ── Contacts CSV/Bulk Import into central Contacts DB ─────────────────────
   router.post('/contacts/import-csv', async (req, res) => {
     try {
@@ -262,6 +270,7 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName 
               designation: row.designation || existing.designation
             }
           });
+          if (typeof onContactSynced === 'function') await onContactSynced(updated, req.crmUser.id);
           savedContactIds.push(updated.id);
           updatedCount += 1;
         } else {
@@ -277,6 +286,7 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName 
               createdById: req.crmUser.id
             }
           });
+          if (typeof onContactSynced === 'function') await onContactSynced(created, req.crmUser.id);
           savedContactIds.push(created.id);
           createdCount += 1;
         }

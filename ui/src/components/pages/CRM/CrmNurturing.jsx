@@ -292,9 +292,9 @@ export default function CrmNurturing({ isActive = true, onNavigate }) {
     <div className="crm-module-page page-container">
       <div className="crm-page-toolbar">
         <div>
-          <h2 className="crm-page-heading">Lead Nurturing Workflows</h2>
+          <h2 className="crm-page-heading">Follow-Up Sequences</h2>
           <p className="crm-page-subheading">
-            Automate multi-step email outreach, follow-up calls, and stage progression to convert possible leads.
+            Automate multi-step email outreach, follow-up calls, and stage progression for every possible lead.
           </p>
         </div>
         <div className="crm-toolbar-right">
@@ -562,7 +562,7 @@ export default function CrmNurturing({ isActive = true, onNavigate }) {
         <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
           <div className="crm-modal-card" style={{ maxWidth: '800px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
-              <h3 className="crm-modal-title">{editingWorkflow ? 'Edit Nurturing Workflow' : 'Create Lead Nurturing Workflow'}</h3>
+              <h3 className="crm-modal-title">{editingWorkflow ? 'Edit Follow-Up Sequence' : 'Create Follow-Up Sequence'}</h3>
               <button type="button" className="crm-btn-icon-ghost" onClick={() => setShowModal(false)}>✕</button>
             </div>
             <form onSubmit={handleSaveWorkflow}>

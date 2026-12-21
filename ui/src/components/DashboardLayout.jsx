@@ -1096,7 +1096,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       case 'hr-holidays': return { title: 'Company Holidays', back: 'HR', id: 'HRHolidays' };
       case 'crm-dashboard': return { title: 'CRM Dashboard', back: 'CRM', id: 'CRMDashboard' };
       case 'crm-leads': return { title: 'Leads', back: 'CRM', id: 'CRMLeads' };
-      case 'crm-nurturing': return { title: 'Lead Nurturing', back: 'CRM', id: 'CRMNurturing' };
+      case 'crm-nurturing': return { title: 'Follow-Up Sequences', back: 'CRM', id: 'CRMFollowUp' };
       case 'crm-contacts': return { title: 'Contacts', back: 'CRM', id: 'CRMContacts' };
       case 'crm-companies': return { title: 'Companies', back: 'CRM', id: 'CRMCompanies' };
       case 'crm-activities': return { title: 'Activities', back: 'CRM', id: 'CRMActivities' };
@@ -1253,7 +1253,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
               <div className="saas-nav-group">
                 <div className="saas-nav-section-title">CRM</div>
                 <NavItem id="crm-leads" label="Leads" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>} />
-                <NavItem id="crm-nurturing" label="Lead Nurturing" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v6m0 0l3-3m-3 3L9 5"></path><path d="M5 12h14"></path><path d="M5 12a7 7 0 0 0 14 0"></path></svg>} />
+                <NavItem id="crm-nurturing" label="Follow-Up Sequences" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v6m0 0l3-3m-3 3L9 5"></path><path d="M5 12h14"></path><path d="M5 12a7 7 0 0 0 14 0"></path></svg>} />
                 <NavItem id="crm-contacts" label="Contacts" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>} />
                 <NavItem id="crm-companies" label="Companies" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 22V12h6v10"></path></svg>} />
                 <NavItem id="crm-activities" label="Activities" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>} />
