@@ -1,6 +1,7 @@
 const express = require('express');
 const { sendCrmEmail } = require('./emailSender');
 const { applyMergeTags, isLikelyHtml, attachEmailMarketingRoutes } = require('./crmEmailMarketingRoutes');
+const { attachNurturingRoutes, autoEnrollLeadInWorkflows } = require('./crmNurturingRoutes');
 
 const DEFAULT_LEAD_STAGES = ['New', 'Contacted', 'Qualified', 'Proposal Sent', 'Converted', 'Lost'];
 const LEGACY_LEAD_SOURCES_KEY = 'Website|Facebook|Google|Referral|LinkedIn|Email|Other';
@@ -290,6 +291,61 @@ async function ensureCrmTables(prisma) {
     await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_campaign_events_campaign_id" ON "crm_campaign_events"("campaign_id");');
     await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_campaign_events_event_type" ON "crm_campaign_events"("event_type");');
 
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_nurturing_workflows" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "description" TEXT,
+        "is_active" BOOLEAN DEFAULT true,
+        "trigger_type" TEXT DEFAULT 'manual',
+        "profile_tier_filter" TEXT DEFAULT 'All',
+        "source_filter" TEXT DEFAULT 'All',
+        "stage_filter" TEXT DEFAULT 'All',
+        "auto_enroll_new_leads" BOOLEAN DEFAULT false,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_nurturing_workflows_pkey" PRIMARY KEY ("id")
+      );
+    `);
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_nurturing_steps" (
+        "id" TEXT NOT NULL,
+        "workflow_id" TEXT NOT NULL,
+        "step_order" INTEGER NOT NULL DEFAULT 1,
+        "title" TEXT NOT NULL,
+        "action_type" TEXT NOT NULL DEFAULT 'Email',
+        "delay_days" INTEGER NOT NULL DEFAULT 0,
+        "template_id" TEXT,
+        "subject" TEXT,
+        "body" TEXT,
+        "target_stage" TEXT,
+        "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_nurturing_steps_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_nurturing_steps_workflow_id" ON "crm_nurturing_steps"("workflow_id");');
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_nurturing_enrollments" (
+        "id" TEXT NOT NULL,
+        "workflow_id" TEXT NOT NULL,
+        "lead_id" TEXT NOT NULL,
+        "status" TEXT DEFAULT 'Active',
+        "current_step_order" INTEGER NOT NULL DEFAULT 1,
+        "next_run_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        "last_executed_at" TIMESTAMPTZ(6),
+        "last_log" TEXT,
+        "enrolled_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_nurturing_enrollments_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe('CREATE UNIQUE INDEX IF NOT EXISTS "uq_crm_nurturing_enrollment" ON "crm_nurturing_enrollments"("workflow_id", "lead_id");');
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_nurturing_enrollments_workflow_id" ON "crm_nurturing_enrollments"("workflow_id");');
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_nurturing_enrollments_lead_id" ON "crm_nurturing_enrollments"("lead_id");');
+
     const constraints = [
       ['crm_leads_company_id_fkey', 'ALTER TABLE "crm_leads" ADD CONSTRAINT "crm_leads_company_id_fkey" FOREIGN KEY ("company_id") REFERENCES "crm_companies"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
       ['crm_leads_assigned_to_id_fkey', 'ALTER TABLE "crm_leads" ADD CONSTRAINT "crm_leads_assigned_to_id_fkey" FOREIGN KEY ("assigned_to_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
@@ -303,7 +359,10 @@ async function ensureCrmTables(prisma) {
       ['crm_campaigns_list_id_fkey', 'ALTER TABLE "crm_campaigns" ADD CONSTRAINT "crm_campaigns_list_id_fkey" FOREIGN KEY ("list_id") REFERENCES "crm_email_lists"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
       ['crm_campaigns_segment_id_fkey', 'ALTER TABLE "crm_campaigns" ADD CONSTRAINT "crm_campaigns_segment_id_fkey" FOREIGN KEY ("segment_id") REFERENCES "crm_segments"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
       ['crm_campaigns_template_id_fkey', 'ALTER TABLE "crm_campaigns" ADD CONSTRAINT "crm_campaigns_template_id_fkey" FOREIGN KEY ("template_id") REFERENCES "crm_email_templates"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
-      ['crm_campaign_events_campaign_id_fkey', 'ALTER TABLE "crm_campaign_events" ADD CONSTRAINT "crm_campaign_events_campaign_id_fkey" FOREIGN KEY ("campaign_id") REFERENCES "crm_campaigns"("id") ON DELETE CASCADE ON UPDATE NO ACTION']
+      ['crm_campaign_events_campaign_id_fkey', 'ALTER TABLE "crm_campaign_events" ADD CONSTRAINT "crm_campaign_events_campaign_id_fkey" FOREIGN KEY ("campaign_id") REFERENCES "crm_campaigns"("id") ON DELETE CASCADE ON UPDATE NO ACTION'],
+      ['crm_nurturing_steps_workflow_id_fkey', 'ALTER TABLE "crm_nurturing_steps" ADD CONSTRAINT "crm_nurturing_steps_workflow_id_fkey" FOREIGN KEY ("workflow_id") REFERENCES "crm_nurturing_workflows"("id") ON DELETE CASCADE ON UPDATE NO ACTION'],
+      ['crm_nurturing_enrollments_workflow_id_fkey', 'ALTER TABLE "crm_nurturing_enrollments" ADD CONSTRAINT "crm_nurturing_enrollments_workflow_id_fkey" FOREIGN KEY ("workflow_id") REFERENCES "crm_nurturing_workflows"("id") ON DELETE CASCADE ON UPDATE NO ACTION'],
+      ['crm_nurturing_enrollments_lead_id_fkey', 'ALTER TABLE "crm_nurturing_enrollments" ADD CONSTRAINT "crm_nurturing_enrollments_lead_id_fkey" FOREIGN KEY ("lead_id") REFERENCES "crm_leads"("id") ON DELETE CASCADE ON UPDATE NO ACTION']
     ];
     for (const [conname, ddl] of constraints) {
       await prisma.$executeRawUnsafe(`
@@ -574,6 +633,7 @@ function createCrmRouter(prisma) {
           activities: true
         }
       });
+      await autoEnrollLeadInWorkflows(prisma, created);
       res.status(201).json(created);
     } catch (err) {
       console.error('POST /api/crm/leads error:', err);
@@ -870,6 +930,7 @@ function createCrmRouter(prisma) {
         },
         include: { companyRef: { select: { id: true, name: true } }, activities: true }
       });
+      await autoEnrollLeadInWorkflows(prisma, created);
       res.status(201).json(created);
     } catch (err) {
       console.error('POST /api/crm/contacts error:', err);
@@ -985,6 +1046,7 @@ function createCrmRouter(prisma) {
           activities: true
         }
       });
+      await autoEnrollLeadInWorkflows(prisma, created);
       res.status(201).json(created);
     } catch (err) {
       console.error('POST /api/crm/companies error:', err);
@@ -1091,6 +1153,7 @@ function createCrmRouter(prisma) {
           ownerRef: { select: SAFE_USER_SELECT }
         }
       });
+      await autoEnrollLeadInWorkflows(prisma, created);
       res.status(201).json(created);
     } catch (err) {
       console.error('POST /api/crm/activities error:', err);
@@ -1175,6 +1238,7 @@ function createCrmRouter(prisma) {
           sortOrder: Number.isFinite(Number(sortOrder)) ? Number(sortOrder) : 0
         }
       });
+      await autoEnrollLeadInWorkflows(prisma, created);
       res.status(201).json(created);
     } catch (err) {
       console.error('POST /api/crm/custom-fields error:', err);
@@ -1453,6 +1517,7 @@ function createCrmRouter(prisma) {
   });
 
   attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName });
+  attachNurturingRoutes(router, prisma);
 
   return router;
 }

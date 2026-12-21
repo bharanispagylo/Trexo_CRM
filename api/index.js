@@ -5020,6 +5020,7 @@ app.post('/api/admin/fix-duplicate-task-nos', async (req, res) => {
 });
 
 const { handleCampaignOpenPixel } = require('./crmEmailMarketingRoutes');
+const { processDueNurturingSteps } = require('./crmNurturingRoutes');
 app.get('/api/crm-track/open/:eventId', handleCampaignOpenPixel(prisma));
 app.use('/api/crm', createCrmRouter(prisma));
 
@@ -5028,8 +5029,12 @@ app.listen(PORT, () => {
   selfHealingPromise.finally(async () => {
     await fixDuplicateTaskNumbers();
     await checkAndGenerateRecurringTasks();
+    await processDueNurturingSteps(prisma);
   });
-  setInterval(checkAndGenerateRecurringTasks, 300000); // Check every 5 minutes without hammering DB
+  setInterval(async () => {
+    await checkAndGenerateRecurringTasks();
+    await processDueNurturingSteps(prisma);
+  }, 300000); // Check every 5 minutes without hammering DB
 });
 
 module.exports = app;

@@ -384,8 +384,9 @@ model CrmLead {
   createdAt          DateTime?     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime?     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   companyRef         CrmCompany?   @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  assignedTo         User?         @relation("CrmLeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  activities         CrmActivity[]
+  assignedTo           User?                    @relation("CrmLeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  activities           CrmActivity[]
+  nurturingEnrollments CrmNurturingEnrollment[]
 
   @@index([stage], map: "idx_crm_leads_stage")
   @@index([source], map: "idx_crm_leads_source")
@@ -585,4 +586,61 @@ model CrmCampaignEvent {
   @@index([campaignId], map: "idx_crm_campaign_events_campaign_id")
   @@index([eventType], map: "idx_crm_campaign_events_event_type")
   @@map("crm_campaign_events")
+}
+
+model CrmNurturingWorkflow {
+  id                 String                   @id @default(uuid())
+  name               String
+  description        String?
+  isActive           Boolean?                 @default(true) @map("is_active")
+  triggerType        String?                  @default("manual") @map("trigger_type")
+  profileTierFilter  String?                  @default("All") @map("profile_tier_filter")
+  sourceFilter       String?                  @default("All") @map("source_filter")
+  stageFilter        String?                  @default("All") @map("stage_filter")
+  autoEnrollNewLeads Boolean?                 @default(false) @map("auto_enroll_new_leads")
+  createdById        String?                  @map("created_by_id")
+  createdAt          DateTime?                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime?                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  steps              CrmNurturingStep[]
+  enrollments        CrmNurturingEnrollment[]
+
+  @@map("crm_nurturing_workflows")
+}
+
+model CrmNurturingStep {
+  id          String               @id @default(uuid())
+  workflowId  String               @map("workflow_id")
+  stepOrder   Int                  @default(1) @map("step_order")
+  title       String
+  actionType  String               @default("Email") @map("action_type")
+  delayDays   Int                  @default(0) @map("delay_days")
+  templateId  String?              @map("template_id")
+  subject     String?
+  body        String?
+  targetStage String?              @map("target_stage")
+  createdAt   DateTime?            @default(now()) @map("created_at") @db.Timestamptz(6)
+  workflowRef CrmNurturingWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([workflowId], map: "idx_crm_nurturing_steps_workflow_id")
+  @@map("crm_nurturing_steps")
+}
+
+model CrmNurturingEnrollment {
+  id               String               @id @default(uuid())
+  workflowId       String               @map("workflow_id")
+  leadId           String               @map("lead_id")
+  status           String?              @default("Active")
+  currentStepOrder Int                  @default(1) @map("current_step_order")
+  nextRunAt        DateTime?            @default(now()) @map("next_run_at") @db.Timestamptz(6)
+  lastExecutedAt   DateTime?            @map("last_executed_at") @db.Timestamptz(6)
+  lastLog          String?              @map("last_log")
+  enrolledAt       DateTime?            @default(now()) @map("enrolled_at") @db.Timestamptz(6)
+  updatedAt        DateTime?            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  workflowRef      CrmNurturingWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  leadRef          CrmLead              @relation(fields: [leadId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([workflowId, leadId], map: "uq_crm_nurturing_enrollment")
+  @@index([workflowId], map: "idx_crm_nurturing_enrollments_workflow_id")
+  @@index([leadId], map: "idx_crm_nurturing_enrollments_lead_id")
+  @@map("crm_nurturing_enrollments")
 }

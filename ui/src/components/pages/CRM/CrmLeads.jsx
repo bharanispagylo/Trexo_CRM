@@ -106,6 +106,11 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
   });
   const [savingOpportunity, setSavingOpportunity] = useState(false);
 
+  const [nurturingWorkflows, setNurturingWorkflows] = useState([]);
+  const [nurtureLead, setNurtureLead] = useState(null);
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState('');
+  const [enrollingNurture, setEnrollingNurture] = useState(false);
+
   const { confirm, toast } = useAlert();
 
   const fetchAll = useCallback(async (silent = false) => {
@@ -255,6 +260,35 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       toast(err.message || 'Failed to save opportunity estimation', 'error');
     } finally {
       setSavingOpportunity(false);
+    }
+  };
+
+  const openNurtureModal = async (lead) => {
+    setNurtureLead(lead);
+    try {
+      const wfRes = await api.get('/crm/nurturing/workflows');
+      const list = Array.isArray(wfRes) ? wfRes : [];
+      setNurturingWorkflows(list);
+      setSelectedWorkflowId(list[0]?.id || '');
+    } catch (err) {
+      toast(err.message || 'Failed to load nurturing workflows', 'error');
+    }
+  };
+
+  const handleEnrollLeadInWorkflow = async (e) => {
+    e.preventDefault();
+    if (!nurtureLead || !selectedWorkflowId) return;
+    setEnrollingNurture(true);
+    try {
+      await api.post(`/crm/nurturing/workflows/${selectedWorkflowId}/enroll`, {
+        leadIds: [nurtureLead.id]
+      });
+      toast(`Enrolled "${nurtureLead.name}" in nurturing workflow!`, 'success');
+      setNurtureLead(null);
+    } catch (err) {
+      toast(err.message || 'Failed to enroll lead in workflow', 'error');
+    } finally {
+      setEnrollingNurture(false);
     }
   };
 
@@ -508,6 +542,17 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                         >
                           {lead.isOpportunity ? 'Estimate' : 'Opportunity'}
                         </button>
+                        {!lead.convertedContactId && lead.stage !== 'Lost' && (
+                          <button
+                            type="button"
+                            className="crm-btn-secondary"
+                            style={{ padding: '0.26rem 0.6rem', fontSize: '11.5px' }}
+                            title="Enroll in Lead Nurturing Workflow"
+                            onClick={() => openNurtureModal(lead)}
+                          >
+                            Nurture
+                          </button>
+                        )}
                         {!lead.convertedContactId ? (
                           <button
                             type="button"
@@ -945,6 +990,57 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                 <button type="submit" className="crm-btn-primary" disabled={savingOpportunity}>
                   {savingOpportunity ? 'Saving...' : 'Save Opportunity Estimation'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {nurtureLead && (
+        <div className="crm-modal-backdrop" onClick={() => setNurtureLead(null)}>
+          <div className="crm-modal-card" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="crm-modal-header">
+              <div>
+                <h3 className="crm-modal-title">Enroll in Lead Nurturing Workflow</h3>
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                  Lead: <strong>{nurtureLead.name}</strong> ({nurtureLead.source || 'Website'})
+                </div>
+              </div>
+              <button type="button" className="crm-btn-icon-ghost" onClick={() => setNurtureLead(null)}>✕</button>
+            </div>
+            <form onSubmit={handleEnrollLeadInWorkflow}>
+              <div className="crm-form-field full">
+                <label className="crm-field-label">Select Workflow Sequence *</label>
+                <select
+                  className="crm-select"
+                  required
+                  value={selectedWorkflowId}
+                  onChange={(e) => setSelectedWorkflowId(e.target.value)}
+                >
+                  {nurturingWorkflows.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      {wf.name} ({(wf.steps || []).length} steps)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="crm-modal-actions" style={{ justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className="crm-link-btn"
+                  onClick={() => {
+                    setNurtureLead(null);
+                    onNavigate('crm-nurturing');
+                  }}
+                >
+                  Manage All Workflows →
+                </button>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button type="button" className="crm-btn-secondary" onClick={() => setNurtureLead(null)}>Cancel</button>
+                  <button type="submit" className="crm-btn-primary" disabled={enrollingNurture || !selectedWorkflowId}>
+                    {enrollingNurture ? 'Enrolling...' : 'Start Nurturing'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
