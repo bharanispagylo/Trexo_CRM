@@ -34,7 +34,6 @@ const cors = require('cors');
 const { PrismaClient } = require('@prisma/client');
 const { sendNotificationEmail, sendOtpEmail } = require('./emailSender');
 const { hashPassword, verifyPassword } = require('./cryptoUtils');
-const { ensureCrmTables, createCrmRouter } = require('./crmRoutes');
 const jwt = require('jsonwebtoken');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'spagylo-browser-ext-secret-2024';
@@ -402,12 +401,6 @@ if (!process.env.VERCEL) {
       console.log('[Self-Healing] ProjectAccessRequests table verified/created successfully.');
     } catch (e) {
       console.warn('[Self-Healing] ProjectAccessRequests table verification warning:', e.message);
-    }
-
-    try {
-      await ensureCrmTables(prisma);
-    } catch (e) {
-      console.warn('[Self-Healing] CRM tables init warning:', e.message);
     }
 
     try {
@@ -5018,8 +5011,6 @@ app.post('/api/admin/fix-duplicate-task-nos', async (req, res) => {
   const fixed = await fixDuplicateTaskNumbers();
   res.json({ success: true, fixedCount: fixed });
 });
-
-app.use('/api/crm', createCrmRouter(prisma));
 
 app.listen(PORT, () => {
   console.log(`Server is running on http://localhost:${PORT}`);
