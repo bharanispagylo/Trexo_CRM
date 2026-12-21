@@ -35,10 +35,20 @@ export default function CrmDashboard({ isActive = true, onNavigate }) {
     totalCompanies: 0,
     totalActivities: 0,
     newLeadsThisMonth: 0,
+    opportunitiesCount: 0,
+    totalPipelineValue: 0,
+    emailCampaignStats: { totalCampaigns: 0, totalEmailsSent: 0, totalFailed: 0, openedCount: 0, clickedCount: 0 },
     leadsByStage: [],
     leadsBySource: [],
     recentActivities: [],
     upcomingFollowUps: []
+  };
+  const emailStats = stats.emailCampaignStats || {
+    totalCampaigns: 0,
+    totalEmailsSent: 0,
+    totalFailed: 0,
+    openedCount: 0,
+    clickedCount: 0
   };
 
   const maxStageCount = Math.max(1, ...stats.leadsByStage.map((s) => s.count));
@@ -73,10 +83,10 @@ export default function CrmDashboard({ isActive = true, onNavigate }) {
           <span className="crm-kpi-value">{stats.totalContacts}</span>
           <span className="crm-kpi-meta">Central contact directory →</span>
         </div>
-        <div className="crm-kpi-card" onClick={() => onNavigate('crm-companies')}>
-          <span className="crm-kpi-label">Companies</span>
-          <span className="crm-kpi-value">{stats.totalCompanies}</span>
-          <span className="crm-kpi-meta">Organisations tracked →</span>
+        <div className="crm-kpi-card" onClick={() => onNavigate('crm-leads')}>
+          <span className="crm-kpi-label">Opportunities & Pipeline</span>
+          <span className="crm-kpi-value">{(stats.totalPipelineValue || 0).toLocaleString()}</span>
+          <span className="crm-kpi-meta">{stats.opportunitiesCount || 0} cost estimations →</span>
         </div>
         <div className="crm-kpi-card" onClick={() => onNavigate('crm-activities')}>
           <span className="crm-kpi-label">Activities & Follow-ups</span>
@@ -120,18 +130,38 @@ export default function CrmDashboard({ isActive = true, onNavigate }) {
         <div className="crm-card">
           <div className="crm-card-header">
             <h3 className="crm-card-title">Email Campaign Performance</h3>
-            <span className="crm-pill-badge amber">Phase 2</span>
+            <button type="button" className="crm-link-btn" onClick={() => onNavigate('crm-campaign-reports')}>
+              Full Reports
+            </button>
           </div>
           <div className="crm-card-body">
-            <p style={{ margin: '0 0 0.85rem 0', fontSize: '12.5px', color: '#475569', lineHeight: 1.5 }}>
-              Sent, delivered, opened, clicked, and bounced campaign metrics will appear here once Email Marketing (Phase 2) campaigns launch.
-            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem', marginBottom: '0.9rem' }}>
+              <div style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>CAMPAIGNS</div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{emailStats.totalCampaigns}</div>
+              </div>
+              <div style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', background: '#eff6ff', border: '1px solid #bfdbfe' }}>
+                <div style={{ fontSize: '11px', color: '#1d4ed8', fontWeight: 600 }}>EMAILS SENT</div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: '#1d4ed8' }}>{emailStats.totalEmailsSent}</div>
+              </div>
+              <div style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+                <div style={{ fontSize: '11px', color: '#047857', fontWeight: 600 }}>OPENED</div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: '#047857' }}>{emailStats.openedCount}</div>
+              </div>
+              <div style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca' }}>
+                <div style={{ fontSize: '11px', color: '#b91c1c', fontWeight: 600 }}>FAILED / BOUNCED</div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: '#b91c1c' }}>{emailStats.totalFailed}</div>
+              </div>
+            </div>
             <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <button type="button" className="crm-btn-secondary" onClick={() => onNavigate('crm-campaigns')}>
-                View Email Marketing Roadmap
+              <button type="button" className="crm-btn-primary" onClick={() => onNavigate('crm-campaigns')}>
+                Launch Campaign
+              </button>
+              <button type="button" className="crm-btn-secondary" onClick={() => onNavigate('crm-templates')}>
+                Email Templates
               </button>
               <button type="button" className="crm-btn-secondary" onClick={() => onNavigate('crm-contacts')}>
-                Manage Contacts ({stats.totalContacts})
+                Contacts ({stats.totalContacts})
               </button>
             </div>
           </div>

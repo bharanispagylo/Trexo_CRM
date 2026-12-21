@@ -267,8 +267,80 @@ async function sendOtpEmail(to, otp) {
   }
 }
 
+/**
+ * Send a CRM outreach email via AWS SES
+ */
+async function sendCrmEmail({
+  to,
+  subject,
+  bodyHtml,
+  bodyText,
+  fromName,
+  fromEmail,
+  replyTo,
+  companyName = 'Spagylo CRM',
+  brandColor = '#2563eb'
+}) {
+  if (!to || !subject) {
+    throw new Error('Recipient email and subject are required');
+  }
+
+  const defaultFrom = process.env.EMAIL_FROM || '"Admin" <admin@spagylo.com>';
+  const envEmailMatch = defaultFrom.match(/<([^>]+)>/);
+  const verifiedSourceEmail = envEmailMatch ? envEmailMatch[1] : 'admin@spagylo.com';
+  const safeName = String(fromName || companyName || 'Admin').replace(/["<>]/g, '').trim();
+  const sourceAddress = `"${safeName}" <${verifiedSourceEmail}>`;
+
+  let recipients = [String(to).trim()];
+  if ((process.env.NODE_ENV === 'DEV' || process.env.NODE_ENV === 'development') && process.env.SEND_REAL_EMAILS !== 'true') {
+    const devEmails = getDevEmails();
+    if (devEmails.length > 0) {
+      recipients = devEmails;
+    }
+  }
+
+  const escapedBody = bodyHtml || `<div style="white-space:pre-wrap; line-height:1.6;">${String(bodyText || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')}</div>`;
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 620px; margin: 0 auto; background-color: #f8fafc; padding: 32px 16px;">
+      <div style="background-color: #ffffff; border-radius: 10px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 2px 6px rgba(15,23,42,0.05);">
+        <div style="border-top: 4px solid ${brandColor || '#2563eb'}; padding: 16px 24px; border-bottom: 1px solid #f1f5f9;">
+          <span style="font-size: 16px; font-weight: 700; color: #0f172a;">${safeName}</span>
+        </div>
+        <div style="padding: 24px; color: #1e293b; font-size: 14px; line-height: 1.65;">
+          ${escapedBody}
+        </div>
+      </div>
+    </div>
+  `;
+
+  const emailParams = {
+    Destination: { ToAddresses: recipients },
+    Message: {
+      Body: {
+        Html: { Charset: 'UTF-8', Data: html },
+        ...(bodyText ? { Text: { Charset: 'UTF-8', Data: String(bodyText) } } : {})
+      },
+      Subject: { Charset: 'UTF-8', Data: String(subject) }
+    },
+    Source: sourceAddress,
+    ...(replyTo || (fromEmail && fromEmail !== verifiedSourceEmail)
+      ? { ReplyToAddresses: [replyTo || fromEmail] }
+      : {})
+  };
+
+  const ses = getSesClient();
+  const data = await ses.sendEmail(emailParams).promise();
+  console.log(`[CRM Mailer] Email sent to ${recipients.join(', ')}. MessageId: ${data.MessageId}`);
+  return { messageId: data.MessageId, sentTo: recipients };
+}
+
 module.exports = {
   sendNotificationEmail,
-  sendOtpEmail
+  sendOtpEmail,
+  sendCrmEmail
 };
 

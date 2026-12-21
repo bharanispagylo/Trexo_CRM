@@ -626,3 +626,28 @@
   color: #64748b;
   line-height: 1.45;
 }
+
+.crm-card-scan-dropzone {
+  border: 2px dashed #cbd5e1;
+  border-radius: 12px;
+  padding: 1.5rem;
+  background: #f8fafc;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.crm-card-scan-dropzone:hover {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.crm-card-scan-preview {
+  max-width: 100%;
+  max-height: 220px;
+  border-radius: 8px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.1);
+}

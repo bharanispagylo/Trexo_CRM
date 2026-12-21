@@ -1,0 +1,367 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { api } from '../../../api/client';
+import { useAlert } from '../../../context/AlertContext';
+import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import './CrmModule.css';
+
+const EMPTY_TEMPLATE = {
+  name: '',
+  category: 'Outreach',
+  subject: 'Quick update for {{name}} at {{company}}',
+  textBody:
+    'Hi {{name}},\n\nHope you are doing well.\n\nOnly the recipient name and company change automatically when sent—keeping your message consistent across leads and contacts.\n\nBest regards,\nSpagylo Team',
+  htmlBody:
+    '<p>Hi <strong>{{name}}</strong>,</p><p>Hope you are doing well.</p><p>Only your name and {{company}} details change automatically when sent—keeping your campaign content consistent across leads and contacts.</p><p>Best regards,<br/>Spagylo Team</p>'
+};
+
+const renderPreview = (str, ctx) =>
+  String(str || '')
+    .replace(/\{\{\s*name\s*\}\}/gi, ctx.name)
+    .replace(/\{\{\s*company\s*\}\}/gi, ctx.company)
+    .replace(/\{\{\s*designation\s*\}\}/gi, ctx.designation);
+
+export default function CrmEmailTemplates({ isActive = true }) {
+  const [templates, setTemplates] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showModal, setShowModal] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState(null);
+  const [form, setForm] = useState(EMPTY_TEMPLATE);
+  const [saving, setSaving] = useState(false);
+  const [sampleName, setSampleName] = useState('Rahul Verma');
+  const [sampleCompany, setSampleCompany] = useState('Acme Solutions');
+
+  const [testModalTemplate, setTestModalTemplate] = useState(null);
+  const [testEmail, setTestEmail] = useState('');
+  const [sendingTest, setSendingTest] = useState(false);
+
+  const { confirm, toast } = useAlert();
+
+  const fetchTemplates = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await api.get('/crm/templates');
+      setTemplates(Array.isArray(res) ? res : []);
+    } catch (err) {
+      if (!silent) toast(err.message || 'Failed to load templates', 'error');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    fetchTemplates(false);
+  }, [fetchTemplates]);
+
+  useAutoRefresh(() => fetchTemplates(true), isActive, ['/crm']);
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim() || !form.subject.trim()) return;
+    setSaving(true);
+    try {
+      const payload = {
+        ...form,
+        htmlBody: form.htmlBody?.trim()
+          ? form.htmlBody
+          : `<p>${String(form.textBody || '').replace(/\n/g, '<br/>')}</p>`
+      };
+      if (editingTemplate) {
+        const updated = await api.put(`/crm/templates/${editingTemplate.id}`, payload);
+        setTemplates((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        toast('Email template updated', 'success');
+      } else {
+        const created = await api.post('/crm/templates', payload);
+        setTemplates((prev) => [created, ...prev]);
+        toast('Email template created', 'success');
+      }
+      setShowModal(false);
+    } catch (err) {
+      toast(err.message || 'Failed to save template', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (tpl) => {
+    const ok = await confirm(`Delete template "${tpl.name}"?`);
+    if (!ok) return;
+    try {
+      await api.delete(`/crm/templates/${tpl.id}`);
+      setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+      toast('Template deleted', 'info');
+    } catch (err) {
+      toast(err.message || 'Failed to delete template', 'error');
+    }
+  };
+
+  const handleSendTest = async (e) => {
+    e.preventDefault();
+    if (!testModalTemplate || !testEmail.trim()) return;
+    setSendingTest(true);
+    try {
+      await api.post(`/crm/templates/${testModalTemplate.id}/test`, {
+        to: testEmail.trim(),
+        sampleName,
+        sampleCompany
+      });
+      toast(`Test email sent to ${testEmail.trim()}!`, 'success');
+      setTestModalTemplate(null);
+      setTestEmail('');
+    } catch (err) {
+      toast(err.message || 'Failed to send test email', 'error');
+    } finally {
+      setSendingTest(false);
+    }
+  };
+
+  return (
+    <div className="crm-module-page page-container">
+      <div className="crm-page-toolbar">
+        <div>
+          <h2 className="crm-page-heading">Email Templates</h2>
+          <p className="crm-page-subheading">
+            Create reusable templates with personalisation variables (<code>{'{{name}}'}</code>, <code>{'{{company}}'}</code>) so only recipient details change while the message stays identical.
+          </p>
+        </div>
+        <div className="crm-toolbar-right">
+          <button
+            type="button"
+            className="crm-btn-primary"
+            onClick={() => {
+              setEditingTemplate(null);
+              setForm(EMPTY_TEMPLATE);
+              setShowModal(true);
+            }}
+          >
+            + New Email Template
+          </button>
+        </div>
+      </div>
+
+      <div className="crm-card">
+        <div className="crm-table-scroll">
+          <table className="crm-table">
+            <thead>
+              <tr>
+                <th>Template Name</th>
+                <th>Category</th>
+                <th>Subject Pattern</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan="4" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
+                    Loading templates...
+                  </td>
+                </tr>
+              ) : templates.length === 0 ? (
+                <tr>
+                  <td colSpan="4" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
+                    No email templates yet.
+                  </td>
+                </tr>
+              ) : (
+                templates.map((tpl) => (
+                  <tr key={tpl.id}>
+                    <td>
+                      <strong style={{ color: '#0f172a' }}>{tpl.name}</strong>
+                      <div style={{ fontSize: '11.5px', color: '#64748b', maxWidth: '340px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {tpl.textBody || 'HTML template'}
+                      </div>
+                    </td>
+                    <td><span className="crm-pill-badge">{tpl.category || 'General'}</span></td>
+                    <td>{tpl.subject}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                        <button
+                          type="button"
+                          className="crm-btn-secondary"
+                          style={{ padding: '0.26rem 0.6rem', fontSize: '11.5px' }}
+                          onClick={() => {
+                            setTestModalTemplate(tpl);
+                            setTestEmail('');
+                          }}
+                        >
+                          Send Test
+                        </button>
+                        <button
+                          type="button"
+                          className="crm-btn-icon-ghost"
+                          title="Edit Template"
+                          onClick={() => {
+                            setEditingTemplate(tpl);
+                            setForm({
+                              name: tpl.name || '',
+                              category: tpl.category || 'General',
+                              subject: tpl.subject || '',
+                              textBody: tpl.textBody || '',
+                              htmlBody: tpl.htmlBody || ''
+                            });
+                            setShowModal(true);
+                          }}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          className="crm-btn-danger-ghost"
+                          title="Delete Template"
+                          onClick={() => handleDelete(tpl)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showModal && (
+        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+          <div className="crm-modal-card" style={{ maxWidth: '780px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="crm-modal-header">
+              <h3 className="crm-modal-title">{editingTemplate ? 'Edit Email Template' : 'Create Email Template'}</h3>
+              <button type="button" className="crm-btn-icon-ghost" onClick={() => setShowModal(false)}>✕</button>
+            </div>
+            <form onSubmit={handleSave}>
+              <div className="crm-form-grid">
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Template Name *</label>
+                  <input
+                    className="crm-input"
+                    required
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  />
+                </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Category</label>
+                  <select
+                    className="crm-select"
+                    value={form.category}
+                    onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  >
+                    <option value="Outreach">Outreach</option>
+                    <option value="Sales Follow-Up">Sales Follow-Up</option>
+                    <option value="Newsletter">Newsletter</option>
+                    <option value="General">General</option>
+                  </select>
+                </div>
+                <div className="crm-form-field full">
+                  <label className="crm-field-label">Subject Line *</label>
+                  <input
+                    className="crm-input"
+                    required
+                    value={form.subject}
+                    onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                  />
+                </div>
+                <div className="crm-form-field full">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                    <label className="crm-field-label">Message Body (Plain Text / Merge Tags)</label>
+                    <div style={{ display: 'flex', gap: '0.35rem' }}>
+                      {['{{name}}', '{{company}}', '{{designation}}'].map((tok) => (
+                        <button
+                          key={tok}
+                          type="button"
+                          className="crm-pill-badge"
+                          style={{ border: 'none', cursor: 'pointer' }}
+                          onClick={() => setForm((f) => ({ ...f, textBody: `${f.textBody} ${tok}` }))}
+                        >
+                          + {tok}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    className="crm-textarea"
+                    style={{ minHeight: '140px' }}
+                    value={form.textBody}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        textBody: e.target.value,
+                        htmlBody: `<p>${e.target.value.replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginTop: '0.9rem', padding: '0.85rem', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+                  <strong style={{ fontSize: '12px', color: '#0f172a' }}>Live Personalisation Preview</strong>
+                  <div style={{ display: 'flex', gap: '0.45rem' }}>
+                    <input
+                      className="crm-input"
+                      style={{ width: '140px', padding: '0.25rem 0.5rem', fontSize: '12px' }}
+                      value={sampleName}
+                      onChange={(e) => setSampleName(e.target.value)}
+                      placeholder="Sample Name"
+                    />
+                    <input
+                      className="crm-input"
+                      style={{ width: '140px', padding: '0.25rem 0.5rem', fontSize: '12px' }}
+                      value={sampleCompany}
+                      onChange={(e) => setSampleCompany(e.target.value)}
+                      placeholder="Sample Company"
+                    />
+                  </div>
+                </div>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#1d4ed8', marginBottom: '0.3rem' }}>
+                  Subject: {renderPreview(form.subject, { name: sampleName, company: sampleCompany, designation: 'Director' })}
+                </div>
+                <div style={{ fontSize: '12.5px', color: '#334155', whiteSpace: 'pre-wrap' }}>
+                  {renderPreview(form.textBody, { name: sampleName, company: sampleCompany, designation: 'Director' })}
+                </div>
+              </div>
+
+              <div className="crm-modal-actions">
+                <button type="button" className="crm-btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
+                <button type="submit" className="crm-btn-primary" disabled={saving}>
+                  {saving ? 'Saving...' : 'Save Template'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {testModalTemplate && (
+        <div className="crm-modal-backdrop" onClick={() => setTestModalTemplate(null)}>
+          <div className="crm-modal-card" style={{ maxWidth: '460px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="crm-modal-header">
+              <h3 className="crm-modal-title">Send Test Email — {testModalTemplate.name}</h3>
+              <button type="button" className="crm-btn-icon-ghost" onClick={() => setTestModalTemplate(null)}>✕</button>
+            </div>
+            <form onSubmit={handleSendTest}>
+              <div className="crm-form-field full">
+                <label className="crm-field-label">Recipient Email *</label>
+                <input
+                  type="email"
+                  required
+                  className="crm-input"
+                  placeholder="Enter email address for preview test..."
+                  value={testEmail}
+                  onChange={(e) => setTestEmail(e.target.value)}
+                />
+              </div>
+              <div className="crm-modal-actions">
+                <button type="button" className="crm-btn-secondary" onClick={() => setTestModalTemplate(null)}>Cancel</button>
+                <button type="submit" className="crm-btn-primary" disabled={sendingTest}>
+                  {sendingTest ? 'Sending...' : 'Send Test'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

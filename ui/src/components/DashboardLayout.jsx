@@ -27,7 +27,11 @@ import CrmLeads from './pages/CRM/CrmLeads';
 import CrmContacts from './pages/CRM/CrmContacts';
 import CrmCompanies from './pages/CRM/CrmCompanies';
 import CrmActivities from './pages/CRM/CrmActivities';
-import CrmPhase2Placeholder from './pages/CRM/CrmPhase2Placeholder';
+import CrmEmailLists from './pages/CRM/CrmEmailLists';
+import CrmSegments from './pages/CRM/CrmSegments';
+import CrmEmailTemplates from './pages/CRM/CrmEmailTemplates';
+import CrmCampaigns from './pages/CRM/CrmCampaigns';
+import CrmCampaignReports from './pages/CRM/CrmCampaignReports';
 import { CrmUsersRolesView, CrmCustomFieldsView, CrmSettingsView } from './pages/CRM/CrmAdminAndSettings';
 
 const HR_TABS = ['hr-home', 'hr-employees', 'hr-attendance', 'hr-leave', 'hr-holidays'];
@@ -937,11 +941,15 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         case 'crm-activities':
           return <CrmActivities isActive={isTabActive} />;
         case 'crm-lists':
+          return <CrmEmailLists isActive={activeTab === 'crm-lists'} onNavigate={navigateToTab} />;
         case 'crm-segments':
+          return <CrmSegments isActive={activeTab === 'crm-segments'} onNavigate={navigateToTab} />;
         case 'crm-campaigns':
+          return <CrmCampaigns isActive={activeTab === 'crm-campaigns'} onNavigate={navigateToTab} />;
         case 'crm-templates':
+          return <CrmEmailTemplates isActive={activeTab === 'crm-templates'} onNavigate={navigateToTab} />;
         case 'crm-campaign-reports':
-          return <CrmPhase2Placeholder sectionId={tabId} onNavigate={navigateToTab} />;
+          return <CrmCampaignReports isActive={activeTab === 'crm-campaign-reports'} onNavigate={navigateToTab} />;
         case 'crm-users-roles':
           return <CrmUsersRolesView onSwitchWorkspaceTab={navigateToTab} />;
         case 'crm-custom-fields':

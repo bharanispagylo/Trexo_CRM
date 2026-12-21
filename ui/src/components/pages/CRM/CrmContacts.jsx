@@ -3,6 +3,8 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCustomFieldsInput from './CrmCustomFieldsInput';
+import CrmEmailModal from './CrmEmailModal';
+import CrmCardScannerModal from './CrmCardScannerModal';
 import './CrmModule.css';
 
 const EMPTY_CONTACT = {
@@ -36,6 +38,14 @@ export default function CrmContacts({ isActive = true }) {
   const [detailContact, setDetailContact] = useState(null);
   const [commForm, setCommForm] = useState({ type: 'Call', subject: '', description: '' });
   const [loggingComm, setLoggingComm] = useState(false);
+
+  const [selectedContactIds, setSelectedContactIds] = useState([]);
+  const [emailModalConfig, setEmailModalConfig] = useState({
+    isOpen: false,
+    recipientsLabel: '',
+    payloadTarget: {}
+  });
+  const [showCardScanner, setShowCardScanner] = useState(false);
 
   const { confirm, toast } = useAlert();
 
@@ -209,6 +219,25 @@ export default function CrmContacts({ isActive = true }) {
           </select>
         </div>
         <div className="crm-toolbar-right">
+          {selectedContactIds.length > 0 && (
+            <button
+              type="button"
+              className="crm-btn-success"
+              style={{ padding: '0.48rem 0.9rem', fontSize: '12.5px' }}
+              onClick={() =>
+                setEmailModalConfig({
+                  isOpen: true,
+                  recipientsLabel: `${selectedContactIds.length} selected contact(s)`,
+                  payloadTarget: { contactIds: selectedContactIds }
+                })
+              }
+            >
+              Send Email ({selectedContactIds.length})
+            </button>
+          )}
+          <button type="button" className="crm-btn-secondary" onClick={() => setShowCardScanner(true)}>
+            Scan Visiting Card
+          </button>
           <button type="button" className="crm-btn-primary" onClick={openCreate}>
             + Add Contact
           </button>
@@ -220,6 +249,22 @@ export default function CrmContacts({ isActive = true }) {
           <table className="crm-table">
             <thead>
               <tr>
+                <th style={{ width: '36px' }}>
+                  <input
+                    type="checkbox"
+                    checked={
+                      filteredContacts.length > 0 &&
+                      filteredContacts.every((c) => selectedContactIds.includes(c.id))
+                    }
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedContactIds(filteredContacts.map((c) => c.id));
+                      } else {
+                        setSelectedContactIds([]);
+                      }
+                    }}
+                  />
+                </th>
                 <th>Name</th>
                 <th>Company & Designation</th>
                 <th>Email & Phone</th>
@@ -231,13 +276,13 @@ export default function CrmContacts({ isActive = true }) {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
+                  <td colSpan="7" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
                     Loading central contacts...
                   </td>
                 </tr>
               ) : filteredContacts.length === 0 ? (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
+                  <td colSpan="7" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
                     No contacts found. Add contacts directly or convert a Lead.
                   </td>
                 </tr>
@@ -247,8 +292,22 @@ export default function CrmContacts({ isActive = true }) {
                     .split(',')
                     .map((t) => t.trim())
                     .filter(Boolean);
+                  const canEmail = Boolean(contact.email) && contact.status !== 'Unsubscribed';
                   return (
                     <tr key={contact.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selectedContactIds.includes(contact.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedContactIds((prev) => [...prev, contact.id]);
+                            } else {
+                              setSelectedContactIds((prev) => prev.filter((id) => id !== contact.id));
+                            }
+                          }}
+                        />
+                      </td>
                       <td>
                         <button type="button" className="crm-link-btn" onClick={() => setDetailContact(contact)}>
                           {contact.name}
@@ -278,6 +337,25 @@ export default function CrmContacts({ isActive = true }) {
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
+                          {canEmail && (
+                            <button
+                              type="button"
+                              className="crm-btn-icon-ghost"
+                              title={`Send Email to ${contact.email}`}
+                              onClick={() =>
+                                setEmailModalConfig({
+                                  isOpen: true,
+                                  recipientsLabel: `${contact.name} <${contact.email}>`,
+                                  payloadTarget: { contactId: contact.id }
+                                })
+                              }
+                            >
+                              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                                <polyline points="22,6 12,13 2,6" />
+                              </svg>
+                            </button>
+                          )}
                           <button type="button" className="crm-btn-icon-ghost" title="Edit" onClick={() => openEdit(contact)}>
                             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
                               <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
@@ -515,6 +593,47 @@ export default function CrmContacts({ isActive = true }) {
           </div>
         </div>
       )}
+
+      <CrmEmailModal
+        isOpen={emailModalConfig.isOpen}
+        onClose={() => setEmailModalConfig({ isOpen: false, recipientsLabel: '', payloadTarget: {} })}
+        recipientsLabel={emailModalConfig.recipientsLabel}
+        payloadTarget={emailModalConfig.payloadTarget}
+        onSent={() => {
+          setSelectedContactIds([]);
+          fetchAll(true);
+        }}
+      />
+
+      <CrmCardScannerModal
+        isOpen={showCardScanner}
+        onClose={() => setShowCardScanner(false)}
+        targetLabel="Contact"
+        onApply={(parsed) => {
+          const matchedComp = companies.find(
+            (c) => parsed.company && c.name.toLowerCase() === parsed.company.toLowerCase()
+          );
+          const extraNotes = [
+            parsed.website ? `Website: ${parsed.website}` : '',
+            parsed.address ? `Address: ${parsed.address}` : '',
+            parsed.alternatePhone ? `Alt Phone: ${parsed.alternatePhone}` : ''
+          ]
+            .filter(Boolean)
+            .join('\n');
+          setEditingContact(null);
+          setForm({
+            ...EMPTY_CONTACT,
+            name: parsed.name || '',
+            company: parsed.company || '',
+            companyId: matchedComp ? matchedComp.id : '',
+            designation: parsed.designation || '',
+            email: parsed.email || '',
+            phone: parsed.phone || '',
+            notes: extraNotes
+          });
+          setShowModal(true);
+        }}
+      />
     </div>
   );
 }

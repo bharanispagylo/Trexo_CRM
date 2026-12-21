@@ -3,6 +3,7 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCustomFieldsInput from './CrmCustomFieldsInput';
+import CrmCardScannerModal from './CrmCardScannerModal';
 import './CrmModule.css';
 
 const EMPTY_COMPANY = {
@@ -30,6 +31,7 @@ export default function CrmCompanies({ isActive = true }) {
   const [form, setForm] = useState(EMPTY_COMPANY);
   const [saving, setSaving] = useState(false);
   const [detailCompany, setDetailCompany] = useState(null);
+  const [showCardScanner, setShowCardScanner] = useState(false);
 
   const { confirm, toast } = useAlert();
 
@@ -149,6 +151,9 @@ export default function CrmCompanies({ isActive = true }) {
           </div>
         </div>
         <div className="crm-toolbar-right">
+          <button type="button" className="crm-btn-secondary" onClick={() => setShowCardScanner(true)}>
+            Scan Visiting Card
+          </button>
           <button type="button" className="crm-btn-primary" onClick={openCreate}>
             + Add Company
           </button>
@@ -357,6 +362,32 @@ export default function CrmCompanies({ isActive = true }) {
           </div>
         </div>
       )}
+
+      <CrmCardScannerModal
+        isOpen={showCardScanner}
+        onClose={() => setShowCardScanner(false)}
+        targetLabel="Company"
+        onApply={(parsed) => {
+          const extraNotes = [
+            parsed.name ? `Contact Person: ${parsed.name}` : '',
+            parsed.designation ? `Designation: ${parsed.designation}` : '',
+            parsed.alternatePhone ? `Alt Phone: ${parsed.alternatePhone}` : ''
+          ]
+            .filter(Boolean)
+            .join('\n');
+          setEditingCompany(null);
+          setForm({
+            ...EMPTY_COMPANY,
+            name: parsed.company || parsed.name || '',
+            email: parsed.email || '',
+            phone: parsed.phone || '',
+            website: parsed.website || '',
+            address: parsed.address || '',
+            notes: extraNotes
+          });
+          setShowModal(true);
+        }}
+      />
     </div>
   );
 }

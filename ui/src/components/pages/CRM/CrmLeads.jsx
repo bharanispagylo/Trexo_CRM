@@ -3,6 +3,8 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCustomFieldsInput from './CrmCustomFieldsInput';
+import CrmEmailModal from './CrmEmailModal';
+import CrmCardScannerModal from './CrmCardScannerModal';
 import './CrmModule.css';
 
 const STAGE_BADGE_MAP = {
@@ -25,9 +27,25 @@ const EMPTY_LEAD = {
   phone: '',
   source: 'Website',
   stage: 'New',
+  profileTier: 'Standard',
+  requirement: '',
+  isOpportunity: false,
+  estimatedValue: '',
+  currency: 'INR',
+  opportunityNotes: '',
   assignedToId: '',
   notes: '',
   customFields: {}
+};
+
+const PROFILE_TIERS = ['High Profile', 'Enterprise', 'Mid-Market', 'Standard'];
+const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED'];
+
+const formatMoney = (val, currency = 'INR') => {
+  if (val === null || val === undefined || val === '') return '';
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '';
+  return `${currency} ${num.toLocaleString()}`;
 };
 
 export default function CrmLeads({ isActive = true, onNavigate }) {
@@ -51,6 +69,24 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
   const [detailLead, setDetailLead] = useState(null);
   const [activityForm, setActivityForm] = useState({ type: 'Note', subject: '', description: '' });
   const [loggingActivity, setLoggingActivity] = useState(false);
+
+  const [emailModalConfig, setEmailModalConfig] = useState({
+    isOpen: false,
+    recipientsLabel: '',
+    payloadTarget: {}
+  });
+  const [showCardScanner, setShowCardScanner] = useState(false);
+
+  const [opportunityLead, setOpportunityLead] = useState(null);
+  const [opportunityForm, setOpportunityForm] = useState({
+    estimatedValue: '',
+    currency: 'INR',
+    profileTier: 'High Profile',
+    requirement: '',
+    stage: 'Proposal Sent',
+    opportunityNotes: ''
+  });
+  const [savingOpportunity, setSavingOpportunity] = useState(false);
 
   const { confirm, toast } = useAlert();
 
@@ -119,11 +155,55 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       phone: lead.phone || '',
       source: lead.source || 'Website',
       stage: lead.stage || 'New',
+      profileTier: lead.profileTier || 'Standard',
+      requirement: lead.requirement || '',
+      isOpportunity: Boolean(lead.isOpportunity),
+      estimatedValue: lead.estimatedValue !== null && lead.estimatedValue !== undefined ? String(lead.estimatedValue) : '',
+      currency: lead.currency || 'INR',
+      opportunityNotes: lead.opportunityNotes || '',
       assignedToId: lead.assignedToId || '',
       notes: lead.notes || '',
       customFields: lead.customFields || {}
     });
     setShowModal(true);
+  };
+
+  const openOpportunityModal = (lead) => {
+    setOpportunityLead(lead);
+    setOpportunityForm({
+      estimatedValue: lead.estimatedValue !== null && lead.estimatedValue !== undefined ? String(lead.estimatedValue) : '',
+      currency: lead.currency || 'INR',
+      profileTier: lead.profileTier || 'High Profile',
+      requirement: lead.requirement || '',
+      stage:
+        lead.stage === 'New' || lead.stage === 'Contacted'
+          ? stages.includes('Proposal Sent')
+            ? 'Proposal Sent'
+            : lead.stage
+          : lead.stage || 'Proposal Sent',
+      opportunityNotes: lead.opportunityNotes || ''
+    });
+  };
+
+  const handleSaveOpportunity = async (e) => {
+    e.preventDefault();
+    if (!opportunityLead) return;
+    if (!opportunityForm.estimatedValue || Number(opportunityForm.estimatedValue) <= 0) {
+      toast('Please enter a valid client cost estimation amount', 'warning');
+      return;
+    }
+    setSavingOpportunity(true);
+    try {
+      const updated = await api.post(`/crm/leads/${opportunityLead.id}/opportunity`, opportunityForm);
+      setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      if (detailLead?.id === updated.id) setDetailLead(updated);
+      toast('Opportunity cost estimation saved!', 'success');
+      setOpportunityLead(null);
+    } catch (err) {
+      toast(err.message || 'Failed to save opportunity estimation', 'error');
+    } finally {
+      setSavingOpportunity(false);
+    }
   };
 
   const handleSave = async (e) => {
@@ -239,6 +319,9 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
           </select>
         </div>
         <div className="crm-toolbar-right">
+          <button type="button" className="crm-btn-secondary" onClick={() => setShowCardScanner(true)}>
+            Scan Visiting Card
+          </button>
           <button type="button" className="crm-btn-primary" onClick={openCreateModal}>
             + Add Lead
           </button>
@@ -253,8 +336,8 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                 <th>Lead Name</th>
                 <th>Company</th>
                 <th>Email / Phone</th>
-                <th>Source</th>
-                <th>Stage</th>
+                <th>Profile / Requirement</th>
+                <th>Stage / Estimate</th>
                 <th>Assigned To</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -279,6 +362,11 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                       <button type="button" className="crm-link-btn" onClick={() => setDetailLead(lead)}>
                         {lead.name}
                       </button>
+                      <div>
+                        <span className="crm-pill-badge slate" style={{ marginTop: '0.2rem', fontSize: '10.5px' }}>
+                          {lead.source || 'Website'}
+                        </span>
+                      </div>
                     </td>
                     <td>{lead.companyRef?.name || lead.company || '—'}</td>
                     <td>
@@ -286,16 +374,49 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                       {lead.phone && <div style={{ fontSize: '11px', color: '#64748b' }}>{lead.phone}</div>}
                     </td>
                     <td>
-                      <span className="crm-pill-badge slate">{lead.source || 'Website'}</span>
+                      <span
+                        className={`crm-pill-badge ${
+                          lead.profileTier === 'High Profile' || lead.profileTier === 'Enterprise'
+                            ? 'purple'
+                            : 'slate'
+                        }`}
+                      >
+                        {lead.profileTier || 'Standard'}
+                      </span>
+                      {lead.requirement && (
+                        <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '0.22rem', maxWidth: '180px' }}>
+                          {lead.requirement}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span className={`crm-pill-badge ${STAGE_BADGE_MAP[lead.stage] || ''}`}>
                         {lead.stage || 'New'}
                       </span>
+                      {lead.isOpportunity && lead.estimatedValue ? (
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#059669', marginTop: '0.25rem' }}>
+                          Est: {formatMoney(lead.estimatedValue, lead.currency)}
+                        </div>
+                      ) : null}
                     </td>
                     <td>{getUserLabel(lead.assignedTo) || 'Unassigned'}</td>
                     <td style={{ textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <button
+                          type="button"
+                          className="crm-btn-secondary"
+                          style={{
+                            padding: '0.26rem 0.6rem',
+                            fontSize: '11.5px',
+                            borderColor: lead.isOpportunity ? '#a7f3d0' : '#c7d2fe',
+                            color: lead.isOpportunity ? '#047857' : '#1d4ed8',
+                            background: lead.isOpportunity ? '#ecfdf5' : '#eff6ff'
+                          }}
+                          title="Create or update client cost estimation"
+                          onClick={() => openOpportunityModal(lead)}
+                        >
+                          {lead.isOpportunity ? 'Estimate' : 'Opportunity'}
+                        </button>
                         {!lead.convertedContactId ? (
                           <button
                             type="button"
@@ -314,6 +435,25 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                             title="View in Contacts"
                           >
                             Converted
+                          </button>
+                        )}
+                        {lead.email && (
+                          <button
+                            type="button"
+                            className="crm-btn-icon-ghost"
+                            title={`Send Email to ${lead.email}`}
+                            onClick={() =>
+                              setEmailModalConfig({
+                                isOpen: true,
+                                recipientsLabel: `${lead.name} <${lead.email}>`,
+                                payloadTarget: { leadId: lead.id }
+                              })
+                            }
+                          >
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
+                              <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                              <polyline points="22,6 12,13 2,6" />
+                            </svg>
                           </button>
                         )}
                         <button type="button" className="crm-btn-icon-ghost" title="Edit" onClick={() => openEditModal(lead)}>
@@ -439,6 +579,27 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                     ))}
                   </select>
                 </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Profile Tier</label>
+                  <select
+                    className="crm-select"
+                    value={form.profileTier}
+                    onChange={(e) => setForm({ ...form, profileTier: e.target.value })}
+                  >
+                    {PROFILE_TIERS.map((tier) => (
+                      <option key={tier} value={tier}>{tier}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Requirement / Interest</label>
+                  <input
+                    className="crm-input"
+                    placeholder="e.g. CRM Setup, Website Redesign, AMC"
+                    value={form.requirement}
+                    onChange={(e) => setForm({ ...form, requirement: e.target.value })}
+                  />
+                </div>
                 <CrmCustomFieldsInput
                   fields={customFields}
                   values={form.customFields}
@@ -475,6 +636,14 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="crm-btn-secondary"
+                  style={{ padding: '0.35rem 0.75rem', fontSize: '12px' }}
+                  onClick={() => openOpportunityModal(detailLead)}
+                >
+                  {detailLead.isOpportunity ? 'Update Estimate' : 'Opportunity Estimate'}
+                </button>
                 {!detailLead.convertedContactId && (
                   <button type="button" className="crm-btn-success" onClick={() => handleConvertLead(detailLead)}>
                     Convert to Contact
@@ -483,6 +652,26 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                 <button type="button" className="crm-btn-icon-ghost" onClick={() => setDetailLead(null)}>✕</button>
               </div>
             </div>
+
+            {(detailLead.requirement || detailLead.isOpportunity) && (
+              <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '0.75rem', marginBottom: '0.85rem', fontSize: '12.5px', color: '#065f46' }}>
+                {detailLead.isOpportunity && detailLead.estimatedValue && (
+                  <div style={{ marginBottom: '0.25rem' }}>
+                    <strong>Opportunity Cost Estimate:</strong> {formatMoney(detailLead.estimatedValue, detailLead.currency)} ({detailLead.profileTier || 'Standard'})
+                  </div>
+                )}
+                {detailLead.requirement && (
+                  <div>
+                    <strong>Requirement:</strong> {detailLead.requirement}
+                  </div>
+                )}
+                {detailLead.opportunityNotes && (
+                  <div style={{ marginTop: '0.2rem' }}>
+                    <strong>Estimation Notes:</strong> {detailLead.opportunityNotes}
+                  </div>
+                )}
+              </div>
+            )}
 
             {detailLead.notes && (
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.75rem', marginBottom: '1rem', fontSize: '12.5px' }}>
@@ -556,6 +745,139 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
           </div>
         </div>
       )}
+
+      <CrmEmailModal
+        isOpen={emailModalConfig.isOpen}
+        onClose={() => setEmailModalConfig({ isOpen: false, recipientsLabel: '', payloadTarget: {} })}
+        recipientsLabel={emailModalConfig.recipientsLabel}
+        payloadTarget={emailModalConfig.payloadTarget}
+        onSent={() => fetchAll(true)}
+      />
+
+      {opportunityLead && (
+        <div className="crm-modal-backdrop" onClick={() => setOpportunityLead(null)}>
+          <div className="crm-modal-card" style={{ maxWidth: '540px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="crm-modal-header">
+              <div>
+                <h3 className="crm-modal-title">Opportunity Cost Estimation</h3>
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                  Lead: <strong>{opportunityLead.name}</strong> ({opportunityLead.companyRef?.name || opportunityLead.company || 'Individual'})
+                </div>
+              </div>
+              <button type="button" className="crm-btn-icon-ghost" onClick={() => setOpportunityLead(null)}>✕</button>
+            </div>
+            <form onSubmit={handleSaveOpportunity}>
+              <div className="crm-form-grid">
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Currency</label>
+                  <select
+                    className="crm-select"
+                    value={opportunityForm.currency}
+                    onChange={(e) => setOpportunityForm({ ...opportunityForm, currency: e.target.value })}
+                  >
+                    {CURRENCIES.map((cur) => (
+                      <option key={cur} value={cur}>{cur}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Estimated Cost / Value *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    required
+                    className="crm-input"
+                    placeholder="e.g. 50000"
+                    value={opportunityForm.estimatedValue}
+                    onChange={(e) => setOpportunityForm({ ...opportunityForm, estimatedValue: e.target.value })}
+                  />
+                </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Client Profile Tier</label>
+                  <select
+                    className="crm-select"
+                    value={opportunityForm.profileTier}
+                    onChange={(e) => setOpportunityForm({ ...opportunityForm, profileTier: e.target.value })}
+                  >
+                    {PROFILE_TIERS.map((tier) => (
+                      <option key={tier} value={tier}>{tier}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Pipeline Stage</label>
+                  <select
+                    className="crm-select"
+                    value={opportunityForm.stage}
+                    onChange={(e) => setOpportunityForm({ ...opportunityForm, stage: e.target.value })}
+                  >
+                    {stages.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="crm-form-field full">
+                  <label className="crm-field-label">Client Requirement Scope</label>
+                  <input
+                    className="crm-input"
+                    placeholder="e.g. Custom Web App + CRM + 1yr Support"
+                    value={opportunityForm.requirement}
+                    onChange={(e) => setOpportunityForm({ ...opportunityForm, requirement: e.target.value })}
+                  />
+                </div>
+                <div className="crm-form-field full">
+                  <label className="crm-field-label">Cost Breakdown / Estimation Notes</label>
+                  <textarea
+                    className="crm-textarea"
+                    placeholder="Deliverables, milestone pricing, timeline..."
+                    value={opportunityForm.opportunityNotes}
+                    onChange={(e) => setOpportunityForm({ ...opportunityForm, opportunityNotes: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="crm-modal-actions">
+                <button type="button" className="crm-btn-secondary" onClick={() => setOpportunityLead(null)}>Cancel</button>
+                <button type="submit" className="crm-btn-primary" disabled={savingOpportunity}>
+                  {savingOpportunity ? 'Saving...' : 'Save Opportunity Estimation'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <CrmCardScannerModal
+        isOpen={showCardScanner}
+        onClose={() => setShowCardScanner(false)}
+        targetLabel="Lead"
+        onApply={(parsed) => {
+          const matchedComp = companies.find(
+            (c) => parsed.company && c.name.toLowerCase() === parsed.company.toLowerCase()
+          );
+          const extraNotes = [
+            parsed.designation ? `Designation: ${parsed.designation}` : '',
+            parsed.website ? `Website: ${parsed.website}` : '',
+            parsed.address ? `Address: ${parsed.address}` : '',
+            parsed.alternatePhone ? `Alt Phone: ${parsed.alternatePhone}` : ''
+          ]
+            .filter(Boolean)
+            .join('\n');
+          setEditingLead(null);
+          setForm({
+            ...EMPTY_LEAD,
+            name: parsed.name || '',
+            company: parsed.company || '',
+            companyId: matchedComp ? matchedComp.id : '',
+            email: parsed.email || '',
+            phone: parsed.phone || '',
+            source: sources.includes('Referral') ? 'Referral' : sources[0] || 'Website',
+            stage: stages[0] || 'New',
+            notes: extraNotes
+          });
+          setShowModal(true);
+        }}
+      />
     </div>
   );
 }

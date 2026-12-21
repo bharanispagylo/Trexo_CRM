@@ -5019,6 +5019,8 @@ app.post('/api/admin/fix-duplicate-task-nos', async (req, res) => {
   res.json({ success: true, fixedCount: fixed });
 });
 
+const { handleCampaignOpenPixel } = require('./crmEmailMarketingRoutes');
+app.get('/api/crm-track/open/:eventId', handleCampaignOpenPixel(prisma));
 app.use('/api/crm', createCrmRouter(prisma));
 
 app.listen(PORT, () => {

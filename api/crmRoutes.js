@@ -1,4 +1,6 @@
 const express = require('express');
+const { sendCrmEmail } = require('./emailSender');
+const { applyMergeTags, isLikelyHtml, attachEmailMarketingRoutes } = require('./crmEmailMarketingRoutes');
 
 const DEFAULT_LEAD_STAGES = ['New', 'Contacted', 'Qualified', 'Proposal Sent', 'Converted', 'Lost'];
 const DEFAULT_LEAD_SOURCES = ['Website', 'Facebook', 'Google', 'Referral', 'LinkedIn', 'Email', 'Other'];
@@ -162,6 +164,117 @@ async function ensureCrmTables(prisma) {
       );
     `);
 
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "profile_tier" TEXT DEFAULT \'Standard\';');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "requirement" TEXT;');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "is_opportunity" BOOLEAN DEFAULT false;');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "estimated_value" DOUBLE PRECISION;');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "currency" TEXT DEFAULT \'INR\';');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_leads" ADD COLUMN IF NOT EXISTS "opportunity_notes" TEXT;');
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_email_lists" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "description" TEXT,
+        "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_email_lists_pkey" PRIMARY KEY ("id")
+      );
+    `);
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_email_list_members" (
+        "id" TEXT NOT NULL,
+        "list_id" TEXT NOT NULL,
+        "contact_id" TEXT NOT NULL,
+        "status" TEXT DEFAULT 'Subscribed',
+        "added_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_email_list_members_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe('CREATE UNIQUE INDEX IF NOT EXISTS "uq_crm_email_list_member" ON "crm_email_list_members"("list_id", "contact_id");');
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_email_list_members_list_id" ON "crm_email_list_members"("list_id");');
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_email_list_members_contact_id" ON "crm_email_list_members"("contact_id");');
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_segments" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "description" TEXT,
+        "target_entity" TEXT DEFAULT 'Both',
+        "profile_tier" TEXT DEFAULT 'All',
+        "requirement_keyword" TEXT,
+        "stage_filter" TEXT DEFAULT 'All',
+        "source_filter" TEXT DEFAULT 'All',
+        "tag_filter" TEXT DEFAULT 'All',
+        "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_segments_pkey" PRIMARY KEY ("id")
+      );
+    `);
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_email_templates" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "category" TEXT DEFAULT 'General',
+        "subject" TEXT NOT NULL,
+        "html_body" TEXT NOT NULL DEFAULT '',
+        "text_body" TEXT,
+        "blocks_json" JSONB,
+        "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_email_templates_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_email_templates" ADD COLUMN IF NOT EXISTS "blocks_json" JSONB;');
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_campaigns" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "subject" TEXT NOT NULL,
+        "target_type" TEXT NOT NULL DEFAULT 'all_contacts',
+        "template_id" TEXT,
+        "list_id" TEXT,
+        "segment_id" TEXT,
+        "status" TEXT DEFAULT 'Draft',
+        "scheduled_at" TIMESTAMPTZ(6),
+        "sent_at" TIMESTAMPTZ(6),
+        "total_recipients" INTEGER DEFAULT 0,
+        "sent_count" INTEGER DEFAULT 0,
+        "failed_count" INTEGER DEFAULT 0,
+        "opened_count" INTEGER DEFAULT 0,
+        "clicked_count" INTEGER DEFAULT 0,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_campaigns_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_campaigns" ADD COLUMN IF NOT EXISTS "target_type" TEXT NOT NULL DEFAULT \'all_contacts\';');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_campaigns" ADD COLUMN IF NOT EXISTS "scheduled_at" TIMESTAMPTZ(6);');
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_campaigns_status" ON "crm_campaigns"("status");');
+
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "crm_campaign_events" (
+        "id" TEXT NOT NULL,
+        "campaign_id" TEXT NOT NULL,
+        "contact_id" TEXT,
+        "lead_id" TEXT,
+        "recipient_email" TEXT NOT NULL,
+        "recipient_name" TEXT,
+        "event_type" TEXT NOT NULL DEFAULT 'Sent',
+        "details" TEXT,
+        "created_at" TIMESTAMPTZ(6) DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "crm_campaign_events_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_campaign_events" ADD COLUMN IF NOT EXISTS "event_type" TEXT NOT NULL DEFAULT \'Sent\';');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_campaign_events" ADD COLUMN IF NOT EXISTS "details" TEXT;');
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_campaign_events_campaign_id" ON "crm_campaign_events"("campaign_id");');
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_campaign_events_event_type" ON "crm_campaign_events"("event_type");');
+
     const constraints = [
       ['crm_leads_company_id_fkey', 'ALTER TABLE "crm_leads" ADD CONSTRAINT "crm_leads_company_id_fkey" FOREIGN KEY ("company_id") REFERENCES "crm_companies"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
       ['crm_leads_assigned_to_id_fkey', 'ALTER TABLE "crm_leads" ADD CONSTRAINT "crm_leads_assigned_to_id_fkey" FOREIGN KEY ("assigned_to_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
@@ -169,7 +282,13 @@ async function ensureCrmTables(prisma) {
       ['crm_activities_lead_id_fkey', 'ALTER TABLE "crm_activities" ADD CONSTRAINT "crm_activities_lead_id_fkey" FOREIGN KEY ("lead_id") REFERENCES "crm_leads"("id") ON DELETE CASCADE ON UPDATE NO ACTION'],
       ['crm_activities_contact_id_fkey', 'ALTER TABLE "crm_activities" ADD CONSTRAINT "crm_activities_contact_id_fkey" FOREIGN KEY ("contact_id") REFERENCES "crm_contacts"("id") ON DELETE CASCADE ON UPDATE NO ACTION'],
       ['crm_activities_company_id_fkey', 'ALTER TABLE "crm_activities" ADD CONSTRAINT "crm_activities_company_id_fkey" FOREIGN KEY ("company_id") REFERENCES "crm_companies"("id") ON DELETE CASCADE ON UPDATE NO ACTION'],
-      ['crm_activities_owner_id_fkey', 'ALTER TABLE "crm_activities" ADD CONSTRAINT "crm_activities_owner_id_fkey" FOREIGN KEY ("owner_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE NO ACTION']
+      ['crm_activities_owner_id_fkey', 'ALTER TABLE "crm_activities" ADD CONSTRAINT "crm_activities_owner_id_fkey" FOREIGN KEY ("owner_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
+      ['crm_email_list_members_list_id_fkey', 'ALTER TABLE "crm_email_list_members" ADD CONSTRAINT "crm_email_list_members_list_id_fkey" FOREIGN KEY ("list_id") REFERENCES "crm_email_lists"("id") ON DELETE CASCADE ON UPDATE NO ACTION'],
+      ['crm_email_list_members_contact_id_fkey', 'ALTER TABLE "crm_email_list_members" ADD CONSTRAINT "crm_email_list_members_contact_id_fkey" FOREIGN KEY ("contact_id") REFERENCES "crm_contacts"("id") ON DELETE CASCADE ON UPDATE NO ACTION'],
+      ['crm_campaigns_list_id_fkey', 'ALTER TABLE "crm_campaigns" ADD CONSTRAINT "crm_campaigns_list_id_fkey" FOREIGN KEY ("list_id") REFERENCES "crm_email_lists"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
+      ['crm_campaigns_segment_id_fkey', 'ALTER TABLE "crm_campaigns" ADD CONSTRAINT "crm_campaigns_segment_id_fkey" FOREIGN KEY ("segment_id") REFERENCES "crm_segments"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
+      ['crm_campaigns_template_id_fkey', 'ALTER TABLE "crm_campaigns" ADD CONSTRAINT "crm_campaigns_template_id_fkey" FOREIGN KEY ("template_id") REFERENCES "crm_email_templates"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
+      ['crm_campaign_events_campaign_id_fkey', 'ALTER TABLE "crm_campaign_events" ADD CONSTRAINT "crm_campaign_events_campaign_id_fkey" FOREIGN KEY ("campaign_id") REFERENCES "crm_campaigns"("id") ON DELETE CASCADE ON UPDATE NO ACTION']
     ];
     for (const [conname, ddl] of constraints) {
       await prisma.$executeRawUnsafe(`
@@ -226,14 +345,17 @@ function createCrmRouter(prisma) {
         newLeadsThisMonth,
         allLeads,
         recentActivities,
-        upcomingFollowUps
+        upcomingFollowUps,
+        allCampaigns
       ] = await Promise.all([
         prisma.crmLead.count(),
         prisma.crmContact.count(),
         prisma.crmCompany.count(),
         prisma.crmActivity.count(),
         prisma.crmLead.count({ where: { createdAt: { gte: startOfMonth } } }),
-        prisma.crmLead.findMany({ select: { stage: true, source: true } }),
+        prisma.crmLead.findMany({
+          select: { stage: true, source: true, isOpportunity: true, estimatedValue: true }
+        }),
         prisma.crmActivity.findMany({
           take: 10,
           orderBy: { createdAt: 'desc' },
@@ -254,17 +376,38 @@ function createCrmRouter(prisma) {
             companyRef: { select: { id: true, name: true } },
             ownerRef: { select: SAFE_USER_SELECT }
           }
-        })
+        }),
+        prisma.crmCampaign.findMany({
+          select: { status: true, sentCount: true, failedCount: true, openedCount: true, clickedCount: true }
+        }).catch(() => [])
       ]);
 
       const stageCountsMap = {};
       const sourceCountsMap = {};
+      let opportunitiesCount = 0;
+      let totalPipelineValue = 0;
       allLeads.forEach((l) => {
         const s = l.stage || 'New';
         const src = l.source || 'Website';
         stageCountsMap[s] = (stageCountsMap[s] || 0) + 1;
         sourceCountsMap[src] = (sourceCountsMap[src] || 0) + 1;
+        if (l.isOpportunity) {
+          opportunitiesCount += 1;
+          totalPipelineValue += Number(l.estimatedValue) || 0;
+        }
       });
+
+      const emailCampaignStats = allCampaigns.reduce(
+        (acc, c) => {
+          acc.totalCampaigns += 1;
+          acc.totalEmailsSent += c.sentCount || 0;
+          acc.totalFailed += c.failedCount || 0;
+          acc.openedCount += c.openedCount || 0;
+          acc.clickedCount += c.clickedCount || 0;
+          return acc;
+        },
+        { totalCampaigns: 0, totalEmailsSent: 0, totalFailed: 0, openedCount: 0, clickedCount: 0 }
+      );
 
       res.json({
         totalLeads,
@@ -272,6 +415,9 @@ function createCrmRouter(prisma) {
         totalCompanies,
         totalActivities,
         newLeadsThisMonth,
+        opportunitiesCount,
+        totalPipelineValue,
+        emailCampaignStats,
         leadsByStage: Object.entries(stageCountsMap).map(([stage, count]) => ({ stage, count })),
         leadsBySource: Object.entries(sourceCountsMap).map(([source, count]) => ({ source, count })),
         recentActivities,
@@ -317,7 +463,24 @@ function createCrmRouter(prisma) {
 
   router.post('/leads', async (req, res) => {
     try {
-      const { name, company, companyId, email, phone, source, stage, assignedToId, notes, customFields } = req.body;
+      const {
+        name,
+        company,
+        companyId,
+        email,
+        phone,
+        source,
+        stage,
+        profileTier,
+        requirement,
+        isOpportunity,
+        estimatedValue,
+        currency,
+        opportunityNotes,
+        assignedToId,
+        notes,
+        customFields
+      } = req.body;
       if (!name || !String(name).trim()) {
         return res.status(400).json({ error: 'Lead name is required' });
       }
@@ -326,6 +489,11 @@ function createCrmRouter(prisma) {
         const comp = await prisma.crmCompany.findUnique({ where: { id: String(companyId) } });
         if (comp) resolvedCompanyName = comp.name;
       }
+
+      const numericEstimate =
+        estimatedValue !== undefined && estimatedValue !== null && estimatedValue !== ''
+          ? Number(estimatedValue)
+          : null;
 
       const created = await prisma.crmLead.create({
         data: {
@@ -336,6 +504,12 @@ function createCrmRouter(prisma) {
           phone: phone ? String(phone).trim() : null,
           source: source || 'Website',
           stage: stage || 'New',
+          profileTier: profileTier || 'Standard',
+          requirement: requirement ? String(requirement).trim() : null,
+          isOpportunity: Boolean(isOpportunity) || (numericEstimate !== null && numericEstimate > 0),
+          estimatedValue: Number.isFinite(numericEstimate) ? numericEstimate : null,
+          currency: currency || 'INR',
+          opportunityNotes: opportunityNotes ? String(opportunityNotes).trim() : null,
           assignedToId: assignedToId || null,
           notes: notes || null,
           customFields: customFields || {},
@@ -356,12 +530,35 @@ function createCrmRouter(prisma) {
 
   router.put('/leads/:id', async (req, res) => {
     try {
-      const { name, company, companyId, email, phone, source, stage, assignedToId, notes, customFields } = req.body;
+      const {
+        name,
+        company,
+        companyId,
+        email,
+        phone,
+        source,
+        stage,
+        profileTier,
+        requirement,
+        isOpportunity,
+        estimatedValue,
+        currency,
+        opportunityNotes,
+        assignedToId,
+        notes,
+        customFields
+      } = req.body;
       let resolvedCompanyName = company !== undefined ? (company ? String(company).trim() : null) : undefined;
       if (companyId && !resolvedCompanyName) {
         const comp = await prisma.crmCompany.findUnique({ where: { id: String(companyId) } });
         if (comp) resolvedCompanyName = comp.name;
       }
+      const numericEstimate =
+        estimatedValue === undefined
+          ? undefined
+          : estimatedValue === null || estimatedValue === ''
+            ? null
+            : Number(estimatedValue);
       const updated = await prisma.crmLead.update({
         where: { id: req.params.id },
         data: {
@@ -372,6 +569,12 @@ function createCrmRouter(prisma) {
           ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
           ...(source !== undefined ? { source } : {}),
           ...(stage !== undefined ? { stage } : {}),
+          ...(profileTier !== undefined ? { profileTier: profileTier || 'Standard' } : {}),
+          ...(requirement !== undefined ? { requirement: requirement ? String(requirement).trim() : null } : {}),
+          ...(isOpportunity !== undefined ? { isOpportunity: Boolean(isOpportunity) } : {}),
+          ...(numericEstimate !== undefined ? { estimatedValue: Number.isFinite(numericEstimate) ? numericEstimate : null } : {}),
+          ...(currency !== undefined ? { currency: currency || 'INR' } : {}),
+          ...(opportunityNotes !== undefined ? { opportunityNotes: opportunityNotes ? String(opportunityNotes).trim() : null } : {}),
           ...(assignedToId !== undefined ? { assignedToId: assignedToId || null } : {}),
           ...(notes !== undefined ? { notes } : {}),
           ...(customFields !== undefined ? { customFields } : {})
@@ -385,6 +588,63 @@ function createCrmRouter(prisma) {
       res.json(updated);
     } catch (err) {
       console.error('PUT /api/crm/leads/:id error:', err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.post('/leads/:id/opportunity', async (req, res) => {
+    try {
+      const { estimatedValue, currency, profileTier, requirement, opportunityNotes, stage } = req.body || {};
+      const existing = await prisma.crmLead.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: 'Lead not found' });
+
+      const numericVal =
+        estimatedValue !== undefined && estimatedValue !== null && estimatedValue !== ''
+          ? Number(estimatedValue)
+          : existing.estimatedValue;
+
+      if (!Number.isFinite(numericVal) || numericVal <= 0) {
+        return res.status(400).json({ error: 'Please enter a valid positive cost estimation amount' });
+      }
+
+      const activeCurrency = currency || existing.currency || 'INR';
+      const nextStage = stage || (existing.stage === 'New' || existing.stage === 'Contacted' ? 'Proposal Sent' : existing.stage);
+
+      const updated = await prisma.crmLead.update({
+        where: { id: req.params.id },
+        data: {
+          isOpportunity: true,
+          estimatedValue: numericVal,
+          currency: activeCurrency,
+          ...(profileTier !== undefined ? { profileTier: profileTier || existing.profileTier } : {}),
+          ...(requirement !== undefined ? { requirement: requirement ? String(requirement).trim() : null } : {}),
+          ...(opportunityNotes !== undefined ? { opportunityNotes: opportunityNotes ? String(opportunityNotes).trim() : null } : {}),
+          stage: nextStage
+        },
+        include: {
+          companyRef: { select: { id: true, name: true } },
+          assignedTo: { select: SAFE_USER_SELECT },
+          activities: { orderBy: { createdAt: 'desc' } }
+        }
+      });
+
+      await prisma.crmActivity.create({
+        data: {
+          type: 'Note',
+          subject: `Opportunity Cost Estimation: ${activeCurrency} ${numericVal.toLocaleString()}`,
+          description: opportunityNotes || requirement || 'Opportunity cost estimate logged for client.',
+          leadId: existing.id,
+          companyId: existing.companyId || null,
+          ownerId: req.crmUser.id,
+          createdBy: getUserName(req.crmUser),
+          completed: true,
+          completedAt: new Date()
+        }
+      });
+
+      res.json(updated);
+    } catch (err) {
+      console.error('POST /api/crm/leads/:id/opportunity error:', err);
       res.status(500).json({ error: err.message });
     }
   });
@@ -985,6 +1245,150 @@ function createCrmRouter(prisma) {
       res.status(500).json({ error: err.message });
     }
   });
+
+  // ── Send CRM Email to Contact(s) / Lead ───────────────────────────────────
+  router.post('/send-email', async (req, res) => {
+    try {
+      const { contactId, contactIds, leadId, to, subject, message, templateId } = req.body || {};
+      let resolvedSubject = subject;
+      let resolvedMessage = message;
+      if (templateId) {
+        const tpl = await prisma.crmEmailTemplate.findUnique({ where: { id: String(templateId) } });
+        if (tpl) {
+          resolvedSubject = resolvedSubject && String(resolvedSubject).trim() ? resolvedSubject : tpl.subject;
+          resolvedMessage =
+            resolvedMessage && String(resolvedMessage).trim()
+              ? resolvedMessage
+              : (tpl.htmlBody && tpl.htmlBody.trim() ? tpl.htmlBody : tpl.textBody);
+        }
+      }
+      if (!resolvedSubject || !String(resolvedSubject).trim() || !resolvedMessage || !String(resolvedMessage).trim()) {
+        return res.status(400).json({ error: 'Email subject and message are required' });
+      }
+
+      const settings = await prisma.crmSetting.findUnique({ where: { id: 'default' } }).catch(() => null);
+      const targets = [];
+
+      if (contactId) {
+        const contact = await prisma.crmContact.findUnique({
+          where: { id: String(contactId) },
+          include: { companyRef: { select: { id: true, name: true } } }
+        });
+        if (!contact) return res.status(404).json({ error: 'Contact not found' });
+        if (contact.status === 'Unsubscribed') {
+          return res.status(400).json({ error: `${contact.name} is Unsubscribed from emails` });
+        }
+        if (!contact.email) {
+          return res.status(400).json({ error: `${contact.name} does not have an email address` });
+        }
+        targets.push({
+          email: contact.email,
+          name: contact.name,
+          company: contact.companyRef?.name || contact.company || '',
+          designation: contact.designation || '',
+          contactId: contact.id,
+          companyId: contact.companyId || null
+        });
+      } else if (Array.isArray(contactIds) && contactIds.length > 0) {
+        const contacts = await prisma.crmContact.findMany({
+          where: { id: { in: contactIds.map(String) } },
+          include: { companyRef: { select: { id: true, name: true } } }
+        });
+        contacts.forEach((c) => {
+          if (c.email && c.status !== 'Unsubscribed') {
+            targets.push({
+              email: c.email,
+              name: c.name,
+              company: c.companyRef?.name || c.company || '',
+              designation: c.designation || '',
+              contactId: c.id,
+              companyId: c.companyId || null
+            });
+          }
+        });
+      } else if (leadId) {
+        const lead = await prisma.crmLead.findUnique({
+          where: { id: String(leadId) },
+          include: { companyRef: { select: { id: true, name: true } } }
+        });
+        if (!lead) return res.status(404).json({ error: 'Lead not found' });
+        if (!lead.email) {
+          return res.status(400).json({ error: `${lead.name} does not have an email address` });
+        }
+        targets.push({
+          email: lead.email,
+          name: lead.name,
+          company: lead.companyRef?.name || lead.company || '',
+          designation: '',
+          leadId: lead.id,
+          companyId: lead.companyId || null
+        });
+      } else if (to) {
+        targets.push({ email: String(to).trim(), name: String(to).trim() });
+      }
+
+      if (targets.length === 0) {
+        return res.status(400).json({ error: 'No eligible subscribed recipients with email addresses found' });
+      }
+
+      const sentResults = [];
+      const failedResults = [];
+
+      for (const recipient of targets) {
+        const personalizedSubject = applyMergeTags(resolvedSubject, recipient);
+        const personalizedBody = applyMergeTags(resolvedMessage, recipient);
+        try {
+          await sendCrmEmail({
+            to: recipient.email,
+            subject: personalizedSubject,
+            ...(isLikelyHtml(personalizedBody) ? { bodyHtml: personalizedBody } : { bodyText: personalizedBody }),
+            fromName: settings?.smtpFromName || settings?.companyName || getUserName(req.crmUser),
+            fromEmail: settings?.smtpFromEmail || req.crmUser.email,
+            replyTo: req.crmUser.email,
+            companyName: settings?.companyName || 'Spagylo CRM',
+            brandColor: settings?.brandColor || '#2563eb'
+          });
+
+          await prisma.crmActivity.create({
+            data: {
+              type: 'Email',
+              subject: personalizedSubject,
+              description: `Sent to ${recipient.email}:\n${personalizedBody}`,
+              contactId: recipient.contactId || null,
+              leadId: recipient.leadId || null,
+              companyId: recipient.companyId || null,
+              ownerId: req.crmUser.id,
+              createdBy: getUserName(req.crmUser),
+              completed: true,
+              completedAt: new Date()
+            }
+          });
+          sentResults.push(recipient.email);
+        } catch (sendErr) {
+          console.error(`Failed CRM email to ${recipient.email}:`, sendErr.message);
+          failedResults.push({ email: recipient.email, error: sendErr.message });
+        }
+      }
+
+      if (sentResults.length === 0) {
+        return res.status(500).json({
+          error: failedResults[0]?.error || 'Failed to send email via AWS SES'
+        });
+      }
+
+      res.json({
+        success: true,
+        sentCount: sentResults.length,
+        sentTo: sentResults,
+        failed: failedResults
+      });
+    } catch (err) {
+      console.error('POST /api/crm/send-email error:', err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName });
 
   return router;
 }

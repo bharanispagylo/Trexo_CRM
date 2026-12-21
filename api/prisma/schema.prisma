@@ -368,6 +368,12 @@ model CrmLead {
   phone              String?
   source             String?       @default("Website")
   stage              String?       @default("New")
+  profileTier        String?       @default("Standard") @map("profile_tier")
+  requirement        String?
+  isOpportunity      Boolean?      @default(false) @map("is_opportunity")
+  estimatedValue     Float?        @default(0) @map("estimated_value")
+  currency           String?       @default("INR")
+  opportunityNotes   String?       @map("opportunity_notes")
   assignedToId       String?       @map("assigned_to_id")
   notes              String?
   customFields       Json?         @map("custom_fields")
@@ -388,23 +394,24 @@ model CrmLead {
 }
 
 model CrmContact {
-  id           String        @id @default(uuid())
+  id           String                @id @default(uuid())
   name         String
   email        String?
   phone        String?
   designation  String?
   company      String?
-  companyId    String?       @map("company_id")
+  companyId    String?               @map("company_id")
   tags         String?
-  status       String?       @default("Subscribed")
+  status       String?               @default("Subscribed")
   notes        String?
-  customFields Json?         @map("custom_fields")
-  sourceLeadId String?       @map("source_lead_id")
-  createdById  String?       @map("created_by_id")
-  createdAt    DateTime?     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime?     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  companyRef   CrmCompany?   @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  customFields Json?                 @map("custom_fields")
+  sourceLeadId String?               @map("source_lead_id")
+  createdById  String?               @map("created_by_id")
+  createdAt    DateTime?             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime?             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  companyRef   CrmCompany?           @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   activities   CrmActivity[]
+  listMembers  CrmEmailListMember[]
 
   @@index([email], map: "idx_crm_contacts_email")
   @@index([companyId], map: "idx_crm_contacts_company_id")
@@ -473,4 +480,108 @@ model CrmSetting {
   updatedAt     DateTime? @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("crm_settings")
+}
+
+model CrmEmailList {
+  id          String               @id @default(uuid())
+  name        String
+  description String?
+  createdAt   DateTime?            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime?            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  members     CrmEmailListMember[]
+  campaigns   CrmCampaign[]
+
+  @@map("crm_email_lists")
+}
+
+model CrmEmailListMember {
+  id        String       @id @default(uuid())
+  listId    String       @map("list_id")
+  contactId String       @map("contact_id")
+  status    String?      @default("Subscribed")
+  addedAt   DateTime?    @default(now()) @map("added_at") @db.Timestamptz(6)
+  listRef   CrmEmailList @relation(fields: [listId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  contactRef CrmContact  @relation(fields: [contactId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([listId, contactId], map: "uq_crm_email_list_member")
+  @@index([listId], map: "idx_crm_email_list_members_list_id")
+  @@index([contactId], map: "idx_crm_email_list_members_contact_id")
+  @@map("crm_email_list_members")
+}
+
+model CrmSegment {
+  id                 String        @id @default(uuid())
+  name               String
+  description        String?
+  targetEntity       String?       @default("Both") @map("target_entity")
+  profileTier        String?       @default("All") @map("profile_tier")
+  requirementKeyword String?       @map("requirement_keyword")
+  stageFilter        String?       @default("All") @map("stage_filter")
+  sourceFilter       String?       @default("All") @map("source_filter")
+  tagFilter          String?       @default("All") @map("tag_filter")
+  createdAt          DateTime?     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime?     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  campaigns          CrmCampaign[]
+
+  @@map("crm_segments")
+}
+
+model CrmEmailTemplate {
+  id         String        @id @default(uuid())
+  name       String
+  category   String?       @default("General")
+  subject    String
+  htmlBody   String        @map("html_body")
+  textBody   String?       @map("text_body")
+  blocksJson Json?         @map("blocks_json")
+  createdAt  DateTime?     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime?     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  campaigns  CrmCampaign[]
+
+  @@map("crm_email_templates")
+}
+
+model CrmCampaign {
+  id              String             @id @default(uuid())
+  name            String
+  subject         String
+  targetType      String             @default("all_contacts") @map("target_type")
+  templateId      String?            @map("template_id")
+  listId          String?            @map("list_id")
+  segmentId       String?            @map("segment_id")
+  status          String?            @default("Draft")
+  scheduledAt     DateTime?          @map("scheduled_at") @db.Timestamptz(6)
+  sentAt          DateTime?          @map("sent_at") @db.Timestamptz(6)
+  totalRecipients Int?               @default(0) @map("total_recipients")
+  sentCount       Int?               @default(0) @map("sent_count")
+  failedCount     Int?               @default(0) @map("failed_count")
+  openedCount     Int?               @default(0) @map("opened_count")
+  clickedCount    Int?               @default(0) @map("clicked_count")
+  createdById     String?            @map("created_by_id")
+  createdAt       DateTime?          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime?          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  templateRef     CrmEmailTemplate?  @relation(fields: [templateId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  listRef         CrmEmailList?      @relation(fields: [listId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  segmentRef      CrmSegment?        @relation(fields: [segmentId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  events          CrmCampaignEvent[]
+
+  @@index([status], map: "idx_crm_campaigns_status")
+  @@map("crm_campaigns")
+}
+
+model CrmCampaignEvent {
+  id             String      @id @default(uuid())
+  campaignId     String      @map("campaign_id")
+  contactId      String?     @map("contact_id")
+  leadId         String?     @map("lead_id")
+  recipientEmail String      @map("recipient_email")
+  recipientName  String?     @map("recipient_name")
+  eventType      String      @map("event_type")
+  details        String?
+  createdAt      DateTime?   @default(now()) @map("created_at") @db.Timestamptz(6)
+  campaignRef    CrmCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([campaignId], map: "idx_crm_campaign_events_campaign_id")
+  @@index([eventType], map: "idx_crm_campaign_events_event_type")
+  @@map("crm_campaign_events")
 }
