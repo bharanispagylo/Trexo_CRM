@@ -858,6 +858,11 @@ function createCrmRouter(prisma) {
 
   router.delete('/contacts/:id', async (req, res) => {
     try {
+      await prisma.crmEmailListMember.deleteMany({ where: { contactId: req.params.id } }).catch(() => {});
+      await prisma.crmLead.updateMany({
+        where: { convertedContactId: req.params.id },
+        data: { convertedContactId: null }
+      }).catch(() => {});
       await prisma.crmContact.delete({ where: { id: req.params.id } });
       res.json({ success: true });
     } catch (err) {

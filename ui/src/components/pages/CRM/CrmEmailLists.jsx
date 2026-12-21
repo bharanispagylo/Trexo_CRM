@@ -358,10 +358,11 @@ export default function CrmEmailLists({ isActive = true }) {
                           <button
                             type="button"
                             className="crm-btn-danger-ghost"
-                            title="Remove from list"
+                            style={{ fontSize: '11.5px', padding: '0.24rem 0.55rem' }}
+                            title="Remove contact from list"
                             onClick={() => handleRemoveMember(m)}
                           >
-                            ✕
+                            Remove
                           </button>
                         </div>
                       </td>

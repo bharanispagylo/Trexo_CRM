@@ -43,15 +43,17 @@ export function AlertProvider({ children }) {
   const [queue, setQueue] = useState([]);
   const [toasts, setToasts] = useState([]);
 
-  const showAlert = useCallback(({ title, message, type = 'info', onConfirm, confirmText = 'OK', showCancel = false, cancelText = 'Cancel' }) => {
-    const id = Date.now();
-    setQueue(prev => [...prev, { id, title, message, type, onConfirm, confirmText, showCancel, cancelText }]);
+  const showAlert = useCallback(({ title, message, type = 'info', onConfirm, onCancel, confirmText = 'OK', showCancel = false, cancelText = 'Cancel' }) => {
+    const id = Date.now() + Math.random();
+    setQueue(prev => [...prev, { id, title, message, type, onConfirm, onCancel, confirmText, showCancel, cancelText }]);
   }, []);
 
   const closeTop = useCallback((id, confirmed = false) => {
     const item = queue.find(i => i.id === id);
     if (confirmed && item?.onConfirm) {
       item.onConfirm();
+    } else if (!confirmed && item?.onCancel) {
+      item.onCancel();
     }
     setQueue(prev => prev.filter(i => i.id !== id));
   }, [queue]);
@@ -86,7 +88,22 @@ export function AlertProvider({ children }) {
   }, [toast]);
 
   const confirm = useCallback((message, onConfirm, title = 'Confirm Action') => {
-    showAlert({ title, message, type: 'warning', onConfirm, confirmText: 'Confirm', showCancel: true });
+    if (typeof onConfirm === 'function') {
+      showAlert({ title, message, type: 'warning', onConfirm, confirmText: 'Confirm', showCancel: true });
+      return undefined;
+    }
+    const resolvedTitle = typeof onConfirm === 'string' ? onConfirm : title;
+    return new Promise((resolve) => {
+      showAlert({
+        title: resolvedTitle,
+        message,
+        type: 'warning',
+        confirmText: 'Confirm',
+        showCancel: true,
+        onConfirm: () => resolve(true),
+        onCancel: () => resolve(false)
+      });
+    });
   }, [showAlert]);
 
   const current = queue[0] || null;
