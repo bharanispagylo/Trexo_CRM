@@ -457,11 +457,17 @@ export default function CrmCardScannerModal({
               type="button"
               className={scanMode === 'upload' ? 'crm-btn-primary' : 'crm-btn-secondary'}
               style={{ fontSize: '12.5px', padding: '0.42rem 0.9rem' }}
+              disabled={scanning}
               onClick={() => {
                 stopCamera();
                 setCameraSide(null);
-                setScanMode('upload');
                 setCameraError('');
+                if (scanMode !== 'upload') {
+                  setScanMode('upload');
+                }
+                if (fileInputRef.current) {
+                  fileInputRef.current.click();
+                }
               }}
             >
               Upload Photo
@@ -482,25 +488,52 @@ export default function CrmCardScannerModal({
         </div>
 
         <input
+          id="crm-card-upload-input"
           ref={fileInputRef}
           type="file"
           accept="image/*"
           multiple
-          style={{ display: 'none' }}
+          style={{
+            position: 'absolute',
+            width: '1px',
+            height: '1px',
+            padding: 0,
+            margin: '-1px',
+            overflow: 'hidden',
+            clip: 'rect(0, 0, 0, 0)',
+            whiteSpace: 'nowrap',
+            border: 0
+          }}
           onChange={(e) => {
-            handleBatchFilesSelected(e.target.files);
+            const picked = Array.from(e.target.files || []);
             e.target.value = '';
+            if (picked.length > 0) {
+              handleBatchFilesSelected(picked);
+            }
           }}
         />
         <input
+          id="crm-card-back-upload-input"
           ref={backFileInputRef}
           type="file"
           accept="image/*"
-          capture="environment"
-          style={{ display: 'none' }}
+          style={{
+            position: 'absolute',
+            width: '1px',
+            height: '1px',
+            padding: 0,
+            margin: '-1px',
+            overflow: 'hidden',
+            clip: 'rect(0, 0, 0, 0)',
+            whiteSpace: 'nowrap',
+            border: 0
+          }}
           onChange={(e) => {
-            handleBackSelected(e.target.files?.[0]);
+            const picked = e.target.files?.[0];
             e.target.value = '';
+            if (picked) {
+              handleBackSelected(picked);
+            }
           }}
         />
 
@@ -658,7 +691,11 @@ export default function CrmCardScannerModal({
                 )}
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem' }}>
+              <label
+                htmlFor="crm-card-upload-input"
+                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', width: '100%' }}
+                onClick={(e) => e.stopPropagation()}
+              >
                 <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#2563eb" strokeWidth="1.8">
                   <rect x="3" y="5" width="18" height="14" rx="2" />
                   <circle cx="8.5" cy="10.5" r="1.5" />
@@ -666,7 +703,7 @@ export default function CrmCardScannerModal({
                 </svg>
                 <strong style={{ fontSize: '13px', color: '#0f172a' }}>Click to upload or drop visiting card image(s)</strong>
                 <span style={{ fontSize: '11.5px', color: '#64748b' }}>Supports 1 photo (including multiple cards in 1 shot), Front + Back, or batch photo selection</span>
-              </div>
+              </label>
             )}
           </div>
         )}
