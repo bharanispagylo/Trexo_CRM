@@ -66,11 +66,6 @@ export default function CrmScannedContacts({ isActive = true }) {
     });
   }, [items, searchQuery]);
 
-  const maxExtraAddresses = useMemo(
-    () => Math.max(0, ...filteredItems.map((it) => (Array.isArray(it.additionalAddresses) ? it.additionalAddresses.length : 0))),
-    [filteredItems]
-  );
-
   const openEditModal = (item) => {
     setEditingItem(item);
     setEditForm({
@@ -151,10 +146,6 @@ export default function CrmScannedContacts({ isActive = true }) {
                 <th>Company & Role</th>
                 <th>Emails</th>
                 <th>Phone Numbers</th>
-                <th>Address</th>
-                {Array.from({ length: maxExtraAddresses }, (_, idx) => (
-                  <th key={`extra-addr-h-${idx}`}>Address {idx + 2}</th>
-                ))}
                 <th>Scanned From</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -162,13 +153,13 @@ export default function CrmScannedContacts({ isActive = true }) {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7 + maxExtraAddresses} style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
+                  <td colSpan="6" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
                     Loading scanned contacts...
                   </td>
                 </tr>
               ) : filteredItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7 + maxExtraAddresses} style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
+                  <td colSpan="6" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
                     No scanned visiting cards yet. Click "+ Scan Visiting Card" (or scan from Leads / Contacts) to capture one.
                   </td>
                 </tr>
@@ -201,14 +192,6 @@ export default function CrmScannedContacts({ isActive = true }) {
                         <div style={{ fontSize: '11px', color: '#64748b' }}>{item.alternatePhone}</div>
                       )}
                     </td>
-                    <td style={{ maxWidth: '220px', fontSize: '12px', color: '#334155' }}>
-                      {item.address || '—'}
-                    </td>
-                    {Array.from({ length: maxExtraAddresses }, (_, idx) => (
-                      <td key={`extra-addr-c-${item.id}-${idx}`} style={{ maxWidth: '220px', fontSize: '12px', color: '#334155' }}>
-                        {item.additionalAddresses?.[idx] || '—'}
-                      </td>
-                    ))}
                     <td>
                       <span className="crm-pill-badge slate">{item.scannedFrom || 'Scanned Contacts'}</span>
                     </td>
