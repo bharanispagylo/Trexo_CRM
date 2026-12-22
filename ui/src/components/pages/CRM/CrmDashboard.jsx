@@ -59,9 +59,6 @@ export default function CrmDashboard({ isActive = true, onNavigate }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">CRM Overview</h2>
-          <p className="crm-page-subheading">
-            Track leads, central contacts, companies, and sales follow-ups.
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <button type="button" className="crm-btn-secondary" onClick={() => onNavigate('crm-activities')}>

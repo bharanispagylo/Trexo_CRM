@@ -19,9 +19,6 @@ export function CrmUsersRolesView({ onSwitchWorkspaceTab }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">CRM Users & Roles</h2>
-          <p className="crm-page-subheading">
-            Only Administrators can access the CRM workspace. Manage user accounts and roles in Administration.
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <button type="button" className="crm-btn-secondary" onClick={() => onSwitchWorkspaceTab('users')}>
@@ -141,7 +138,6 @@ export function CrmCustomFieldsView() {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">Custom Fields</h2>
-          <p className="crm-page-subheading">Define extra fields displayed automatically in Leads, Contacts, and Companies forms.</p>
         </div>
       </div>
 
@@ -338,7 +334,6 @@ export function CrmSettingsView() {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">CRM Settings & Administration</h2>
-          <p className="crm-page-subheading">Configure lead stages, sources, contact tags, email provider, and company branding.</p>
         </div>
       </div>
 

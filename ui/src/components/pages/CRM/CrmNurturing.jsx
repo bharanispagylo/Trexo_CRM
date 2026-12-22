@@ -294,9 +294,6 @@ export default function CrmNurturing({ isActive = true, onNavigate }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">Follow-Up Sequences</h2>
-          <p className="crm-page-subheading">
-            Automate multi-step email outreach, follow-up calls, and stage progression for every possible lead.
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <button type="button" className="crm-btn-secondary" onClick={() => onNavigate('crm-leads')}>

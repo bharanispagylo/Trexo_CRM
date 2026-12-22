@@ -148,9 +148,6 @@ export default function CrmCampaigns({ isActive = true, onNavigate }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">Email Campaigns</h2>
-          <p className="crm-page-subheading">
-            Send personalised campaigns across any Segment, Email List, or All Subscribed Contacts ({contactsCount} active).
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <button type="button" className="crm-btn-secondary" onClick={() => onNavigate('crm-campaign-reports')}>

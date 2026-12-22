@@ -112,9 +112,6 @@ export default function CrmScannedContacts({ isActive = true }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">Scanned Contacts</h2>
-          <p className="crm-page-subheading">
-            Visiting cards scanned from anywhere are stored here with primary and additional contact details. Import them into <strong>Leads</strong> or <strong>Contacts</strong> directly from those sections.
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <div className="crm-search-box">

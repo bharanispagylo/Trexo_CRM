@@ -172,9 +172,6 @@ export default function CrmEmailLists({ isActive = true }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">Email Lists / Audiences</h2>
-          <p className="crm-page-subheading">
-            Group contacts from the central Contacts directory into targeted mailing lists without duplicating records.
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <button type="button" className="crm-btn-secondary" onClick={() => setShowImportModal(true)}>

@@ -98,9 +98,6 @@ export default function CrmSegments({ isActive = true, onNavigate }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">Audience Segments</h2>
-          <p className="crm-page-subheading">
-            Divide leads and contacts into dynamic segments by Profile Tier (e.g. High Profile), Requirement, Stage, or Source for targeted campaigns.
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <button type="button" className="crm-btn-secondary" onClick={() => onNavigate('crm-campaigns')}>

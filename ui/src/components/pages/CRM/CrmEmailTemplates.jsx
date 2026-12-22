@@ -144,9 +144,6 @@ export default function CrmEmailTemplates({ isActive = true }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">Email Templates</h2>
-          <p className="crm-page-subheading">
-            Dedicated <strong>Campaign Templates</strong> & reusable personalisation templates (<code>{'{{name}}'}</code>, <code>{'{{company}}'}</code>).
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <button

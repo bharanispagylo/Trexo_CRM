@@ -47,9 +47,6 @@ export default function CrmCampaignReports({ isActive = true, onNavigate }) {
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">Campaign Analytics & Reports</h2>
-          <p className="crm-page-subheading">
-            Real-time delivery rates, opens, failures, and recipient activity logs across every CRM email campaign.
-          </p>
         </div>
         <div className="crm-toolbar-right">
           <button type="button" className="crm-btn-primary" onClick={() => onNavigate('crm-campaigns')}>

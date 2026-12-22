@@ -234,7 +234,6 @@ export default function HrWorkspace({ activeSection = 'hr-home', user, isActive 
         <div className="crm-page-toolbar">
           <div>
             <h2 className="crm-page-heading">Daily Attendance</h2>
-            <p className="crm-page-subheading">Track daily check-ins and team availability.</p>
           </div>
           <div className="crm-toolbar-right">
             {!clockState.checkedIn ? (
@@ -318,7 +317,6 @@ export default function HrWorkspace({ activeSection = 'hr-home', user, isActive 
         <div className="crm-page-toolbar">
           <div>
             <h2 className="crm-page-heading">Leave Requests</h2>
-            <p className="crm-page-subheading">Apply for time off and review leave approvals.</p>
           </div>
           <div className="crm-toolbar-right">
             <button type="button" className="crm-btn-primary" onClick={() => setShowLeaveModal(true)}>
@@ -437,7 +435,6 @@ export default function HrWorkspace({ activeSection = 'hr-home', user, isActive 
         <div className="crm-page-toolbar">
           <div>
             <h2 className="crm-page-heading">Company Holidays</h2>
-            <p className="crm-page-subheading">Scheduled public and company holidays.</p>
           </div>
         </div>
         <div className="crm-card">
@@ -472,7 +469,6 @@ export default function HrWorkspace({ activeSection = 'hr-home', user, isActive 
       <div className="crm-page-toolbar">
         <div>
           <h2 className="crm-page-heading">HR Overview</h2>
-          <p className="crm-page-subheading">People directory, attendance tracking, leave requests, and holiday calendar.</p>
         </div>
         <div className="crm-toolbar-right">
           {!clockState.checkedIn ? (
