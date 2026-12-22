@@ -234,33 +234,31 @@ export default function CrmEmailLists({ isActive = true }) {
                         </div>
                         <span className="crm-pill-badge">{subCount} subscribed</span>
                       </div>
-                      {!list.isScannedList && list.description && (
+                      {list.description && (
                         <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '0.25rem' }}>{list.description}</div>
                       )}
-                      {!list.isScannedList && (
-                        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }} onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            className="crm-link-btn"
-                            style={{ fontSize: '11.5px' }}
-                            onClick={() => {
-                              setEditingList(list);
-                              setListForm({ name: list.name, description: list.description || '' });
-                              setShowListModal(true);
-                            }}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="crm-link-btn"
-                            style={{ fontSize: '11.5px', color: '#dc2626' }}
-                            onClick={() => handleDeleteList(list)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
+                      <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }} onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="crm-link-btn"
+                          style={{ fontSize: '11.5px' }}
+                          onClick={() => {
+                            setEditingList(list);
+                            setListForm({ name: list.name, description: list.description || '' });
+                            setShowListModal(true);
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="crm-link-btn"
+                          style={{ fontSize: '11.5px', color: '#dc2626' }}
+                          onClick={() => handleDeleteList(list)}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

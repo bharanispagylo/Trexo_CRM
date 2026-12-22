@@ -1,30 +1,40 @@
 const SCANNED_LIST_NAME = 'Scanned List';
 
 const isScannedEmailList = (list) =>
+  Boolean(list?.isScannedList || list?.is_scanned_list) ||
   String(list?.name || '')
     .trim()
     .toLowerCase() === SCANNED_LIST_NAME.toLowerCase();
 
 async function ensureScannedEmailList(prisma) {
-  const existing = await prisma.crmEmailList.findFirst({
-    where: { name: { equals: SCANNED_LIST_NAME, mode: 'insensitive' } }
-  });
+  const flaggedRows = await prisma.$queryRawUnsafe(`
+    SELECT "id", "name", "description"
+    FROM "crm_email_lists"
+    WHERE COALESCE("is_scanned_list", FALSE) = TRUE
+       OR LOWER(TRIM("name")) = 'scanned list'
+    ORDER BY "created_at" ASC
+    LIMIT 1
+  `);
+  const existing = Array.isArray(flaggedRows) && flaggedRows[0] ? flaggedRows[0] : null;
   if (existing) {
-    if (existing.description === 'Default email list automatically populated when visiting cards are scanned') {
-      return prisma.crmEmailList.update({
-        where: { id: existing.id },
-        data: { description: null }
-      });
-    }
+    await prisma.$executeRawUnsafe(
+      'UPDATE "crm_email_lists" SET "is_scanned_list" = TRUE WHERE "id" = $1',
+      existing.id
+    );
     return existing;
   }
 
-  return prisma.crmEmailList.create({
+  const created = await prisma.crmEmailList.create({
     data: {
       name: SCANNED_LIST_NAME,
       description: null
     }
   });
+  await prisma.$executeRawUnsafe(
+    'UPDATE "crm_email_lists" SET "is_scanned_list" = TRUE WHERE "id" = $1',
+    created.id
+  );
+  return created;
 }
 
 async function fetchScannedListSubscribers(prisma, { listId = null, subscribedOnly = false } = {}) {
@@ -67,9 +77,20 @@ async function fetchScannedListSubscribers(prisma, { listId = null, subscribedOn
   }));
 }
 
+async function getScannedFlaggedListIds(prisma) {
+  const rows = await prisma.$queryRawUnsafe(`
+    SELECT "id"
+    FROM "crm_email_lists"
+    WHERE COALESCE("is_scanned_list", FALSE) = TRUE
+       OR LOWER(TRIM("name")) = 'scanned list'
+  `);
+  return new Set((Array.isArray(rows) ? rows : []).map((r) => r.id));
+}
+
 module.exports = {
   SCANNED_LIST_NAME,
   isScannedEmailList,
   ensureScannedEmailList,
-  fetchScannedListSubscribers
+  fetchScannedListSubscribers,
+  getScannedFlaggedListIds
 };

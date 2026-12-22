@@ -265,7 +265,8 @@ const {
   SCANNED_LIST_NAME,
   isScannedEmailList,
   ensureScannedEmailList,
-  fetchScannedListSubscribers
+  fetchScannedListSubscribers,
+  getScannedFlaggedListIds
 } = require('./crmScannedListHelper');
 
 function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName, onContactSynced }) {
@@ -323,8 +324,8 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
 
       let addedToList = 0;
       if (listId && savedContactIds.length > 0) {
-        const targetList = await prisma.crmEmailList.findUnique({ where: { id: String(listId) } }).catch(() => null);
-        if (targetList && !isScannedEmailList(targetList)) {
+        const scannedIds = await getScannedFlaggedListIds(prisma);
+        if (!scannedIds.has(String(listId))) {
           for (const cid of savedContactIds) {
             try {
               await prisma.crmEmailListMember.upsert({
@@ -356,23 +357,25 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
   // ── Email Lists / Audiences ───────────────────────────────────────────────
   router.get('/lists', async (req, res) => {
     try {
-      await ensureScannedEmailList(prisma);
-      const lists = await prisma.crmEmailList.findMany({
-        orderBy: { createdAt: 'desc' },
-        include: {
-          members: {
-            include: {
-              contactRef: {
-                include: { companyRef: { select: { id: true, name: true } } }
-              }
-            },
-            orderBy: { addedAt: 'desc' }
+      const [lists, scannedIds] = await Promise.all([
+        prisma.crmEmailList.findMany({
+          orderBy: { createdAt: 'desc' },
+          include: {
+            members: {
+              include: {
+                contactRef: {
+                  include: { companyRef: { select: { id: true, name: true } } }
+                }
+              },
+              orderBy: { addedAt: 'desc' }
+            }
           }
-        }
-      });
+        }),
+        getScannedFlaggedListIds(prisma)
+      ]);
       const enriched = await Promise.all(
         lists.map(async (list) => {
-          if (isScannedEmailList(list)) {
+          if (scannedIds.has(list.id) || isScannedEmailList(list)) {
             const scannedMembers = await fetchScannedListSubscribers(prisma, { listId: list.id });
             return { ...list, isScannedList: true, members: scannedMembers };
           }
@@ -426,7 +429,7 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
       const updated = await prisma.crmEmailList.update({
         where: { id: req.params.id },
         data: {
-          ...(!isScannedEmailList(existing) && name !== undefined ? { name: String(name).trim() } : {}),
+          ...(name !== undefined ? { name: String(name).trim() } : {}),
           ...(description !== undefined ? { description: description ? String(description).trim() : null } : {})
         },
         include: { members: { include: { contactRef: true } } }
@@ -440,9 +443,9 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
 
   router.delete('/lists/:id', async (req, res) => {
     try {
-      const existing = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
-      if (existing && isScannedEmailList(existing)) {
-        return res.status(400).json({ error: `The default "${SCANNED_LIST_NAME}" email list cannot be deleted.` });
+      const scannedIds = await getScannedFlaggedListIds(prisma);
+      if (scannedIds.has(req.params.id)) {
+        await prisma.$executeRawUnsafe('UPDATE "crm_scanned_contacts" SET "in_scanned_list" = FALSE');
       }
       await prisma.crmEmailList.delete({ where: { id: req.params.id } });
       res.json({ success: true });
@@ -456,8 +459,9 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
     try {
       const targetList = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
       if (!targetList) return res.status(404).json({ error: 'Email list not found' });
-      if (isScannedEmailList(targetList)) {
-        return res.status(400).json({ error: `"${SCANNED_LIST_NAME}" only holds scanned visiting cards.` });
+      const scannedIds = await getScannedFlaggedListIds(prisma);
+      if (scannedIds.has(targetList.id) || isScannedEmailList(targetList)) {
+        return res.status(400).json({ error: `"${targetList.name}" only holds scanned visiting cards.` });
       }
       const { contactId, contactIds } = req.body || {};
       const ids = Array.isArray(contactIds)
@@ -490,8 +494,8 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
     try {
       const { status } = req.body || {};
       const nextStatus = status === 'Unsubscribed' ? 'Unsubscribed' : 'Subscribed';
-      const targetList = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
-      if (targetList && isScannedEmailList(targetList)) {
+      const scannedIds = await getScannedFlaggedListIds(prisma);
+      if (scannedIds.has(req.params.id)) {
         await prisma.$executeRawUnsafe(
           'UPDATE "crm_scanned_contacts" SET "list_status" = $1 WHERE "id" = $2',
           nextStatus,
@@ -512,8 +516,8 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
 
   router.delete('/lists/:id/members/:contactId', async (req, res) => {
     try {
-      const targetList = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
-      if (targetList && isScannedEmailList(targetList)) {
+      const scannedIds = await getScannedFlaggedListIds(prisma);
+      if (scannedIds.has(req.params.id)) {
         await prisma.$executeRawUnsafe(
           'UPDATE "crm_scanned_contacts" SET "in_scanned_list" = FALSE WHERE "id" = $1',
           req.params.contactId
@@ -926,8 +930,11 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
           })
         );
       } else if (campaign.targetType === 'list' && campaign.listId) {
-        const targetList = await prisma.crmEmailList.findUnique({ where: { id: campaign.listId } });
-        if (targetList && isScannedEmailList(targetList)) {
+        const [targetList, scannedIds] = await Promise.all([
+          prisma.crmEmailList.findUnique({ where: { id: campaign.listId } }),
+          getScannedFlaggedListIds(prisma)
+        ]);
+        if (targetList && (scannedIds.has(targetList.id) || isScannedEmailList(targetList))) {
           const scannedMembers = await fetchScannedListSubscribers(prisma, {
             listId: targetList.id,
             subscribedOnly: true
