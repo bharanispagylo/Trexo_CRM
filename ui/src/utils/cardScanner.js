@@ -576,6 +576,17 @@ async function scanWithTesseractFallback(img, onProgress) {
   }
 }
 
+export function formatOcrRawText(rawText = '') {
+  const text = String(rawText || '').trim();
+  if (!text) return '';
+  if (text.includes('\n')) return text;
+  return text
+    .replace(/\s+(?=((?:---)|(?:Mobile|Mob|Phone|Tel|Office|WhatsApp|Email|E-mail|Web|Website|Address|Regd|Corp)\s*:))/gi, '\n')
+    .replace(/\s+(?=[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, '\n')
+    .replace(/\s+(?=(?:https?:\/\/|www\.)\S+)/gi, '\n')
+    .trim();
+}
+
 export async function scanVisitingCardImage(file, onProgress, backFile = null) {
   if (!file) throw new Error('Please choose a visiting card image');
   const frontImg = await loadFileAsImage(file);

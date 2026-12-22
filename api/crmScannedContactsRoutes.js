@@ -71,7 +71,7 @@ Rules:
    - website: Company or personal website URL (empty string if none).
    - address: Primary / Head office full address joined neatly with commas; empty string if none.
    - additionalAddresses: Array of any extra distinct branch / corporate / factory / regional addresses if more than one address appears on the card (front or back); otherwise [].
-   - rawText: Clean transcription of all visible text on the visiting card.`;
+   - rawText: Line-by-line transcription of ALL visible text on the visiting card, using newline characters (\n) between each line/detail (and "--- Front ---" / "--- Back ---" headings if two images are provided). Do NOT flatten everything onto one line.`;
 
 function parseExtraAddresses(raw) {
   if (Array.isArray(raw)) {

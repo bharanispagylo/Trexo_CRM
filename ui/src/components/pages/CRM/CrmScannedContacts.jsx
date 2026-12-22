@@ -3,6 +3,7 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCardScannerModal from './CrmCardScannerModal';
+import { formatOcrRawText } from '../../../utils/cardScanner';
 import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
@@ -367,7 +368,7 @@ export default function CrmScannedContacts({ isActive = true }) {
                   <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748b', marginBottom: '0.25rem' }}>
                     OCR Raw Text
                   </div>
-                  <pre className="crm-ocr-raw-box">{editingItem.rawText}</pre>
+                  <pre className="crm-ocr-raw-box">{formatOcrRawText(editingItem.rawText)}</pre>
                 </div>
               )}
               <div className="crm-modal-actions">

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
-import { scanVisitingCardImage } from '../../../utils/cardScanner';
+import { scanVisitingCardImage, formatOcrRawText } from '../../../utils/cardScanner';
 import { useAlert } from '../../../context/AlertContext';
 import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
@@ -745,7 +745,7 @@ export default function CrmCardScannerModal({
                 >
                   {showRawText ? 'Hide OCR Raw Text' : 'Show OCR Raw Text'}
                 </button>
-                {showRawText && <pre className="crm-ocr-raw-box">{extracted.rawText}</pre>}
+                {showRawText && <pre className="crm-ocr-raw-box">{formatOcrRawText(extracted.rawText)}</pre>}
               </div>
             )}
 
