@@ -3,6 +3,15 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { getModalBackdropProps } from './crmModalUtils';
+import CrmEmailFormatToggle from './CrmEmailFormatToggle';
+import {
+  isHtmlContent,
+  isRichHtmlTemplate,
+  plainTextToHtml,
+  stripHtmlToText,
+  applyTemplatePreviewTags,
+  SAMPLE_HTML_TEMPLATE
+} from './crmEmailUtils';
 import './CrmModule.css';
 
 const EMPTY_TEMPLATE = {
@@ -15,11 +24,7 @@ const EMPTY_TEMPLATE = {
     '<p>Hi <strong>{{name}}</strong>,</p><p>Hope you are doing well.</p><p>Only your name and {{company}} details change automatically when sent—keeping your campaign content consistent across leads and contacts.</p><p>Best regards,<br/>Spagylo Team</p>'
 };
 
-const renderPreview = (str, ctx) =>
-  String(str || '')
-    .replace(/\{\{\s*name\s*\}\}/gi, ctx.name)
-    .replace(/\{\{\s*company\s*\}\}/gi, ctx.company)
-    .replace(/\{\{\s*designation\s*\}\}/gi, ctx.designation);
+const renderPreview = (str, ctx) => applyTemplatePreviewTags(str, ctx);
 
 const TEMPLATE_SECTIONS = [
   { id: 'All', label: 'All Templates' },
@@ -35,6 +40,7 @@ export default function CrmEmailTemplates({ isActive = true }) {
   const [showModal, setShowModal] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [form, setForm] = useState(EMPTY_TEMPLATE);
+  const [editorMode, setEditorMode] = useState('text');
   const [saving, setSaving] = useState(false);
   const [sampleName, setSampleName] = useState('Rahul Verma');
   const [sampleCompany, setSampleCompany] = useState('Acme Solutions');
@@ -73,10 +79,29 @@ export default function CrmEmailTemplates({ isActive = true }) {
 
   const campaignCount = templates.filter((t) => (t.category || '') === 'Campaign').length;
 
-  const openCreateWithCategory = (defaultCat = 'Campaign') => {
+  const openCreateWithCategory = (defaultCat = 'Campaign', mode = 'text') => {
     setEditingTemplate(null);
     setForm({ ...EMPTY_TEMPLATE, category: defaultCat });
+    setEditorMode(mode);
     setShowModal(true);
+  };
+
+  const handleEditorModeChange = (nextMode) => {
+    if (nextMode === editorMode) return;
+    if (nextMode === 'html') {
+      setForm((f) => ({
+        ...f,
+        htmlBody: f.htmlBody?.trim() ? f.htmlBody : plainTextToHtml(f.textBody)
+      }));
+    } else {
+      setForm((f) => ({
+        ...f,
+        textBody: f.textBody?.trim() && !isHtmlContent(f.textBody)
+          ? f.textBody
+          : stripHtmlToText(f.htmlBody || f.textBody)
+      }));
+    }
+    setEditorMode(nextMode);
   };
 
   const handleSave = async (e) => {
@@ -84,11 +109,17 @@ export default function CrmEmailTemplates({ isActive = true }) {
     if (!form.name.trim() || !form.subject.trim()) return;
     setSaving(true);
     try {
+      const usingHtml = editorMode === 'html' || isHtmlContent(form.textBody);
+      const resolvedHtml = editorMode === 'html'
+        ? (form.htmlBody || '')
+        : plainTextToHtml(form.textBody);
+      const resolvedText = usingHtml
+        ? stripHtmlToText(resolvedHtml)
+        : (form.textBody || '');
       const payload = {
         ...form,
-        htmlBody: form.htmlBody?.trim()
-          ? form.htmlBody
-          : `<p>${String(form.textBody || '').replace(/\n/g, '<br/>')}</p>`
+        textBody: resolvedText,
+        htmlBody: resolvedHtml
       };
       if (editingTemplate) {
         const updated = await api.put(`/crm/templates/${editingTemplate.id}`, payload);
@@ -206,12 +237,24 @@ export default function CrmEmailTemplates({ isActive = true }) {
                   </td>
                 </tr>
               ) : (
-                filteredTemplates.map((tpl) => (
+                filteredTemplates.map((tpl) => {
+                  const isHtmlTpl = isRichHtmlTemplate(tpl);
+                  const previewLine = tpl.textBody?.trim()
+                    ? tpl.textBody
+                    : stripHtmlToText(tpl.htmlBody || '');
+                  return (
                   <tr key={tpl.id}>
                     <td>
-                      <strong style={{ color: '#0f172a' }}>{tpl.name}</strong>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <strong style={{ color: '#0f172a' }}>{tpl.name}</strong>
+                        {isHtmlTpl && (
+                          <span className="crm-pill-badge green" style={{ fontSize: '10px', padding: '0.1rem 0.4rem' }}>
+                            HTML
+                          </span>
+                        )}
+                      </div>
                       <div style={{ fontSize: '11.5px', color: '#64748b', maxWidth: '340px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {tpl.textBody || 'HTML template'}
+                        {previewLine || 'HTML template'}
                       </div>
                     </td>
                     <td>
@@ -246,6 +289,7 @@ export default function CrmEmailTemplates({ isActive = true }) {
                               textBody: tpl.textBody || '',
                               htmlBody: tpl.htmlBody || ''
                             });
+                            setEditorMode(isRichHtmlTemplate(tpl) ? 'html' : 'text');
                             setShowModal(true);
                           }}
                         >
@@ -262,7 +306,8 @@ export default function CrmEmailTemplates({ isActive = true }) {
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -311,34 +356,73 @@ export default function CrmEmailTemplates({ isActive = true }) {
                   />
                 </div>
                 <div className="crm-form-field full">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                    <label className="crm-field-label">Message Body (Plain Text / Merge Tags)</label>
-                    <div style={{ display: 'flex', gap: '0.35rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                      <label className="crm-field-label" style={{ margin: 0 }}>
+                        {editorMode === 'html' ? 'Message Body (HTML / Merge Tags)' : 'Message Body (Plain Text / Merge Tags)'}
+                      </label>
+                      <CrmEmailFormatToggle value={editorMode} onChange={handleEditorModeChange} />
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      {editorMode === 'html' && (
+                        <button
+                          type="button"
+                          className="crm-pill-badge slate"
+                          style={{ border: 'none', cursor: 'pointer' }}
+                          onClick={() => setForm((f) => ({ ...f, htmlBody: SAMPLE_HTML_TEMPLATE }))}
+                        >
+                          Load Sample HTML
+                        </button>
+                      )}
                       {['{{name}}', '{{company}}', '{{designation}}'].map((tok) => (
                         <button
                           key={tok}
                           type="button"
                           className="crm-pill-badge"
                           style={{ border: 'none', cursor: 'pointer' }}
-                          onClick={() => setForm((f) => ({ ...f, textBody: `${f.textBody} ${tok}` }))}
+                          onClick={() =>
+                            setForm((f) =>
+                              editorMode === 'html'
+                                ? { ...f, htmlBody: `${f.htmlBody || ''} ${tok}` }
+                                : { ...f, textBody: `${f.textBody || ''} ${tok}` }
+                            )
+                          }
                         >
                           + {tok}
                         </button>
                       ))}
                     </div>
                   </div>
-                  <textarea
-                    className="crm-textarea"
-                    style={{ minHeight: '140px' }}
-                    value={form.textBody}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        textBody: e.target.value,
-                        htmlBody: `<p>${e.target.value.replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`
-                      })
-                    }
-                  />
+                  {editorMode === 'html' ? (
+                    <textarea
+                      className="crm-textarea"
+                      style={{ minHeight: '180px', fontFamily: 'monospace', fontSize: '12px' }}
+                      placeholder="Paste or write full HTML (supports <!DOCTYPE html>, <style>, <table>, and {{name}} / {{company}} merge tags)..."
+                      value={form.htmlBody}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForm((f) => ({
+                          ...f,
+                          htmlBody: val,
+                          textBody: stripHtmlToText(val)
+                        }));
+                      }}
+                    />
+                  ) : (
+                    <textarea
+                      className="crm-textarea"
+                      style={{ minHeight: '140px' }}
+                      value={form.textBody}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForm((f) => ({
+                          ...f,
+                          textBody: val,
+                          htmlBody: plainTextToHtml(val)
+                        }));
+                      }}
+                    />
+                  )}
                 </div>
               </div>
 
@@ -362,12 +446,31 @@ export default function CrmEmailTemplates({ isActive = true }) {
                     />
                   </div>
                 </div>
-                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#1d4ed8', marginBottom: '0.3rem' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#1d4ed8', marginBottom: '0.45rem' }}>
                   Subject: {renderPreview(form.subject, { name: sampleName, company: sampleCompany, designation: 'Director' })}
                 </div>
-                <div style={{ fontSize: '12.5px', color: '#334155', whiteSpace: 'pre-wrap' }}>
-                  {renderPreview(form.textBody, { name: sampleName, company: sampleCompany, designation: 'Director' })}
-                </div>
+                {editorMode === 'html' || isHtmlContent(form.textBody) ? (
+                  <iframe
+                    title="Email HTML Preview"
+                    sandbox=""
+                    srcDoc={renderPreview(editorMode === 'html' ? form.htmlBody : form.textBody, {
+                      name: sampleName,
+                      company: sampleCompany,
+                      designation: 'Director'
+                    })}
+                    style={{
+                      width: '100%',
+                      height: '240px',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '6px',
+                      background: '#ffffff'
+                    }}
+                  />
+                ) : (
+                  <div style={{ fontSize: '12.5px', color: '#334155', whiteSpace: 'pre-wrap' }}>
+                    {renderPreview(form.textBody, { name: sampleName, company: sampleCompany, designation: 'Director' })}
+                  </div>
+                )}
               </div>
 
               <div className="crm-modal-actions">

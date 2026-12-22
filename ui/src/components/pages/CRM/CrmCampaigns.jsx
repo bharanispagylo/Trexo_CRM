@@ -3,6 +3,14 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { getModalBackdropProps } from './crmModalUtils';
+import CrmEmailFormatToggle from './CrmEmailFormatToggle';
+import {
+  isHtmlContent,
+  isRichHtmlTemplate,
+  plainTextToHtml,
+  stripHtmlToText,
+  applyTemplatePreviewTags
+} from './crmEmailUtils';
 import './CrmModule.css';
 
 const EMPTY_CAMPAIGN = {
@@ -12,7 +20,10 @@ const EMPTY_CAMPAIGN = {
   listId: '',
   templateId: '',
   subject: '',
-  textBody: ''
+  textBody: '',
+  htmlBody: '',
+  bodyFormat: 'text',
+  templateBodyEdited: false
 };
 
 export default function CrmCampaigns({ isActive = true, onNavigate }) {
@@ -60,12 +71,39 @@ export default function CrmCampaigns({ isActive = true, onNavigate }) {
 
   const handleTemplatePick = (templateId) => {
     const tpl = templates.find((t) => t.id === templateId);
+    if (!tpl) {
+      setForm((prev) => ({ ...prev, templateId: '', templateBodyEdited: false }));
+      return;
+    }
+    const useHtml = isRichHtmlTemplate(tpl);
     setForm((prev) => ({
       ...prev,
       templateId,
-      subject: tpl ? tpl.subject : prev.subject,
-      textBody: tpl ? (tpl.textBody || tpl.htmlBody || '') : prev.textBody
+      subject: tpl.subject || prev.subject,
+      bodyFormat: useHtml ? 'html' : 'text',
+      htmlBody: tpl.htmlBody || '',
+      textBody: tpl.textBody || stripHtmlToText(tpl.htmlBody || ''),
+      templateBodyEdited: false
     }));
+  };
+
+  const handleCampaignFormatSwitch = (nextFormat) => {
+    if (nextFormat === form.bodyFormat) return;
+    if (nextFormat === 'html') {
+      setForm((prev) => ({
+        ...prev,
+        bodyFormat: 'html',
+        htmlBody: prev.htmlBody?.trim() ? prev.htmlBody : plainTextToHtml(prev.textBody)
+      }));
+    } else {
+      setForm((prev) => ({
+        ...prev,
+        bodyFormat: 'text',
+        textBody: prev.textBody?.trim() && !isHtmlContent(prev.textBody)
+          ? prev.textBody
+          : stripHtmlToText(prev.htmlBody || prev.textBody)
+      }));
+    }
   };
 
   const saveAndMaybeSend = async (sendImmediately) => {
@@ -84,16 +122,31 @@ export default function CrmCampaigns({ isActive = true, onNavigate }) {
 
     setSaving(true);
     try {
+      const usingHtml = form.bodyFormat === 'html' || isHtmlContent(form.textBody);
+      const resolvedHtml = form.bodyFormat === 'html'
+        ? (form.htmlBody || '')
+        : plainTextToHtml(form.textBody);
+      const resolvedText = usingHtml
+        ? stripHtmlToText(resolvedHtml)
+        : (form.textBody || '');
+
       const payload = {
-        ...form,
-        htmlBody: form.textBody
-          ? `<p>${form.textBody.replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`
-          : ''
+        name: form.name,
+        audienceType: form.audienceType,
+        segmentId: form.segmentId,
+        listId: form.listId,
+        templateId: form.templateBodyEdited ? '' : form.templateId,
+        subject: form.subject,
+        textBody: resolvedText,
+        htmlBody: resolvedHtml
       };
       const created = await api.post('/crm/campaigns', payload);
       if (sendImmediately) {
         setSendingId(created.id);
-        const sendRes = await api.post(`/crm/campaigns/${created.id}/send`, {});
+        const sendRes = await api.post(`/crm/campaigns/${created.id}/send`, {
+          htmlBody: resolvedHtml,
+          textBody: resolvedText
+        });
         toast(`Campaign launched! Sent ${sendRes.sentCount} email(s).`, 'success');
       } else {
         toast('Campaign saved as Draft', 'success');
@@ -362,14 +415,90 @@ export default function CrmCampaigns({ isActive = true, onNavigate }) {
                 />
               </div>
               <div className="crm-form-field full">
-                <label className="crm-field-label">Campaign Email Body *</label>
-                <textarea
-                  className="crm-textarea"
-                  style={{ minHeight: '160px' }}
-                  placeholder="Write your campaign message... Use {{name}} and {{company}} so only recipient names change."
-                  value={form.textBody}
-                  onChange={(e) => setForm({ ...form, textBody: e.target.value })}
-                />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    <label className="crm-field-label" style={{ margin: 0 }}>
+                      {form.bodyFormat === 'html' ? 'Campaign Email Body (HTML) *' : 'Campaign Email Body *'}
+                    </label>
+                    <CrmEmailFormatToggle value={form.bodyFormat} onChange={handleCampaignFormatSwitch} />
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {['{{name}}', '{{company}}', '{{designation}}'].map((tok) => (
+                      <button
+                        key={tok}
+                        type="button"
+                        className="crm-pill-badge"
+                        style={{ border: 'none', cursor: 'pointer' }}
+                        onClick={() =>
+                          setForm((f) =>
+                            f.bodyFormat === 'html'
+                              ? { ...f, htmlBody: `${f.htmlBody || ''} ${tok}`, templateBodyEdited: true }
+                              : { ...f, textBody: `${f.textBody || ''} ${tok}`, templateBodyEdited: true }
+                          )
+                        }
+                      >
+                        + {tok}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {form.bodyFormat === 'html' ? (
+                  <>
+                    <textarea
+                      className="crm-textarea"
+                      style={{ minHeight: '170px', fontFamily: 'monospace', fontSize: '12px' }}
+                      placeholder="Paste HTML email content... Supports {{name}}, {{company}}, {{designation}}."
+                      value={form.htmlBody}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForm((f) => ({
+                          ...f,
+                          htmlBody: val,
+                          textBody: stripHtmlToText(val),
+                          templateBodyEdited: true
+                        }));
+                      }}
+                    />
+                    {form.htmlBody?.trim() && (
+                      <div style={{ marginTop: '0.6rem' }}>
+                        <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#475569', marginBottom: '0.25rem' }}>
+                          HTML Preview
+                        </div>
+                        <iframe
+                          title="Campaign HTML Preview"
+                          sandbox=""
+                          srcDoc={applyTemplatePreviewTags(form.htmlBody, {
+                            name: 'Rahul Verma',
+                            company: 'Acme Solutions',
+                            designation: 'Director'
+                          })}
+                          style={{
+                            width: '100%',
+                            height: '200px',
+                            border: '1px solid #cbd5e1',
+                            borderRadius: '6px',
+                            background: '#ffffff'
+                          }}
+                        />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <textarea
+                    className="crm-textarea"
+                    style={{ minHeight: '160px' }}
+                    placeholder="Write your campaign message... Use {{name}} and {{company}} so only recipient names change."
+                    value={form.textBody}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        textBody: e.target.value,
+                        htmlBody: plainTextToHtml(e.target.value),
+                        templateBodyEdited: true
+                      }))
+                    }
+                  />
+                )}
               </div>
             </div>
             <div className="crm-modal-actions">

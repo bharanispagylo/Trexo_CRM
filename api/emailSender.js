@@ -299,12 +299,17 @@ async function sendCrmEmail({
     }
   }
 
-  const escapedBody = bodyHtml || `<div style="white-space:pre-wrap; line-height:1.6;">${String(bodyText || '')
+  const rawHtml = bodyHtml ? String(bodyHtml) : '';
+  const isFullHtmlDoc = /^\s*(<!doctype\b|<html\b)/i.test(rawHtml);
+
+  const escapedBody = rawHtml || `<div style="white-space:pre-wrap; line-height:1.6;">${String(bodyText || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')}</div>`;
 
-  const html = `
+  const html = isFullHtmlDoc
+    ? rawHtml
+    : `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 620px; margin: 0 auto; background-color: #f8fafc; padding: 32px 16px;">
       <div style="background-color: #ffffff; border-radius: 10px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 2px 6px rgba(15,23,42,0.05);">
         <div style="border-top: 4px solid ${brandColor || '#2563eb'}; padding: 16px 24px; border-bottom: 1px solid #f1f5f9;">

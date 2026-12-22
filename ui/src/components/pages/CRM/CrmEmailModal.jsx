@@ -2,6 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { getModalBackdropProps } from './crmModalUtils';
+import CrmEmailFormatToggle from './CrmEmailFormatToggle';
+import {
+  isHtmlContent,
+  isRichHtmlTemplate,
+  plainTextToHtml,
+  stripHtmlToText,
+  applyTemplatePreviewTags
+} from './crmEmailUtils';
 import './CrmModule.css';
 
 export default function CrmEmailModal({
@@ -15,6 +23,8 @@ export default function CrmEmailModal({
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [htmlMessage, setHtmlMessage] = useState('');
+  const [bodyFormat, setBodyFormat] = useState('text');
   const [sending, setSending] = useState(false);
   const { toast } = useAlert();
 
@@ -22,6 +32,8 @@ export default function CrmEmailModal({
     if (isOpen) {
       setSubject('');
       setMessage('');
+      setHtmlMessage('');
+      setBodyFormat('text');
       setSelectedTemplateId('');
       api
         .get('/crm/templates')
@@ -35,7 +47,21 @@ export default function CrmEmailModal({
   if (!isOpen) return null;
 
   const insertToken = (token) => {
-    setMessage((prev) => `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}${token}`);
+    if (bodyFormat === 'html') {
+      setHtmlMessage((prev) => `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}${token}`);
+    } else {
+      setMessage((prev) => `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}${token}`);
+    }
+  };
+
+  const handleFormatSwitch = (nextFormat) => {
+    if (nextFormat === bodyFormat) return;
+    if (nextFormat === 'html') {
+      setHtmlMessage((prev) => (prev.trim() ? prev : plainTextToHtml(message)));
+    } else {
+      setMessage((prev) => (prev.trim() && !isHtmlContent(prev) ? prev : stripHtmlToText(htmlMessage || prev)));
+    }
+    setBodyFormat(nextFormat);
   };
 
   const handleTemplateSelect = (templateId) => {
@@ -43,12 +69,21 @@ export default function CrmEmailModal({
     const tpl = templates.find((t) => t.id === templateId);
     if (!tpl) return;
     setSubject(tpl.subject || '');
-    setMessage(tpl.textBody || tpl.htmlBody || '');
+    if (isRichHtmlTemplate(tpl)) {
+      setBodyFormat('html');
+      setHtmlMessage(tpl.htmlBody || '');
+      setMessage(tpl.textBody || stripHtmlToText(tpl.htmlBody || ''));
+    } else {
+      setBodyFormat('text');
+      setMessage(tpl.textBody || tpl.htmlBody || '');
+      setHtmlMessage(tpl.htmlBody || '');
+    }
   };
 
   const handleSend = async (e) => {
     e.preventDefault();
-    if (!subject.trim() || !message.trim()) {
+    const activeBody = bodyFormat === 'html' ? htmlMessage.trim() : message.trim();
+    if (!subject.trim() || !activeBody) {
       toast('Subject and email message are required', 'warning');
       return;
     }
@@ -58,7 +93,7 @@ export default function CrmEmailModal({
         ...payloadTarget,
         templateId: selectedTemplateId || undefined,
         subject: subject.trim(),
-        message: message.trim()
+        message: activeBody
       });
       toast(`Email sent to ${res.sentCount || 1} recipient(s)!`, 'success');
       if (onSent) onSent(res);
@@ -129,15 +164,52 @@ export default function CrmEmailModal({
               />
             </div>
             <div className="crm-form-field full">
-              <label className="crm-field-label">Message *</label>
-              <textarea
-                className="crm-textarea"
-                required
-                style={{ minHeight: '170px' }}
-                placeholder="Write your email message... Use {{name}} or {{company}} so only the recipient's details change."
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                <label className="crm-field-label" style={{ margin: 0 }}>
+                  {bodyFormat === 'html' ? 'Message (HTML) *' : 'Message *'}
+                </label>
+                <CrmEmailFormatToggle value={bodyFormat} onChange={handleFormatSwitch} />
+              </div>
+              {bodyFormat === 'html' ? (
+                <>
+                  <textarea
+                    className="crm-textarea"
+                    required
+                    style={{ minHeight: '160px', fontFamily: 'monospace', fontSize: '12px' }}
+                    placeholder="Paste HTML email content... Use {{name}} or {{company}}."
+                    value={htmlMessage}
+                    onChange={(e) => setHtmlMessage(e.target.value)}
+                  />
+                  {htmlMessage.trim() && (
+                    <iframe
+                      title="Email HTML Preview"
+                      sandbox=""
+                      srcDoc={applyTemplatePreviewTags(htmlMessage, {
+                        name: recipientsLabel || 'Recipient',
+                        company: 'Company',
+                        designation: ''
+                      })}
+                      style={{
+                        width: '100%',
+                        height: '180px',
+                        marginTop: '0.5rem',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '6px',
+                        background: '#ffffff'
+                      }}
+                    />
+                  )}
+                </>
+              ) : (
+                <textarea
+                  className="crm-textarea"
+                  required
+                  style={{ minHeight: '170px' }}
+                  placeholder="Write your email message... Use {{name}} or {{company}} so only the recipient's details change."
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                />
+              )}
             </div>
           </div>
 

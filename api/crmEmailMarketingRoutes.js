@@ -700,11 +700,16 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
       const subj = `[Test] ${applyMergeTags(template.subject, ctx)}`;
       const rawBody = template.htmlBody && template.htmlBody.trim() ? template.htmlBody : template.textBody;
       const merged = applyMergeTags(rawBody, ctx);
+      const mergedText = template.textBody && template.textBody.trim()
+        ? applyMergeTags(template.textBody, ctx)
+        : '';
 
       await sendCrmEmail({
         to: String(to).trim(),
         subject: subj,
-        ...(isLikelyHtml(merged) ? { bodyHtml: merged } : { bodyText: merged }),
+        ...(isLikelyHtml(merged)
+          ? { bodyHtml: merged, ...(mergedText ? { bodyText: mergedText } : {}) }
+          : { bodyText: merged }),
         fromName: settings?.smtpFromName || settings?.companyName || getUserName(req.crmUser),
         fromEmail: settings?.smtpFromEmail || req.crmUser.email,
         replyTo: req.crmUser.email,
@@ -938,8 +943,20 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
             publicBaseUrl && !publicBaseUrl.includes('localhost')
               ? `<img src="${publicBaseUrl.replace(/\/$/, '')}/api/crm-track/open/${ev.id}" width="1" height="1" alt="" style="display:none;" />`
               : '';
+          const injectTrackingPixel = (htmlStr) => {
+            if (!pixelHtml) return htmlStr;
+            if (/<\/body>/i.test(htmlStr)) return htmlStr.replace(/<\/body>/i, `${pixelHtml}</body>`);
+            if (/<\/html>/i.test(htmlStr)) return htmlStr.replace(/<\/html>/i, `${pixelHtml}</html>`);
+            return `${htmlStr}${pixelHtml}`;
+          };
+          const fallbackPlainText = campaign.templateRef?.textBody
+            ? applyMergeTags(campaign.templateRef.textBody, recipient)
+            : '';
           const payload = isLikelyHtml(personalizedBody)
-            ? { bodyHtml: `${personalizedBody}${pixelHtml}` }
+            ? {
+                bodyHtml: injectTrackingPixel(personalizedBody),
+                ...(fallbackPlainText ? { bodyText: fallbackPlainText } : {})
+              }
             : { bodyText: personalizedBody };
 
           await sendCrmEmail({
