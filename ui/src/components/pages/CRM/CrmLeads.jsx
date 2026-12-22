@@ -430,12 +430,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       {showSourceAnalysis && (
         <div className="crm-card" style={{ marginBottom: '1rem' }}>
           <div className="crm-card-header">
-            <div>
-              <h3 className="crm-card-title">Lead Source & Acquisition Analysis</h3>
-              <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-                See where leads arrive from (Email clicks, Website, SEO, ChatGPT, Claude, Referrals, etc.). Click any channel to filter.
-              </div>
-            </div>
+            <h3 className="crm-card-title">Lead Source & Acquisition Analysis</h3>
             {sourceFilter !== 'All' && (
               <button type="button" className="crm-link-btn" onClick={() => setSourceFilter('All')}>
                 Clear Channel Filter ({sourceFilter})

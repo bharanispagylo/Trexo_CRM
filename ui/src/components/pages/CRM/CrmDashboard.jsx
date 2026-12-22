@@ -241,12 +241,7 @@ export default function CrmDashboard({ isActive = true, onNavigate }) {
 
       <div className="crm-card" style={{ marginTop: '1.15rem' }}>
         <div className="crm-card-header">
-          <div>
-            <h3 className="crm-card-title">Lead Source & Acquisition Channel Analysis</h3>
-            <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-              Breakdown of where leads come from (Website, Email Click, SEO, ChatGPT, Claude, Referrals, etc.)
-            </div>
-          </div>
+          <h3 className="crm-card-title">Lead Source & Acquisition Channel Analysis</h3>
           <button type="button" className="crm-link-btn" onClick={() => onNavigate('crm-leads')}>
             Analyze in Leads →
           </button>
