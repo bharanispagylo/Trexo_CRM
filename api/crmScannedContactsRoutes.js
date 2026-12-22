@@ -122,6 +122,73 @@ function normalizePhoneDigits(val) {
   return String(val || '').replace(/\D/g, '');
 }
 
+const normalizeMatchText = (val) =>
+  String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
+function getCardEmailSet(card = {}) {
+  const set = new Set();
+  for (const raw of [card.email, card.alternateEmail]) {
+    const clean = normalizeMatchText(raw);
+    if (clean) set.add(clean);
+  }
+  return set;
+}
+
+function getCardPhoneKeys(card = {}) {
+  const keys = new Set();
+  for (const raw of [card.phone, card.alternatePhone]) {
+    const digits = normalizePhoneDigits(raw);
+    if (digits.length >= 7) {
+      keys.add(digits);
+      if (digits.length >= 10) {
+        keys.add(digits.slice(-10));
+      }
+    }
+  }
+  return keys;
+}
+
+function matchDuplicateAgainstRecords(records, candidate = {}, { excludeId = null } = {}) {
+  const candEmails = getCardEmailSet(candidate);
+  const candPhones = getCardPhoneKeys(candidate);
+  const candName = normalizeMatchText(candidate.name);
+  const candCompany = normalizeMatchText(candidate.company);
+
+  for (const existing of records) {
+    if (!existing) continue;
+    if (excludeId && existing.id === excludeId) continue;
+
+    const exEmails = getCardEmailSet(existing);
+    for (const em of candEmails) {
+      if (exEmails.has(em)) {
+        return { existing, matchedBy: 'email' };
+      }
+    }
+
+    const exPhones = getCardPhoneKeys(existing);
+    for (const ph of candPhones) {
+      if (exPhones.has(ph)) {
+        return { existing, matchedBy: 'phone' };
+      }
+    }
+
+    const exName = normalizeMatchText(existing.name);
+    const exCompany = normalizeMatchText(existing.company);
+    if (candName && exName && candName === exName) {
+      if (candCompany && exCompany && candCompany === exCompany) {
+        return { existing, matchedBy: 'name & company' };
+      }
+      if (!candCompany && !exCompany && candEmails.size === 0 && candPhones.size === 0) {
+        return { existing, matchedBy: 'name' };
+      }
+    }
+  }
+  return null;
+}
+
 function normalizeImageInput(imageBase64, mimeType) {
   const cleanMime = /^image\/(jpeg|jpg|png|webp|heic|gif)$/i.test(String(mimeType || ''))
     ? String(mimeType).toLowerCase() === 'image/jpg'
@@ -300,6 +367,42 @@ function attachScannedContactsRoutes(
       res.status(err.statusCode || 500).json({ error: err.message });
     }
   });
+  router.post('/scanned-contacts/check-duplicates', async (req, res) => {
+    try {
+      const cards = Array.isArray(req.body?.cards) ? req.body.cards : [];
+      const existing = await prisma.crmScannedContact.findMany({
+        select: {
+          id: true,
+          name: true,
+          company: true,
+          email: true,
+          alternateEmail: true,
+          phone: true,
+          alternatePhone: true
+        }
+      });
+
+      const seen = [...existing];
+      const results = cards.map((card, idx) => {
+        const match = matchDuplicateAgainstRecords(seen, card);
+        if (match) {
+          return {
+            isDuplicate: true,
+            matchedName: match.existing.name || match.existing.company || 'Existing card',
+            matchedBy: match.matchedBy
+          };
+        }
+        seen.push({ id: `__batch_${idx}`, ...card });
+        return { isDuplicate: false, matchedName: '', matchedBy: '' };
+      });
+
+      res.json({ results });
+    } catch (err) {
+      console.error('POST /api/crm/scanned-contacts/check-duplicates error:', err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   router.get('/scanned-contacts', async (req, res) => {
     try {
       await ensureScannedExtraColumns(prisma);
@@ -368,6 +471,33 @@ function attachScannedContactsRoutes(
 
       if (!resolvedName) {
         return res.status(400).json({ error: 'Name, company, or email is required to save a scanned card' });
+      }
+
+      const existingCards = await prisma.crmScannedContact.findMany({
+        select: {
+          id: true,
+          name: true,
+          company: true,
+          email: true,
+          alternateEmail: true,
+          phone: true,
+          alternatePhone: true
+        }
+      });
+      const duplicateMatch = matchDuplicateAgainstRecords(existingCards, {
+        name: resolvedName,
+        company,
+        email,
+        alternateEmail,
+        phone,
+        alternatePhone
+      });
+      if (duplicateMatch) {
+        return res.status(409).json({
+          error: `Card already scanned: "${duplicateMatch.existing.name}" already exists in Scanned Contacts (${duplicateMatch.matchedBy}).`,
+          isDuplicate: true,
+          duplicate: duplicateMatch.existing
+        });
       }
 
       const normalizedAddr = normalizeAddressList(address, parseExtraAddresses(additionalAddresses));

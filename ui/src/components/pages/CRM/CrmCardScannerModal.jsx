@@ -29,6 +29,7 @@ export default function CrmCardScannerModal({
   const [scanStatusLabel, setScanStatusLabel] = useState('Scanning visiting card with Gemini AI...');
   const [batchCards, setBatchCards] = useState([]);
   const [batchPreviews, setBatchPreviews] = useState([]);
+  const [singleDuplicate, setSingleDuplicate] = useState(null);
 
   const fileInputRef = useRef(null);
   const backFileInputRef = useRef(null);
@@ -149,6 +150,7 @@ export default function CrmCardScannerModal({
       setProgress(0);
       setExtracted(null);
       setBatchCards([]);
+      setSingleDuplicate(null);
       setScanError('');
       setShowRawText(false);
       setCameraError('');
@@ -186,18 +188,31 @@ export default function CrmCardScannerModal({
 
   if (!isOpen) return null;
 
-  const toBatchEntry = (card, idx) => ({
+  const toBatchEntry = (card, idx, dupInfo = null) => ({
     ...card,
     _batchId: `card_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-    selected: true,
-    expanded: idx === 0
+    isDuplicate: Boolean(dupInfo?.isDuplicate),
+    duplicateName: dupInfo?.matchedName || '',
+    duplicateBy: dupInfo?.matchedBy || '',
+    selected: !dupInfo?.isDuplicate,
+    expanded: idx === 0 && !dupInfo?.isDuplicate
   });
+
+  const checkCardDuplicates = async (cards) => {
+    try {
+      const res = await api.post('/crm/scanned-contacts/check-duplicates', { cards });
+      return Array.isArray(res?.results) ? res.results : [];
+    } catch {
+      return [];
+    }
+  };
 
   const runScan = async (nextFrontFile, nextBackFile) => {
     if (!nextFrontFile) return;
     setScanning(true);
     setProgress(0);
     setScanError('');
+    setSingleDuplicate(null);
     setScanStatusLabel(
       nextBackFile
         ? 'Scanning Front & Back sides with Gemini AI...'
@@ -206,19 +221,34 @@ export default function CrmCardScannerModal({
     try {
       const parsed = await scanVisitingCardImage(nextFrontFile, (pct) => setProgress(pct), nextBackFile);
       const detectedList = Array.isArray(parsed?.cards) && parsed.cards.length > 0 ? parsed.cards : [parsed];
+      const dupResults = await checkCardDuplicates(detectedList);
       if (!nextBackFile && detectedList.length > 1) {
         setExtracted(null);
-        setBatchCards(detectedList.map(toBatchEntry));
-        toast(`Detected ${detectedList.length} visiting cards in this photo! Review and save all.`, 'success');
+        const annotated = detectedList.map((card, i) => toBatchEntry(card, i, dupResults[i]));
+        setBatchCards(annotated);
+        const newCount = annotated.filter((c) => !c.isDuplicate).length;
+        const dupCount = annotated.length - newCount;
+        toast(
+          dupCount > 0
+            ? `Detected ${annotated.length} card(s): ${newCount} new, ${dupCount} already scanned.`
+            : `Detected ${annotated.length} visiting cards in this photo! Review and save all.`,
+          dupCount > 0 && newCount === 0 ? 'warning' : 'success'
+        );
       } else {
         setBatchCards([]);
         setExtracted(parsed);
-        toast(
-          nextBackFile
-            ? 'Both sides extracted! Review details and save.'
-            : 'Card details extracted! Review and save to Scanned Contacts.',
-          'success'
-        );
+        const firstDup = dupResults[0]?.isDuplicate ? dupResults[0] : null;
+        setSingleDuplicate(firstDup);
+        if (firstDup) {
+          toast(`Already scanned: "${firstDup.matchedName}" is already in Scanned Contacts.`, 'warning');
+        } else {
+          toast(
+            nextBackFile
+              ? 'Both sides extracted! Review details and save.'
+              : 'Card details extracted! Review and save to Scanned Contacts.',
+            'success'
+          );
+        }
       }
     } catch (err) {
       console.error('Visiting card scan failed:', err);
@@ -252,13 +282,14 @@ export default function CrmCardScannerModal({
     setBackFile(null);
     setBackPreviewUrl('');
     setExtracted(null);
+    setSingleDuplicate(null);
     setBatchPreviews(urls);
     setBatchCards([]);
     setScanning(true);
     setProgress(0);
     setScanError('');
 
-    const allCards = [];
+    const rawCollected = [];
     const failedFiles = [];
     for (let i = 0; i < files.length; i += 1) {
       setScanStatusLabel(`Scanning image ${i + 1} of ${files.length} with Gemini AI...`);
@@ -268,7 +299,7 @@ export default function CrmCardScannerModal({
           setProgress(overall);
         });
         const list = Array.isArray(res?.cards) && res.cards.length > 0 ? res.cards : [res];
-        list.forEach((card) => allCards.push(toBatchEntry(card, allCards.length)));
+        list.forEach((card) => rawCollected.push(card));
       } catch (err) {
         failedFiles.push(`${files[i].name}: ${err.message || 'Scan failed'}`);
       }
@@ -276,18 +307,28 @@ export default function CrmCardScannerModal({
 
     setScanning(false);
     setProgress(100);
-    if (allCards.length === 0) {
+    if (rawCollected.length === 0) {
       const msg = failedFiles[0] || 'Could not extract any visiting cards from the selected images.';
       setScanError(msg);
       toast(msg, 'error');
       return;
     }
 
-    setBatchCards(allCards);
+    const dupResults = await checkCardDuplicates(rawCollected);
+    const annotated = rawCollected.map((card, idx) => toBatchEntry(card, idx, dupResults[idx]));
+    const newCount = annotated.filter((c) => !c.isDuplicate).length;
+    const dupCount = annotated.length - newCount;
+
+    setBatchCards(annotated);
     if (failedFiles.length > 0) {
       setScanError(`Skipped ${failedFiles.length} image(s): ${failedFiles[0]}`);
     }
-    toast(`Extracted ${allCards.length} visiting card(s)! Review and save.`, 'success');
+    toast(
+      dupCount > 0
+        ? `Extracted ${annotated.length} card(s): ${newCount} new, ${dupCount} already scanned.`
+        : `Extracted ${annotated.length} visiting card(s)! Review and save.`,
+      dupCount > 0 && newCount === 0 ? 'warning' : 'success'
+    );
   };
 
   const handleFrontSelected = async (file) => {
@@ -379,6 +420,7 @@ export default function CrmCardScannerModal({
     setBatchPreviews([]);
     setBatchCards([]);
     setExtracted(null);
+    setSingleDuplicate(null);
     setScanError('');
   };
 
@@ -391,40 +433,59 @@ export default function CrmCardScannerModal({
   };
 
   const saveScannedCard = async (openScannedSection = false) => {
-    const selectedBatch = batchCards.filter((c) => c.selected);
-    const cardsToSave = batchCards.length > 0 ? selectedBatch : extracted ? [extracted] : [];
+    const selectedBatch = batchCards.filter((c) => c.selected && !c.isDuplicate);
+    const cardsToSave = batchCards.length > 0 ? selectedBatch : extracted && !singleDuplicate ? [extracted] : [];
     if (cardsToSave.length === 0) {
-      toast('Select at least one scanned card to save.', 'warning');
+      toast('No new non-duplicate cards selected to save.', 'warning');
       return;
     }
     setSaving(true);
     try {
       const savedResults = [];
+      let skippedDuplicates = 0;
       for (const card of cardsToSave) {
-        const saved = await api.post('/crm/scanned-contacts', {
-          name: card.name,
-          company: card.company,
-          designation: card.designation,
-          email: card.email,
-          alternateEmail: card.alternateEmail,
-          phone: card.phone,
-          alternatePhone: card.alternatePhone,
-          website: card.website,
-          address: card.address,
-          additionalAddresses: (card.additionalAddresses || []).map((a) => a.trim()).filter(Boolean),
-          rawText: card.rawText,
-          scannedFrom: targetLabel || 'Scanned Contacts'
-        });
-        savedResults.push(saved);
+        try {
+          const saved = await api.post('/crm/scanned-contacts', {
+            name: card.name,
+            company: card.company,
+            designation: card.designation,
+            email: card.email,
+            alternateEmail: card.alternateEmail,
+            phone: card.phone,
+            alternatePhone: card.alternatePhone,
+            website: card.website,
+            address: card.address,
+            additionalAddresses: (card.additionalAddresses || []).map((a) => a.trim()).filter(Boolean),
+            rawText: card.rawText,
+            scannedFrom: targetLabel || 'Scanned Contacts'
+          });
+          savedResults.push(saved);
+        } catch (itemErr) {
+          if (/already scanned|duplicate/i.test(itemErr.message || '')) {
+            skippedDuplicates += 1;
+            if (batchCards.length === 0) {
+              toast(itemErr.message, 'warning');
+              return;
+            }
+          } else {
+            throw itemErr;
+          }
+        }
+      }
+      if (savedResults.length === 0 && skippedDuplicates > 0) {
+        toast('All scanned cards already exist in Scanned Contacts.', 'warning');
+        return;
       }
       toast(
-        savedResults.length > 1
-          ? `Saved ${savedResults.length} cards to Scanned Contacts & Scanned List!`
-          : 'Saved to Scanned Contacts!',
+        skippedDuplicates > 0
+          ? `Saved ${savedResults.length} new card(s), skipped ${skippedDuplicates} duplicate(s).`
+          : savedResults.length > 1
+            ? `Saved ${savedResults.length} cards to Scanned Contacts & Scanned List!`
+            : 'Saved to Scanned Contacts!',
         'success'
       );
       stopCamera();
-      if (onSaved) {
+      if (onSaved && savedResults.length > 0) {
         onSaved(savedResults.length === 1 ? savedResults[0] : savedResults);
       }
       onClose();
@@ -803,17 +864,27 @@ export default function CrmCardScannerModal({
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                 <span className="crm-pill-badge">{batchCards.length} cards detected</span>
                 <span className="crm-pill-badge green">Extracted with Google Gemini</span>
+                {batchCards.some((c) => c.isDuplicate) && (
+                  <span className="crm-pill-badge amber">
+                    {batchCards.filter((c) => c.isDuplicate).length} already scanned (skipped)
+                  </span>
+                )}
               </div>
               <button
                 type="button"
                 className="crm-link-btn"
                 style={{ fontSize: '12px' }}
                 onClick={() => {
-                  const allSelected = batchCards.every((c) => c.selected);
-                  setBatchCards((prev) => prev.map((c) => ({ ...c, selected: !allSelected })));
+                  const nonDup = batchCards.filter((c) => !c.isDuplicate);
+                  const allSelected = nonDup.length > 0 && nonDup.every((c) => c.selected);
+                  setBatchCards((prev) =>
+                    prev.map((c) => (c.isDuplicate ? { ...c, selected: false } : { ...c, selected: !allSelected }))
+                  );
                 }}
               >
-                {batchCards.every((c) => c.selected) ? 'Deselect All' : 'Select All'}
+                {batchCards.some((c) => !c.isDuplicate) && batchCards.filter((c) => !c.isDuplicate).every((c) => c.selected)
+                  ? 'Deselect New'
+                  : 'Select All New'}
               </button>
             </div>
 
@@ -822,22 +893,29 @@ export default function CrmCardScannerModal({
                 <div
                   key={card._batchId}
                   style={{
-                    border: `1px solid ${card.selected ? '#93c5fd' : '#e2e8f0'}`,
+                    border: `1px solid ${card.isDuplicate ? '#fde68a' : card.selected ? '#93c5fd' : '#e2e8f0'}`,
                     borderRadius: '8px',
                     padding: '0.7rem 0.85rem',
-                    background: card.selected ? '#f8fafc' : '#ffffff'
+                    background: card.isDuplicate ? '#fffbeb' : card.selected ? '#f8fafc' : '#ffffff',
+                    opacity: card.isDuplicate ? 0.85 : 1
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', flex: 1 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', cursor: card.isDuplicate ? 'not-allowed' : 'pointer', flex: 1 }}>
                       <input
                         type="checkbox"
-                        checked={card.selected}
+                        checked={card.selected && !card.isDuplicate}
+                        disabled={card.isDuplicate}
                         onChange={() =>
                           updateBatchCard(card._batchId, (c) => ({ ...c, selected: !c.selected }))
                         }
                       />
                       <span className="crm-pill-badge slate">#{idx + 1}</span>
+                      {card.isDuplicate && (
+                        <span className="crm-pill-badge amber" title={`Matches "${card.duplicateName}" by ${card.duplicateBy}`}>
+                          Already Scanned ({card.duplicateBy})
+                        </span>
+                      )}
                       <div style={{ fontSize: '12.5px', color: '#0f172a' }}>
                         <strong>{card.name || card.company || 'Unnamed Card'}</strong>
                         {card.company && card.name && (
@@ -1026,6 +1104,22 @@ export default function CrmCardScannerModal({
             }}
             style={{ marginTop: '1rem' }}
           >
+            {singleDuplicate && (
+              <div
+                style={{
+                  marginBottom: '0.75rem',
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: '8px',
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#92400e',
+                  fontSize: '12.5px',
+                  fontWeight: 600
+                }}
+              >
+                Already Scanned: <strong>{singleDuplicate.matchedName}</strong> is already in Scanned Contacts (matched by {singleDuplicate.matchedBy}). Duplicate cards cannot be added again.
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
               <span className={`crm-pill-badge ${extracted.scanner === 'gemini' ? 'green' : 'slate'}`}>
                 {extracted.scanner === 'gemini' ? 'Extracted with Google Gemini' : 'Extracted via Local OCR'}
@@ -1037,7 +1131,10 @@ export default function CrmCardScannerModal({
                 <input
                   className="crm-input"
                   value={extracted.name}
-                  onChange={(e) => setExtracted({ ...extracted, name: e.target.value })}
+                  onChange={(e) => {
+                    setSingleDuplicate(null);
+                    setExtracted({ ...extracted, name: e.target.value });
+                  }}
                 />
               </div>
               <div className="crm-form-field">
@@ -1045,7 +1142,10 @@ export default function CrmCardScannerModal({
                 <input
                   className="crm-input"
                   value={extracted.company}
-                  onChange={(e) => setExtracted({ ...extracted, company: e.target.value })}
+                  onChange={(e) => {
+                    setSingleDuplicate(null);
+                    setExtracted({ ...extracted, company: e.target.value });
+                  }}
                 />
               </div>
               <div className="crm-form-field">
@@ -1069,7 +1169,10 @@ export default function CrmCardScannerModal({
                 <input
                   className="crm-input"
                   value={extracted.email}
-                  onChange={(e) => setExtracted({ ...extracted, email: e.target.value })}
+                  onChange={(e) => {
+                    setSingleDuplicate(null);
+                    setExtracted({ ...extracted, email: e.target.value });
+                  }}
                 />
               </div>
               <div className="crm-form-field">
@@ -1078,7 +1181,10 @@ export default function CrmCardScannerModal({
                   className="crm-input"
                   placeholder="Optional second email"
                   value={extracted.alternateEmail || ''}
-                  onChange={(e) => setExtracted({ ...extracted, alternateEmail: e.target.value })}
+                  onChange={(e) => {
+                    setSingleDuplicate(null);
+                    setExtracted({ ...extracted, alternateEmail: e.target.value });
+                  }}
                 />
               </div>
               <div className="crm-form-field">
@@ -1086,7 +1192,10 @@ export default function CrmCardScannerModal({
                 <input
                   className="crm-input"
                   value={extracted.phone}
-                  onChange={(e) => setExtracted({ ...extracted, phone: e.target.value })}
+                  onChange={(e) => {
+                    setSingleDuplicate(null);
+                    setExtracted({ ...extracted, phone: e.target.value });
+                  }}
                 />
               </div>
               <div className="crm-form-field">
@@ -1095,7 +1204,10 @@ export default function CrmCardScannerModal({
                   className="crm-input"
                   placeholder="Optional second contact number"
                   value={extracted.alternatePhone || ''}
-                  onChange={(e) => setExtracted({ ...extracted, alternatePhone: e.target.value })}
+                  onChange={(e) => {
+                    setSingleDuplicate(null);
+                    setExtracted({ ...extracted, alternatePhone: e.target.value });
+                  }}
                 />
               </div>
               <div className="crm-form-field full">
@@ -1178,14 +1290,14 @@ export default function CrmCardScannerModal({
                 <button
                   type="button"
                   className="crm-btn-secondary"
-                  disabled={saving}
+                  disabled={saving || Boolean(singleDuplicate)}
                   onClick={() => saveScannedCard(true)}
                 >
                   {saving ? 'Saving...' : 'Save & View Scanned Contacts'}
                 </button>
               )}
-              <button type="submit" className="crm-btn-primary" disabled={saving}>
-                {saving ? 'Saving...' : 'Save to Scanned Contacts'}
+              <button type="submit" className="crm-btn-primary" disabled={saving || Boolean(singleDuplicate)}>
+                {saving ? 'Saving...' : singleDuplicate ? 'Already Scanned' : 'Save to Scanned Contacts'}
               </button>
             </div>
           </form>
