@@ -379,6 +379,7 @@ async function ensureCrmTables(prisma) {
     await prisma.$executeRawUnsafe('ALTER TABLE "crm_email_lists" ADD COLUMN IF NOT EXISTS "is_scanned_list" BOOLEAN DEFAULT FALSE;');
     await prisma.$executeRawUnsafe('UPDATE "crm_email_lists" SET "is_scanned_list" = TRUE WHERE LOWER(TRIM("name")) = \'scanned list\';');
     await prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "alternate_email" TEXT;');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "additional_addresses" TEXT;');
     await prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "in_scanned_list" BOOLEAN DEFAULT TRUE;');
     await prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "list_status" TEXT DEFAULT \'Subscribed\';');
     await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_scanned_contacts_status" ON "crm_scanned_contacts"("status");');

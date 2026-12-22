@@ -289,6 +289,7 @@ export default function CrmCardScannerModal({
         alternatePhone: extracted.alternatePhone,
         website: extracted.website,
         address: extracted.address,
+        additionalAddresses: (extracted.additionalAddresses || []).map((a) => a.trim()).filter(Boolean),
         rawText: extracted.rawText,
         scannedFrom: targetLabel || 'Scanned Contacts'
       });
@@ -677,13 +678,61 @@ export default function CrmCardScannerModal({
                 />
               </div>
               <div className="crm-form-field full">
-                <label className="crm-field-label">Address</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                  <label className="crm-field-label" style={{ margin: 0 }}>Address</label>
+                  <button
+                    type="button"
+                    className="crm-link-btn"
+                    style={{ fontSize: '11.5px' }}
+                    onClick={() =>
+                      setExtracted({
+                        ...extracted,
+                        additionalAddresses: [...(extracted.additionalAddresses || []), '']
+                      })
+                    }
+                  >
+                    + Add Extra Address
+                  </button>
+                </div>
                 <input
                   className="crm-input"
                   value={extracted.address}
                   onChange={(e) => setExtracted({ ...extracted, address: e.target.value })}
                 />
               </div>
+              {(extracted.additionalAddresses || []).map((extraAddr, idx) => (
+                <div key={`scan-addr-${idx}`} className="crm-form-field full">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                    <label className="crm-field-label" style={{ margin: 0 }}>Address {idx + 2}</label>
+                    <button
+                      type="button"
+                      className="crm-link-btn"
+                      style={{ fontSize: '11.5px', color: '#dc2626' }}
+                      onClick={() =>
+                        setExtracted({
+                          ...extracted,
+                          additionalAddresses: (extracted.additionalAddresses || []).filter((_, i) => i !== idx)
+                        })
+                      }
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <input
+                    className="crm-input"
+                    placeholder={`Enter address ${idx + 2}...`}
+                    value={extraAddr}
+                    onChange={(e) =>
+                      setExtracted({
+                        ...extracted,
+                        additionalAddresses: (extracted.additionalAddresses || []).map((val, i) =>
+                          i === idx ? e.target.value : val
+                        )
+                      })
+                    }
+                  />
+                </div>
+              ))}
             </div>
 
             {extracted.rawText && (

@@ -458,6 +458,18 @@ function mergeParsedCards(primary, secondary) {
     if (digits && !dedupPhones.some((x) => x.replace(/\D/g, '') === digits)) dedupPhones.push(ph);
   }
 
+  const primaryAddr = String(primary.address || '').trim();
+  const secondaryAddr = String(secondary.address || '').trim();
+  const extraAddrList = [...(primary.additionalAddresses || []), ...(secondary.additionalAddresses || [])];
+  if (
+    primaryAddr &&
+    secondaryAddr &&
+    primaryAddr.toLowerCase() !== secondaryAddr.toLowerCase() &&
+    !extraAddrList.some((a) => a.toLowerCase() === secondaryAddr.toLowerCase())
+  ) {
+    extraAddrList.push(secondaryAddr);
+  }
+
   return {
     name: pickLongestOrPrimary(primary.name, secondary.name),
     company: pickLongestOrPrimary(primary.company, secondary.company),
@@ -467,10 +479,8 @@ function mergeParsedCards(primary, secondary) {
     phone: dedupPhones[0] || '',
     alternatePhone: dedupPhones[1] || '',
     website: pickLongestOrPrimary(primary.website, secondary.website),
-    address:
-      (secondary.address || '').length > (primary.address || '').length
-        ? secondary.address
-        : primary.address || secondary.address || '',
+    address: primaryAddr || secondaryAddr || '',
+    additionalAddresses: extraAddrList,
     rawText: [primary.rawText, secondary.rawText].filter(Boolean).join('\n--- Pass 2 ---\n')
   };
 }
@@ -604,6 +614,7 @@ export async function scanVisitingCardImage(file, onProgress, backFile = null) {
         alternatePhone: geminiResult.alternatePhone || '',
         website: geminiResult.website || '',
         address: geminiResult.address || '',
+        additionalAddresses: Array.isArray(geminiResult.additionalAddresses) ? geminiResult.additionalAddresses : [],
         rawText: geminiResult.rawText || '',
         scanner: 'gemini'
       };

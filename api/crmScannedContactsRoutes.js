@@ -14,6 +14,10 @@ const GEMINI_CARD_SCHEMA = {
     alternatePhone: { type: 'STRING' },
     website: { type: 'STRING' },
     address: { type: 'STRING' },
+    additionalAddresses: {
+      type: 'ARRAY',
+      items: { type: 'STRING' }
+    },
     rawText: { type: 'STRING' }
   },
   required: [
@@ -28,6 +32,7 @@ const GEMINI_CARD_SCHEMA = {
     'alternatePhone',
     'website',
     'address',
+    'additionalAddresses',
     'rawText'
   ]
 };
@@ -49,8 +54,42 @@ Rules:
    - phone: Primary phone / mobile number (preserve country code like +91 and exact digits).
    - alternatePhone: Second distinct phone / office / landline / WhatsApp number if present; otherwise "".
    - website: Company or personal website URL (empty string if none).
-   - address: Full office/mailing address joined neatly with commas; empty string if none.
+   - address: Primary / Head office full address joined neatly with commas; empty string if none.
+   - additionalAddresses: Array of any extra distinct branch / corporate / factory / regional addresses if more than one address appears on the card (front or back); otherwise [].
    - rawText: Clean transcription of all visible text on the visiting card.`;
+
+function parseExtraAddresses(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((a) => String(a || '').trim()).filter(Boolean);
+  }
+  if (!raw || typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.map((a) => String(a || '').trim()).filter(Boolean);
+    }
+  } catch {
+    // ignore JSON error
+  }
+  return [];
+}
+
+function normalizeAddressList(primary, extras) {
+  const seen = new Set();
+  const list = [];
+  for (const val of [primary, ...(Array.isArray(extras) ? extras : [])]) {
+    const clean = String(val || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase().replace(/\s+/g, ' ');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push(clean);
+  }
+  return {
+    address: list[0] || '',
+    additionalAddresses: list.slice(1)
+  };
+}
 
 function normalizePhoneDigits(val) {
   return String(val || '').replace(/\D/g, '');
@@ -166,6 +205,8 @@ async function parseVisitingCardWithGemini({ imageBase64, mimeType, backImageBas
       }
     }
 
+    const normalizedAddr = normalizeAddressList(parsed.address, parsed.additionalAddresses);
+
     return {
       isVisitingCard: true,
       rejectionReason: '',
@@ -177,7 +218,8 @@ async function parseVisitingCardWithGemini({ imageBase64, mimeType, backImageBas
       phone: phoneList[0] || '',
       alternatePhone: phoneList[1] || '',
       website: String(parsed.website || '').trim(),
-      address: String(parsed.address || '').trim(),
+      address: normalizedAddr.address,
+      additionalAddresses: normalizedAddr.additionalAddresses,
       rawText: String(parsed.rawText || '').trim(),
       scanner: 'gemini'
     };
@@ -230,7 +272,18 @@ function attachScannedContactsRoutes(
         where,
         orderBy: { createdAt: 'desc' }
       });
-      res.json(items);
+      const extraRows = await prisma.$queryRawUnsafe(
+        'SELECT "id", "additional_addresses" AS "additionalAddressesRaw" FROM "crm_scanned_contacts"'
+      ).catch(() => []);
+      const extraMap = new Map(
+        (Array.isArray(extraRows) ? extraRows : []).map((r) => [r.id, parseExtraAddresses(r.additionalAddressesRaw)])
+      );
+      res.json(
+        items.map((item) => ({
+          ...item,
+          additionalAddresses: extraMap.get(item.id) || []
+        }))
+      );
     } catch (err) {
       console.error('GET /api/crm/scanned-contacts error:', err);
       res.status(500).json({ error: err.message });
@@ -249,6 +302,7 @@ function attachScannedContactsRoutes(
         alternatePhone,
         website,
         address,
+        additionalAddresses,
         rawText,
         scannedFrom,
         notes
@@ -265,6 +319,8 @@ function attachScannedContactsRoutes(
         return res.status(400).json({ error: 'Name, company, or email is required to save a scanned card' });
       }
 
+      const normalizedAddr = normalizeAddressList(address, parseExtraAddresses(additionalAddresses));
+
       const created = await prisma.crmScannedContact.create({
         data: {
           name: resolvedName,
@@ -275,7 +331,7 @@ function attachScannedContactsRoutes(
           phone: phone ? String(phone).trim() : null,
           alternatePhone: alternatePhone ? String(alternatePhone).trim() : null,
           website: website ? String(website).trim() : null,
-          address: address ? String(address).trim() : null,
+          address: normalizedAddr.address || null,
           rawText: rawText || null,
           scannedFrom: scannedFrom ? String(scannedFrom).trim() : 'Scanned Contacts',
           status: 'Pending',
@@ -284,11 +340,12 @@ function attachScannedContactsRoutes(
         }
       });
       await prisma.$executeRawUnsafe(
-        'UPDATE "crm_scanned_contacts" SET "in_scanned_list" = TRUE, "list_status" = \'Subscribed\' WHERE "id" = $1',
+        'UPDATE "crm_scanned_contacts" SET "in_scanned_list" = TRUE, "list_status" = \'Subscribed\', "additional_addresses" = $1 WHERE "id" = $2',
+        normalizedAddr.additionalAddresses.length > 0 ? JSON.stringify(normalizedAddr.additionalAddresses) : null,
         created.id
       );
       await ensureScannedEmailList(prisma);
-      res.status(201).json(created);
+      res.status(201).json({ ...created, additionalAddresses: normalizedAddr.additionalAddresses });
     } catch (err) {
       console.error('POST /api/crm/scanned-contacts error:', err);
       res.status(500).json({ error: err.message });
@@ -307,9 +364,16 @@ function attachScannedContactsRoutes(
         alternatePhone,
         website,
         address,
+        additionalAddresses,
         notes,
         status
       } = req.body || {};
+
+      const hasExtraAddresses = additionalAddresses !== undefined;
+      const normalizedAddr =
+        address !== undefined || hasExtraAddresses
+          ? normalizeAddressList(address, hasExtraAddresses ? parseExtraAddresses(additionalAddresses) : [])
+          : null;
 
       const updated = await prisma.crmScannedContact.update({
         where: { id: req.params.id },
@@ -322,12 +386,26 @@ function attachScannedContactsRoutes(
           ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
           ...(alternatePhone !== undefined ? { alternatePhone: alternatePhone ? String(alternatePhone).trim() : null } : {}),
           ...(website !== undefined ? { website: website ? String(website).trim() : null } : {}),
-          ...(address !== undefined ? { address: address ? String(address).trim() : null } : {}),
+          ...(normalizedAddr !== null ? { address: normalizedAddr.address || null } : {}),
           ...(notes !== undefined ? { notes: notes ? String(notes).trim() : null } : {}),
           ...(status !== undefined ? { status } : {})
         }
       });
-      res.json(updated);
+      if (hasExtraAddresses) {
+        await prisma.$executeRawUnsafe(
+          'UPDATE "crm_scanned_contacts" SET "additional_addresses" = $1 WHERE "id" = $2',
+          normalizedAddr.additionalAddresses.length > 0 ? JSON.stringify(normalizedAddr.additionalAddresses) : null,
+          updated.id
+        );
+      }
+      const extraRows = await prisma.$queryRawUnsafe(
+        'SELECT "additional_addresses" AS "additionalAddressesRaw" FROM "crm_scanned_contacts" WHERE "id" = $1',
+        updated.id
+      ).catch(() => []);
+      res.json({
+        ...updated,
+        additionalAddresses: parseExtraAddresses(extraRows?.[0]?.additionalAddressesRaw)
+      });
     } catch (err) {
       console.error('PUT /api/crm/scanned-contacts/:id error:', err);
       res.status(500).json({ error: err.message });
@@ -377,13 +455,20 @@ function attachScannedContactsRoutes(
       const primaryEmail = item.email || item.alternateEmail || null;
       const primaryPhone = item.phone || item.alternatePhone || null;
 
+      const extraAddrRows = await prisma.$queryRawUnsafe(
+        'SELECT "additional_addresses" AS "additionalAddressesRaw" FROM "crm_scanned_contacts" WHERE "id" = $1',
+        item.id
+      ).catch(() => []);
+      const extraAddrs = parseExtraAddresses(extraAddrRows?.[0]?.additionalAddressesRaw);
+
       const combinedNotes = [
         item.notes || '',
         item.designation ? `Designation: ${item.designation}` : '',
         item.alternateEmail ? `Alternate Email: ${item.alternateEmail}` : '',
         item.alternatePhone ? `Alternate Phone: ${item.alternatePhone}` : '',
         item.website ? `Website: ${item.website}` : '',
-        item.address ? `Address: ${item.address}` : ''
+        item.address ? `Address: ${item.address}` : '',
+        ...extraAddrs.map((addr, idx) => `Address ${idx + 2}: ${addr}`)
       ]
         .filter(Boolean)
         .join('\n');
