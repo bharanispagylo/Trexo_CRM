@@ -10,13 +10,13 @@ import CrmSourceAnalysisGrid from './CrmSourceAnalysisGrid';
 import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
-const STAGE_BADGE_MAP = {
-  New: 'slate',
-  Contacted: '',
-  Qualified: 'amber',
-  'Proposal Sent': 'purple',
-  Converted: 'green',
-  Lost: 'red'
+const STAGE_SELECT_STYLES = {
+  New: { background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' },
+  Contacted: { background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe' },
+  Qualified: { background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' },
+  'Proposal Sent': { background: '#f5f3ff', color: '#6d28d9', border: '1px solid #ddd6fe' },
+  Converted: { background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' },
+  Lost: { background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }
 };
 
 const getUserLabel = (u) =>
@@ -102,9 +102,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
   const [opportunityForm, setOpportunityForm] = useState({
     estimatedValue: '',
     currency: 'INR',
-    profileTier: 'High Profile',
     requirement: '',
-    stage: 'Proposal Sent',
     opportunityNotes: ''
   });
   const [savingOpportunity, setSavingOpportunity] = useState(false);
@@ -233,14 +231,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
     setOpportunityForm({
       estimatedValue: lead.estimatedValue !== null && lead.estimatedValue !== undefined ? String(lead.estimatedValue) : '',
       currency: lead.currency || 'INR',
-      profileTier: lead.profileTier || 'High Profile',
       requirement: lead.requirement || '',
-      stage:
-        lead.stage === 'New' || lead.stage === 'Contacted'
-          ? stages.includes('Proposal Sent')
-            ? 'Proposal Sent'
-            : lead.stage
-          : lead.stage || 'Proposal Sent',
       opportunityNotes: lead.opportunityNotes || ''
     });
   };
@@ -331,6 +322,27 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       toast('Lead deleted', 'info');
     } catch (err) {
       toast(err.message || 'Failed to delete lead', 'error');
+    }
+  };
+
+  const handleStageChange = async (lead, nextStage) => {
+    if (!nextStage || nextStage === lead.stage) return;
+    try {
+      if (nextStage === 'Converted' && !lead.convertedContactId) {
+        const res = await api.post(`/crm/leads/${lead.id}/convert`, {});
+        if (res?.lead) {
+          setLeads((prev) => prev.map((l) => (l.id === res.lead.id ? res.lead : l)));
+          if (detailLead?.id === res.lead.id) setDetailLead(res.lead);
+        }
+        toast(`"${lead.name}" converted to Contact!`, 'success');
+      } else {
+        const updated = await api.put(`/crm/leads/${lead.id}`, { stage: nextStage });
+        setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+        if (detailLead?.id === updated.id) setDetailLead(updated);
+        toast(`Stage updated to "${nextStage}"`, 'success');
+      }
+    } catch (err) {
+      toast(err.message || 'Failed to update stage', 'error');
     }
   };
 
@@ -516,9 +528,26 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                       )}
                     </td>
                     <td>
-                      <span className={`crm-pill-badge ${STAGE_BADGE_MAP[lead.stage] || ''}`}>
-                        {lead.stage || 'New'}
-                      </span>
+                      <select
+                        value={lead.stage || 'New'}
+                        onChange={(e) => handleStageChange(lead, e.target.value)}
+                        title="Change pipeline stage"
+                        style={{
+                          ...(STAGE_SELECT_STYLES[lead.stage] || STAGE_SELECT_STYLES.Contacted),
+                          padding: '0.2rem 0.45rem',
+                          borderRadius: '9999px',
+                          fontSize: '11.5px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          outline: 'none'
+                        }}
+                      >
+                        {stages.map((s) => (
+                          <option key={s} value={s} style={{ background: '#ffffff', color: '#0f172a' }}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
                       {lead.isOpportunity && lead.estimatedValue ? (
                         <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#059669', marginTop: '0.25rem' }}>
                           Est: {formatMoney(lead.estimatedValue, lead.currency)}
@@ -942,30 +971,6 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                     value={opportunityForm.estimatedValue}
                     onChange={(e) => setOpportunityForm({ ...opportunityForm, estimatedValue: e.target.value })}
                   />
-                </div>
-                <div className="crm-form-field">
-                  <label className="crm-field-label">Client Profile Tier</label>
-                  <select
-                    className="crm-select"
-                    value={opportunityForm.profileTier}
-                    onChange={(e) => setOpportunityForm({ ...opportunityForm, profileTier: e.target.value })}
-                  >
-                    {PROFILE_TIERS.map((tier) => (
-                      <option key={tier} value={tier}>{tier}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="crm-form-field">
-                  <label className="crm-field-label">Pipeline Stage</label>
-                  <select
-                    className="crm-select"
-                    value={opportunityForm.stage}
-                    onChange={(e) => setOpportunityForm({ ...opportunityForm, stage: e.target.value })}
-                  >
-                    {stages.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
                 </div>
                 <div className="crm-form-field full">
                   <label className="crm-field-label">Client Requirement Scope</label>

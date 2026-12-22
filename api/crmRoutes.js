@@ -764,7 +764,7 @@ function createCrmRouter(prisma) {
       }
 
       const activeCurrency = currency || existing.currency || 'INR';
-      const nextStage = stage || (existing.stage === 'New' || existing.stage === 'Contacted' ? 'Proposal Sent' : existing.stage);
+      const nextStage = stage || existing.stage;
 
       const updated = await prisma.crmLead.update({
         where: { id: req.params.id },
