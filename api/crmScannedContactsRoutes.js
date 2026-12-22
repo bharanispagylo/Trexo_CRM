@@ -1,5 +1,20 @@
 const { ensureScannedEmailList } = require('./crmScannedListHelper');
 
+let scannedColsReadyPromise = null;
+function ensureScannedExtraColumns(prisma) {
+  if (!scannedColsReadyPromise) {
+    scannedColsReadyPromise = Promise.all([
+      prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "additional_addresses" TEXT;'),
+      prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "in_scanned_list" BOOLEAN DEFAULT TRUE;'),
+      prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "list_status" TEXT DEFAULT \'Subscribed\';')
+    ]).catch((err) => {
+      scannedColsReadyPromise = null;
+      console.warn('[ScannedContacts] Column ensure warning:', err.message);
+    });
+  }
+  return scannedColsReadyPromise;
+}
+
 const GEMINI_CARD_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -253,6 +268,7 @@ function attachScannedContactsRoutes(
   });
   router.get('/scanned-contacts', async (req, res) => {
     try {
+      await ensureScannedExtraColumns(prisma);
       const { status, search } = req.query;
       const where = {};
       if (status && status !== 'All') where.status = String(status);
@@ -292,6 +308,7 @@ function attachScannedContactsRoutes(
 
   router.post('/scanned-contacts', async (req, res) => {
     try {
+      await ensureScannedExtraColumns(prisma);
       const {
         name,
         company,
@@ -354,6 +371,7 @@ function attachScannedContactsRoutes(
 
   router.put('/scanned-contacts/:id', async (req, res) => {
     try {
+      await ensureScannedExtraColumns(prisma);
       const {
         name,
         company,
@@ -424,6 +442,7 @@ function attachScannedContactsRoutes(
 
   router.post('/scanned-contacts/:id/promote', async (req, res) => {
     try {
+      await ensureScannedExtraColumns(prisma);
       const target = String(req.body?.target || '').toLowerCase(); // 'lead' | 'contact'
       if (target !== 'lead' && target !== 'contact') {
         return res.status(400).json({ error: 'Promotion target must be "lead" or "contact"' });
