@@ -7,6 +7,7 @@ import CrmEmailModal from './CrmEmailModal';
 import CrmCardScannerModal from './CrmCardScannerModal';
 import CrmScannedPickerModal from './CrmScannedPickerModal';
 import CrmSourceAnalysisGrid from './CrmSourceAnalysisGrid';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 const STAGE_BADGE_MAP = {
@@ -620,7 +621,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       </div>
 
       {showModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+        <div {...getModalBackdropProps(() => setShowModal(false))}>
           <div className="crm-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">{editingLead ? 'Edit Lead' : 'Create Lead'}</h3>
@@ -776,7 +777,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       )}
 
       {detailLead && (
-        <div className="crm-modal-backdrop" onClick={() => setDetailLead(null)}>
+        <div {...getModalBackdropProps(() => setDetailLead(null))}>
           <div className="crm-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <div>
@@ -909,7 +910,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       />
 
       {opportunityLead && (
-        <div className="crm-modal-backdrop" onClick={() => setOpportunityLead(null)}>
+        <div {...getModalBackdropProps(() => setOpportunityLead(null))}>
           <div className="crm-modal-card" style={{ maxWidth: '540px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <div>
@@ -1002,7 +1003,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
       )}
 
       {nurtureLead && (
-        <div className="crm-modal-backdrop" onClick={() => setNurtureLead(null)}>
+        <div {...getModalBackdropProps(() => setNurtureLead(null))}>
           <div className="crm-modal-card" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <div>

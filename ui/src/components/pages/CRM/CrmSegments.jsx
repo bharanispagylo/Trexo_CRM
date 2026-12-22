@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 const EMPTY_SEGMENT = {
@@ -221,7 +222,7 @@ export default function CrmSegments({ isActive = true, onNavigate }) {
       </div>
 
       {showModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+        <div {...getModalBackdropProps(() => setShowModal(false))}>
           <div className="crm-modal-card" style={{ maxWidth: '620px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">{editingSegment ? 'Edit Segment' : 'Create Segment'}</h3>
@@ -329,7 +330,7 @@ export default function CrmSegments({ isActive = true, onNavigate }) {
       )}
 
       {(previewData || loadingPreview) && (
-        <div className="crm-modal-backdrop" onClick={() => setPreviewData(null)}>
+        <div {...getModalBackdropProps(() => setPreviewData(null))}>
           <div className="crm-modal-card" style={{ maxWidth: '720px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">

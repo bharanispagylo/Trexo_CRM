@@ -3,6 +3,7 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmEmailModal from './CrmEmailModal';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 export default function CrmEmailLists({ isActive = true }) {
@@ -377,7 +378,7 @@ export default function CrmEmailLists({ isActive = true }) {
       </div>
 
       {showListModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowListModal(false)}>
+        <div {...getModalBackdropProps(() => setShowListModal(false))}>
           <div className="crm-modal-card" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">{editingList ? 'Edit Email List' : 'Create Email List'}</h3>
@@ -417,7 +418,7 @@ export default function CrmEmailLists({ isActive = true }) {
       )}
 
       {showAddContactsModal && selectedList && (
-        <div className="crm-modal-backdrop" onClick={() => setShowAddContactsModal(false)}>
+        <div {...getModalBackdropProps(() => setShowAddContactsModal(false))}>
           <div className="crm-modal-card" style={{ maxWidth: '600px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">Add Central Contacts to "{selectedList.name}"</h3>
@@ -489,7 +490,7 @@ export default function CrmEmailLists({ isActive = true }) {
       )}
 
       {showImportModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowImportModal(false)}>
+        <div {...getModalBackdropProps(() => setShowImportModal(false))}>
           <div className="crm-modal-card" style={{ maxWidth: '640px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">Import CSV Contacts</h3>

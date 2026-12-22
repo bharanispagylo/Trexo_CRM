@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 const ACTIVITY_TYPES = ['All', 'Call', 'Meeting', 'Task', 'Note'];
@@ -270,7 +271,7 @@ export default function CrmActivities({ isActive = true }) {
       </div>
 
       {showModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+        <div {...getModalBackdropProps(() => setShowModal(false))}>
           <div className="crm-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">{editingActivity ? 'Edit Activity' : 'Log Activity'}</h3>

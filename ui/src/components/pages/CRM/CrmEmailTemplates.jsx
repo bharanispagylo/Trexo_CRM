@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 const EMPTY_TEMPLATE = {
@@ -272,7 +273,7 @@ export default function CrmEmailTemplates({ isActive = true }) {
       </div>
 
       {showModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+        <div {...getModalBackdropProps(() => setShowModal(false))}>
           <div className="crm-modal-card" style={{ maxWidth: '780px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">{editingTemplate ? 'Edit Email Template' : 'Create Email Template'}</h3>
@@ -384,7 +385,7 @@ export default function CrmEmailTemplates({ isActive = true }) {
       )}
 
       {testModalTemplate && (
-        <div className="crm-modal-backdrop" onClick={() => setTestModalTemplate(null)}>
+        <div {...getModalBackdropProps(() => setTestModalTemplate(null))}>
           <div className="crm-modal-card" style={{ maxWidth: '460px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">Send Test Email — {testModalTemplate.name}</h3>

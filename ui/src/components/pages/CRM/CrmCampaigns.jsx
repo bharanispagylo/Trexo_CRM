@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 const EMPTY_CAMPAIGN = {
@@ -251,7 +252,7 @@ export default function CrmCampaigns({ isActive = true, onNavigate }) {
       </div>
 
       {showModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+        <div {...getModalBackdropProps(() => setShowModal(false))}>
           <div className="crm-modal-card" style={{ maxWidth: '680px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">Create Email Campaign</h3>

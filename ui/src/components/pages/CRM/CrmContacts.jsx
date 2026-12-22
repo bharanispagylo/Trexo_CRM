@@ -6,6 +6,7 @@ import CrmCustomFieldsInput from './CrmCustomFieldsInput';
 import CrmEmailModal from './CrmEmailModal';
 import CrmCardScannerModal from './CrmCardScannerModal';
 import CrmScannedPickerModal from './CrmScannedPickerModal';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 const EMPTY_CONTACT = {
@@ -385,7 +386,7 @@ export default function CrmContacts({ isActive = true, onNavigate }) {
       </div>
 
       {showModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+        <div {...getModalBackdropProps(() => setShowModal(false))}>
           <div className="crm-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">{editingContact ? 'Edit Contact' : 'Create Contact'}</h3>
@@ -519,7 +520,7 @@ export default function CrmContacts({ isActive = true, onNavigate }) {
       )}
 
       {detailContact && (
-        <div className="crm-modal-backdrop" onClick={() => setDetailContact(null)}>
+        <div {...getModalBackdropProps(() => setDetailContact(null))}>
           <div className="crm-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <div>

@@ -3,6 +3,7 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCardScannerModal from './CrmCardScannerModal';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 export default function CrmScannedContacts({ isActive = true }) {
@@ -222,7 +223,7 @@ export default function CrmScannedContacts({ isActive = true }) {
       </div>
 
       {editingItem && (
-        <div className="crm-modal-backdrop" onClick={() => setEditingItem(null)}>
+        <div {...getModalBackdropProps(() => setEditingItem(null))}>
           <div className="crm-modal-card" style={{ maxWidth: '660px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">Edit Scanned Contact</h3>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 export default function CrmScannedPickerModal({
@@ -68,7 +69,7 @@ export default function CrmScannedPickerModal({
   };
 
   return (
-    <div className="crm-modal-backdrop" onClick={onClose}>
+    <div {...getModalBackdropProps(onClose)}>
       <div className="crm-modal-card" style={{ maxWidth: '680px' }} onClick={(e) => e.stopPropagation()}>
         <div className="crm-modal-header">
           <div>

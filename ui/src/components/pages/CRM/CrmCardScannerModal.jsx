@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { scanVisitingCardImage } from '../../../utils/cardScanner';
 import { useAlert } from '../../../context/AlertContext';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 export default function CrmCardScannerModal({
@@ -256,7 +257,7 @@ export default function CrmCardScannerModal({
   };
 
   return (
-    <div className="crm-modal-backdrop" onClick={handleClose}>
+    <div {...getModalBackdropProps(handleClose)}>
       <div className="crm-modal-card" style={{ maxWidth: '740px' }} onClick={(e) => e.stopPropagation()}>
         <div className="crm-modal-header">
           <div>

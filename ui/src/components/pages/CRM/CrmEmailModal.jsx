@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 export default function CrmEmailModal({
@@ -70,7 +71,7 @@ export default function CrmEmailModal({
   };
 
   return (
-    <div className="crm-modal-backdrop" onClick={onClose}>
+    <div {...getModalBackdropProps(onClose)}>
       <div className="crm-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="crm-modal-header">
           <div>

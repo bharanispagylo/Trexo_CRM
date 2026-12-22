@@ -119,7 +119,14 @@ export function AlertProvider({ children }) {
             backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center',
             justifyContent: 'center', zIndex: 99999, animation: 'fadeIn 0.15s ease',
           }}
-          onClick={e => { if (e.target === e.currentTarget) closeTop(current.id); }}
+          onMouseDown={e => {
+            e.currentTarget.dataset.backdropMousedown = e.target === e.currentTarget ? '1' : '0';
+          }}
+          onClick={e => {
+            const startedOnBackdrop = e.currentTarget.dataset.backdropMousedown === '1';
+            e.currentTarget.dataset.backdropMousedown = '0';
+            if (startedOnBackdrop && e.target === e.currentTarget) closeTop(current.id);
+          }}
         >
           <div
             style={{

@@ -4,6 +4,7 @@ import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCustomFieldsInput from './CrmCustomFieldsInput';
 import CrmCardScannerModal from './CrmCardScannerModal';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 const EMPTY_COMPANY = {
@@ -229,7 +230,7 @@ export default function CrmCompanies({ isActive = true, onNavigate }) {
       </div>
 
       {showModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+        <div {...getModalBackdropProps(() => setShowModal(false))}>
           <div className="crm-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">{editingCompany ? 'Edit Company' : 'Create Company'}</h3>
@@ -295,7 +296,7 @@ export default function CrmCompanies({ isActive = true, onNavigate }) {
       )}
 
       {detailCompany && (
-        <div className="crm-modal-backdrop" onClick={() => setDetailCompany(null)}>
+        <div {...getModalBackdropProps(() => setDetailCompany(null))}>
           <div className="crm-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <div>

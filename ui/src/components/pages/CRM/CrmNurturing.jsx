@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
 const EMPTY_STEP = (stepOrder = 1) => ({
@@ -559,7 +560,7 @@ export default function CrmNurturing({ isActive = true, onNavigate }) {
       </div>
 
       {showModal && (
-        <div className="crm-modal-backdrop" onClick={() => setShowModal(false)}>
+        <div {...getModalBackdropProps(() => setShowModal(false))}>
           <div className="crm-modal-card" style={{ maxWidth: '800px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">{editingWorkflow ? 'Edit Follow-Up Sequence' : 'Create Follow-Up Sequence'}</h3>
@@ -753,7 +754,7 @@ export default function CrmNurturing({ isActive = true, onNavigate }) {
       )}
 
       {showEnrollModal && selectedWorkflow && (
-        <div className="crm-modal-backdrop" onClick={() => setShowEnrollModal(false)}>
+        <div {...getModalBackdropProps(() => setShowEnrollModal(false))}>
           <div className="crm-modal-card" style={{ maxWidth: '640px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">Enroll Possible Leads in "{selectedWorkflow.name}"</h3>
