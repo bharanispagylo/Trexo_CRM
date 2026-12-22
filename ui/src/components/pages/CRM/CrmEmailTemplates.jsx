@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
@@ -6,7 +6,7 @@ import './CrmModule.css';
 
 const EMPTY_TEMPLATE = {
   name: '',
-  category: 'Outreach',
+  category: 'Campaign',
   subject: 'Quick update for {{name}} at {{company}}',
   textBody:
     'Hi {{name}},\n\nHope you are doing well.\n\nOnly the recipient name and company change automatically when sent—keeping your message consistent across leads and contacts.\n\nBest regards,\nSpagylo Team',
@@ -20,8 +20,16 @@ const renderPreview = (str, ctx) =>
     .replace(/\{\{\s*company\s*\}\}/gi, ctx.company)
     .replace(/\{\{\s*designation\s*\}\}/gi, ctx.designation);
 
+const TEMPLATE_SECTIONS = [
+  { id: 'All', label: 'All Templates' },
+  { id: 'Campaign', label: 'Campaign Templates' },
+  { id: 'Outreach', label: 'Outreach & Follow-Up' },
+  { id: 'Newsletter', label: 'Newsletter' }
+];
+
 export default function CrmEmailTemplates({ isActive = true }) {
   const [templates, setTemplates] = useState([]);
+  const [activeCategoryTab, setActiveCategoryTab] = useState('All');
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState(null);
@@ -53,6 +61,22 @@ export default function CrmEmailTemplates({ isActive = true }) {
   }, [fetchTemplates]);
 
   useAutoRefresh(() => fetchTemplates(true), isActive, ['/crm']);
+
+  const filteredTemplates = useMemo(() => {
+    if (activeCategoryTab === 'All') return templates;
+    if (activeCategoryTab === 'Outreach') {
+      return templates.filter((t) => ['Outreach', 'Sales Follow-Up', 'General'].includes(t.category || 'General'));
+    }
+    return templates.filter((t) => (t.category || 'General') === activeCategoryTab);
+  }, [templates, activeCategoryTab]);
+
+  const campaignCount = templates.filter((t) => (t.category || '') === 'Campaign').length;
+
+  const openCreateWithCategory = (defaultCat = 'Campaign') => {
+    setEditingTemplate(null);
+    setForm({ ...EMPTY_TEMPLATE, category: defaultCat });
+    setShowModal(true);
+  };
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -120,22 +144,43 @@ export default function CrmEmailTemplates({ isActive = true }) {
         <div>
           <h2 className="crm-page-heading">Email Templates</h2>
           <p className="crm-page-subheading">
-            Create reusable templates with personalisation variables (<code>{'{{name}}'}</code>, <code>{'{{company}}'}</code>) so only recipient details change while the message stays identical.
+            Dedicated <strong>Campaign Templates</strong> & reusable personalisation templates (<code>{'{{name}}'}</code>, <code>{'{{company}}'}</code>).
           </p>
         </div>
         <div className="crm-toolbar-right">
           <button
             type="button"
+            className="crm-btn-secondary"
+            onClick={() => openCreateWithCategory('Campaign')}
+          >
+            + New Campaign Template
+          </button>
+          <button
+            type="button"
             className="crm-btn-primary"
-            onClick={() => {
-              setEditingTemplate(null);
-              setForm(EMPTY_TEMPLATE);
-              setShowModal(true);
-            }}
+            onClick={() => openCreateWithCategory(activeCategoryTab === 'Newsletter' ? 'Newsletter' : 'Outreach')}
           >
             + New Email Template
           </button>
         </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        {TEMPLATE_SECTIONS.map((tab) => {
+          const active = activeCategoryTab === tab.id;
+          const badge = tab.id === 'Campaign' ? ` (${campaignCount})` : tab.id === 'All' ? ` (${templates.length})` : '';
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={active ? 'crm-btn-primary' : 'crm-btn-secondary'}
+              style={{ fontSize: '12.5px', padding: '0.4rem 0.85rem' }}
+              onClick={() => setActiveCategoryTab(tab.id)}
+            >
+              {tab.label}{badge}
+            </button>
+          );
+        })}
       </div>
 
       <div className="crm-card">
@@ -144,7 +189,7 @@ export default function CrmEmailTemplates({ isActive = true }) {
             <thead>
               <tr>
                 <th>Template Name</th>
-                <th>Category</th>
+                <th>Section / Category</th>
                 <th>Subject Pattern</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -156,14 +201,14 @@ export default function CrmEmailTemplates({ isActive = true }) {
                     Loading templates...
                   </td>
                 </tr>
-              ) : templates.length === 0 ? (
+              ) : filteredTemplates.length === 0 ? (
                 <tr>
                   <td colSpan="4" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
-                    No email templates yet.
+                    No templates in this section yet.
                   </td>
                 </tr>
               ) : (
-                templates.map((tpl) => (
+                filteredTemplates.map((tpl) => (
                   <tr key={tpl.id}>
                     <td>
                       <strong style={{ color: '#0f172a' }}>{tpl.name}</strong>
@@ -171,7 +216,11 @@ export default function CrmEmailTemplates({ isActive = true }) {
                         {tpl.textBody || 'HTML template'}
                       </div>
                     </td>
-                    <td><span className="crm-pill-badge">{tpl.category || 'General'}</span></td>
+                    <td>
+                      <span className={`crm-pill-badge ${(tpl.category || '') === 'Campaign' ? 'purple' : ''}`}>
+                        {tpl.category || 'General'}
+                      </span>
+                    </td>
                     <td>{tpl.subject}</td>
                     <td style={{ textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
@@ -241,12 +290,13 @@ export default function CrmEmailTemplates({ isActive = true }) {
                   />
                 </div>
                 <div className="crm-form-field">
-                  <label className="crm-field-label">Category</label>
+                  <label className="crm-field-label">Section / Category</label>
                   <select
                     className="crm-select"
                     value={form.category}
                     onChange={(e) => setForm({ ...form, category: e.target.value })}
                   >
+                    <option value="Campaign">Campaign</option>
                     <option value="Outreach">Outreach</option>
                     <option value="Sales Follow-Up">Sales Follow-Up</option>
                     <option value="Newsletter">Newsletter</option>

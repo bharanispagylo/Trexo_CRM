@@ -5,13 +5,13 @@ const FREE_EMAIL_DOMAINS = new Set([
   'live.com', 'icloud.com', 'proton.me', 'protonmail.com', 'aol.com', 'rediffmail.com'
 ]);
 
-const DESIGNATION_REGEX = /\b(ceo|cto|cfo|coo|cmo|cio|founder|co-founder|cofounder|managing\s+director|director|vice\s+president|vp|president|partner|proprietor|owner|head\s+of|head|manager|lead|consultant|architect|engineer|developer|designer|executive|officer|analyst|specialist|coordinator|representative|associate|sales|marketing|advisor)\b/i;
+const DESIGNATION_REGEX = /\b(ceo|cto|cfo|coo|cmo|cio|founder|co-founder|cofounder|managing\s+director|director|vice\s+president|vp|president|partner|proprietor|owner|head\s+of|head|manager|lead|consultant|architect|engineer|developer|designer|executive|officer|analyst|specialist|coordinator|representative|associate|sales|marketing|advisor|doctor|dr\.?|advocate|ca)\b/i;
 
-const COMPANY_SUFFIX_REGEX = /\b(pvt\.?|private|ltd\.?|limited|llp|llc|inc\.?|corp\.?|corporation|technologies|technology|tech|solutions|systems|software|services|consulting|consultancy|studio|labs|digital|agency|enterprises|industries|group|holdings|ventures|associates|traders|infotech|media)\b/i;
+const COMPANY_SUFFIX_REGEX = /\b(pvt\.?|private|ltd\.?|limited|llp|llc|inc\.?|corp\.?|corporation|technologies|technology|tech|solutions|systems|software|services|consulting|consultancy|studio|labs|digital|agency|enterprises|industries|group|holdings|ventures|associates|traders|infotech|media|builders|clinic|hospital|academy|exports|imports|logistics|networks|creations|designs|marketing|global|international)\b/i;
 
-const ADDRESS_REGEX = /\b(road|rd|street|st|avenue|ave|lane|ln|cross|main|floor|flr|suite|ste|block|sector|phase|plot|no\.?|building|bldg|tower|plaza|complex|nagar|colony|layout|park|india|usa|uk|chennai|bengaluru|bangalore|mumbai|delhi|hyderabad|pune|coimbatore|madurai|kolkata|tamil\s*nadu)\b|\b\d{5,6}\b/i;
+const ADDRESS_REGEX = /\b(road|rd|street|st|avenue|ave|lane|ln|cross|main|floor|flr|suite|ste|block|sector|phase|plot|no\.?|building|bldg|tower|plaza|complex|nagar|colony|layout|park|extension|extn|near|opp|opposite|behind|pin|pincode|india|usa|uk|uae|chennai|bengaluru|bangalore|mumbai|delhi|hyderabad|pune|coimbatore|madurai|kolkata|ahmedabad|kochi|tamil\s*nadu|karnataka|maharashtra|telangana|kerala|gstin|gst)\b|\b\d{6}\b/i;
 
-const PHONE_LABEL_PREFIX = /^(\s*(m|mob|mobile|ph|phone|tel|cell|call|office|whatsapp|w)\s*[:.-]?\s*)/i;
+const PHONE_LABEL_PREFIX = /^(\s*(m|mob|mobile|ph|phone|tel|telephone|cell|call|office|off|whatsapp|wa|w|direct|board)\s*[:.-]?\s*)/i;
 
 const titleCaseWord = (w) => {
   if (!w) return '';
@@ -22,57 +22,238 @@ const titleCaseWord = (w) => {
 const toCleanCompanyFromDomain = (domain) => {
   if (!domain || FREE_EMAIL_DOMAINS.has(domain.toLowerCase())) return '';
   const base = domain.split('.')[0] || '';
-  if (!base) return '';
+  if (!base || base.length < 2) return '';
   return base.split(/[-_]/).map(titleCaseWord).join(' ');
 };
+
+const loadFileAsImage = (file) =>
+  new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not read the selected image file'));
+    };
+    img.src = url;
+  });
+
+const isSkinPixel = (r, g, b) => {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (!(r > 95 && g > 40 && b > 20 && max - min > 15 && Math.abs(r - g) > 15 && r > g && r > b)) {
+    return false;
+  }
+  const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+  const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+  return cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173;
+};
+
+async function detectHumanFace(img) {
+  const maxAnalysisW = 360;
+  const scale = Math.min(1, maxAnalysisW / Math.max(1, img.width));
+  const w = Math.max(60, Math.round(img.width * scale));
+  const h = Math.max(60, Math.round(img.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+
+  // Layer 1: Native browser FaceDetector API (Chrome / Edge when enabled)
+  if (typeof window !== 'undefined' && typeof window.FaceDetector === 'function') {
+    try {
+      const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
+      const faces = await detector.detect(canvas);
+      if (Array.isArray(faces) && faces.length > 0) {
+        const significantFace = faces.some((f) => {
+          const box = f?.boundingBox;
+          return box && box.width >= w * 0.12 && box.height >= h * 0.12;
+        });
+        if (significantFace) {
+          throw new Error('Human face detected! Please scan a visiting card instead of a person.');
+        }
+      }
+    } catch (err) {
+      if (err.message && err.message.includes('Human face detected')) throw err;
+      // Ignore unsupported FaceDetector runtime error and proceed to heuristic
+    }
+  }
+
+  // Layer 2: Central portrait skin-tone vs sharp text-edge heuristic
+  const { data } = ctx.getImageData(0, 0, w, h);
+  let centralPixels = 0;
+  let centralSkin = 0;
+  let totalPixels = 0;
+  let totalSkin = 0;
+  let sharpTextTransitions = 0;
+
+  const cxMin = Math.floor(w * 0.22);
+  const cxMax = Math.floor(w * 0.78);
+  const cyMin = Math.floor(h * 0.12);
+  const cyMax = Math.floor(h * 0.84);
+
+  for (let y = 0; y < h; y += 2) {
+    let prevLum = -1;
+    for (let x = 0; x < w; x += 2) {
+      const idx = (y * w + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (prevLum >= 0 && Math.abs(lum - prevLum) > 55) {
+        sharpTextTransitions += 1;
+      }
+      prevLum = lum;
+
+      totalPixels += 1;
+      const skin = isSkinPixel(r, g, b);
+      if (skin) totalSkin += 1;
+      if (x >= cxMin && x <= cxMax && y >= cyMin && y <= cyMax) {
+        centralPixels += 1;
+        if (skin) centralSkin += 1;
+      }
+    }
+  }
+
+  const centralSkinRatio = centralPixels > 0 ? centralSkin / centralPixels : 0;
+  const totalSkinRatio = totalPixels > 0 ? totalSkin / totalPixels : 0;
+  const sharpEdgeRatio = totalPixels > 0 ? sharpTextTransitions / totalPixels : 0;
+
+  if ((centralSkinRatio > 0.26 || totalSkinRatio > 0.30) && sharpEdgeRatio < 0.085) {
+    throw new Error('Human face or portrait photo detected! Please scan a visiting card instead of a face.');
+  }
+}
+
+function preprocessCardCanvas(img) {
+  const targetMinWidth = 1400;
+  const scale = img.width < targetMinWidth ? Math.min(2.5, targetMinWidth / Math.max(1, img.width)) : 1;
+  const w = Math.round(img.width * scale);
+  const h = Math.round(img.height * scale);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const px = imgData.data;
+
+  let minL = 255;
+  let maxL = 0;
+  const lums = new Uint8Array(px.length / 4);
+  for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
+    const lum = Math.round(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
+    lums[p] = lum;
+    if (lum < minL) minL = lum;
+    if (lum > maxL) maxL = lum;
+  }
+
+  const range = Math.max(25, maxL - minL);
+  for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
+    let norm = ((lums[p] - minL) / range) * 255;
+    // Slight contrast S-curve to sharpen printed text on card stock
+    norm = norm < 128 ? norm * 0.9 : Math.min(255, 128 + (norm - 128) * 1.15);
+    const val = Math.max(0, Math.min(255, Math.round(norm)));
+    px[i] = val;
+    px[i + 1] = val;
+    px[i + 2] = val;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
+}
+
+const cleanEmailText = (text) =>
+  String(text || '')
+    .replace(/\s*@\s*/g, '@')
+    .replace(/@([A-Za-z0-9-]+)\s+\.\s*([A-Za-z]{2,})/g, '@$1.$2');
+
+const sanitizeOcrPhoneCandidate = (str) =>
+  String(str || '')
+    .replace(/[Oo]/g, '0')
+    .replace(/[Il|]/g, '1');
 
 export function parseVisitingCardText(rawText) {
   const normalizedText = String(rawText || '')
     .replace(/\r/g, '\n')
-    .replace(/[|•]/g, '\n');
+    .replace(/[|•·]/g, '\n');
 
   const lines = normalizedText
     .split('\n')
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .filter((line) => line.length >= 2);
 
-  // 1. Extract Email
-  const emailMatch = normalizedText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-  const email = emailMatch ? emailMatch[0].trim() : '';
+  // 1. Extract ALL Emails (primary + alternate)
+  const emailReadyText = cleanEmailText(normalizedText);
+  const emailMatches = emailReadyText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [];
+  const emails = [];
+  for (const em of emailMatches) {
+    const cleaned = em.replace(/[.,;:)\]]+$/, '').trim();
+    if (cleaned && !emails.some((x) => x.toLowerCase() === cleaned.toLowerCase())) {
+      emails.push(cleaned);
+    }
+  }
+  const email = emails[0] || '';
+  const alternateEmail = emails[1] || '';
 
-  // 2. Extract Website
-  const websiteMatch = normalizedText.match(/(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi);
+  // 2. Extract Website (skip emails & domains inside email addresses)
+  const websiteMatches = normalizedText.match(/(?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+(?:\/[^\s,)]*)?/gi);
   let website = '';
-  if (websiteMatch) {
-    for (const candidate of websiteMatch) {
-      const lower = candidate.toLowerCase();
-      if (lower.includes('@') || (email && email.toLowerCase().includes(lower))) continue;
-      if (/\.(com|in|co\.in|org|net|io|ai|co|biz|info|tech|dev|us|uk)$/i.test(lower) || lower.startsWith('http') || lower.startsWith('www.')) {
-        website = lower.startsWith('http') ? candidate : `https://${candidate}`;
+  if (websiteMatches) {
+    for (const candidate of websiteMatches) {
+      const lower = candidate.toLowerCase().replace(/[.,;:)]+$/, '');
+      if (lower.includes('@') || emails.some((e) => e.toLowerCase().includes(lower))) continue;
+      if (
+        /\.(com|in|co\.in|org|net|io|ai|co|biz|info|tech|dev|us|uk|edu|gov)$/i.test(lower) ||
+        lower.startsWith('http') ||
+        lower.startsWith('www.')
+      ) {
+        website = lower.startsWith('http') ? candidate.replace(/[.,;:)]+$/, '') : `https://${lower}`;
         break;
       }
     }
   }
 
-  // 3. Extract Phone numbers
+  // 3. Extract Phone numbers (primary + alternate, avoiding pincodes/years)
   const phones = [];
+  const pushPhoneIfValid = (rawNum, hasPhoneLabel) => {
+    const clean = rawNum.trim().replace(/\s+/g, ' ');
+    const digits = clean.replace(/\D/g, '');
+    if (digits.length < (hasPhoneLabel ? 8 : 10) || digits.length > 15) return;
+    // Ignore obvious 6-digit Indian pincodes even if space-padded
+    if (digits.length === 6) return;
+    if (!phones.some((p) => p.replace(/\D/g, '') === digits)) {
+      phones.push(clean);
+    }
+  };
+
   for (const line of lines) {
-    if (/fax/i.test(line) && !/mob|mobile|cell|ph/i.test(line)) continue;
+    if (/\bfax\b/i.test(line) && !/\b(mob|mobile|cell|ph|tel|phone)\b/i.test(line)) continue;
+    if (ADDRESS_REGEX.test(line) && !PHONE_LABEL_PREFIX.test(line) && !/\+\d/.test(line)) {
+      // Skip street address lines unless explicitly prefixed or international +code
+      continue;
+    }
+    const hasLabel = PHONE_LABEL_PREFIX.test(line) || /\b(mob|mobile|ph|phone|tel|whatsapp|cell)\b/i.test(line);
     const stripped = line.replace(PHONE_LABEL_PREFIX, '');
-    const phoneMatches = stripped.match(/(?:\+?\d[\d\s\-().]{7,18}\d)/g);
+    const candidateSource = hasLabel ? sanitizeOcrPhoneCandidate(stripped) : stripped;
+    const phoneMatches = candidateSource.match(/(?:\+?\d[\d\s\-().]{7,19}\d)/g);
     if (phoneMatches) {
       for (const m of phoneMatches) {
-        const digits = m.replace(/\D/g, '');
-        if (digits.length >= 8 && digits.length <= 15) {
-          const cleanPhone = m.trim().replace(/\s+/g, ' ');
-          if (!phones.includes(cleanPhone)) phones.push(cleanPhone);
-        }
+        pushPhoneIfValid(m, hasLabel);
       }
     }
   }
   const phone = phones[0] || '';
+  const alternatePhone = phones[1] || '';
 
-  // Classify remaining lines
+  // Classify lines carefully
   let designation = '';
   let company = '';
   let name = '';
@@ -80,9 +261,9 @@ export function parseVisitingCardText(rawText) {
 
   const isContactNoiseLine = (line) => {
     const lower = line.toLowerCase();
-    if (email && lower.includes(email.toLowerCase())) return true;
+    if (emails.some((e) => lower.includes(e.toLowerCase()))) return true;
     if (website && lower.includes(website.replace(/^https?:\/\//i, '').toLowerCase())) return true;
-    if (/^(www\.|http|email|e-mail|mail|web|mob|mobile|phone|tel|fax|ph)\b/i.test(line) && /[:@]/.test(line)) return true;
+    if (/^(www\.|http|email|e-mail|mail|web|mob|mobile|phone|tel|telephone|fax|ph|whatsapp)\b/i.test(line) && /[:@.]/.test(line)) return true;
     const digitsCount = (line.match(/\d/g) || []).length;
     if (digitsCount >= 7 && line.replace(/[\d\s+\-().:/a-z]/gi, '').length <= 3) return true;
     return false;
@@ -90,7 +271,7 @@ export function parseVisitingCardText(rawText) {
 
   for (const line of lines) {
     if (isContactNoiseLine(line)) continue;
-    if (ADDRESS_REGEX.test(line)) {
+    if (ADDRESS_REGEX.test(line) && !COMPANY_SUFFIX_REGEX.test(line)) {
       addressLines.push(line);
       continue;
     }
@@ -104,30 +285,45 @@ export function parseVisitingCardText(rawText) {
     }
   }
 
-  // Pick personal Name from early clean lines not used as company/designation/address
-  for (const line of lines) {
-    if (isContactNoiseLine(line)) continue;
-    if (line === company || line === designation || addressLines.includes(line)) continue;
-    if (/\d/.test(line)) continue;
+  // Match personal Name: boost candidate whose words match the email prefix (e.g. rahul.verma@ -> Rahul Verma)
+  const emailLocalTokens = (email.split('@')[0] || '')
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((t) => t.length >= 2);
+
+  const nameCandidates = [];
+  lines.forEach((line, idx) => {
+    if (isContactNoiseLine(line)) return;
+    if (line === company || line === designation || addressLines.includes(line)) return;
+    if (/\d/.test(line)) return;
     const words = line.split(' ').filter(Boolean);
-    if (words.length >= 1 && words.length <= 5 && /^[A-Za-z.\s'-]{2,45}$/.test(line)) {
-      // If line is all caps or title case and looks like a person's name
-      if (!name) {
-        name = words.every((w) => w === w.toUpperCase() && w.length > 2)
-          ? words.map(titleCaseWord).join(' ')
-          : line;
-        continue;
-      }
-      if (!company) {
-        company = line;
-      }
+    if (words.length >= 1 && words.length <= 5 && /^[A-Za-z.\s'&-]{2,48}$/.test(line)) {
+      let score = 10 - Math.min(idx, 8);
+      const lowerLine = line.toLowerCase();
+      if (words.length >= 2 && words.length <= 3) score += 5;
+      if (emailLocalTokens.some((tok) => lowerLine.includes(tok))) score += 20;
+      if (idx > 0 && lines[idx - 1] === designation) score += 4;
+      if (idx + 1 < lines.length && lines[idx + 1] === designation) score += 8;
+      nameCandidates.push({ line, words, score });
+    }
+  });
+
+  if (nameCandidates.length > 0) {
+    nameCandidates.sort((a, b) => b.score - a.score);
+    const best = nameCandidates[0];
+    name = best.words.every((w) => w === w.toUpperCase() && w.length > 2)
+      ? best.words.map(titleCaseWord).join(' ')
+      : best.line;
+
+    if (!company) {
+      const secondary = nameCandidates.find((c) => c.line !== best.line);
+      if (secondary) company = secondary.line;
     }
   }
 
-  // Fallbacks from email domain if company still blank
+  // Fallbacks from email domain or website if company still blank
   if (!company && email) {
-    const domain = email.split('@')[1];
-    company = toCleanCompanyFromDomain(domain);
+    company = toCleanCompanyFromDomain(email.split('@')[1]);
   }
   if (!company && website) {
     const domain = website.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0];
@@ -139,8 +335,9 @@ export function parseVisitingCardText(rawText) {
     company: company.trim(),
     designation: designation.trim(),
     email: email.trim(),
+    alternateEmail: alternateEmail.trim(),
     phone: phone.trim(),
-    alternatePhone: phones[1] || '',
+    alternatePhone: alternatePhone.trim(),
     website: website.trim(),
     address: addressLines.join(', ').trim(),
     rawText: normalizedText.trim()
@@ -149,13 +346,34 @@ export function parseVisitingCardText(rawText) {
 
 export async function scanVisitingCardImage(file, onProgress) {
   if (!file) throw new Error('Please choose a visiting card image');
-  const result = await Tesseract.recognize(file, 'eng', {
+  const img = await loadFileAsImage(file);
+
+  // Reject selfies / human faces before running OCR
+  await detectHumanFace(img);
+
+  const preprocessedCanvas = preprocessCardCanvas(img);
+  const result = await Tesseract.recognize(preprocessedCanvas, 'eng', {
     logger: (info) => {
       if (info?.status === 'recognizing text' && typeof onProgress === 'function') {
         onProgress(Math.round((info.progress || 0) * 100));
       }
     }
   });
+
   const rawText = result?.data?.text || '';
-  return parseVisitingCardText(rawText);
+  const confidence = Number(result?.data?.confidence) || 0;
+  const parsed = parseVisitingCardText(rawText);
+
+  const alphaWords = rawText.match(/[A-Za-z]{2,}/g) || [];
+  const hasContactInfo = Boolean(
+    parsed.email || parsed.alternateEmail || parsed.phone || parsed.alternatePhone || parsed.website
+  );
+
+  if (!hasContactInfo && (alphaWords.length < 3 || confidence < 45)) {
+    throw new Error(
+      'Unable to detect valid visiting card details (a face, blank, or blurry image was captured). Please hold the visiting card clearly in frame.'
+    );
+  }
+
+  return parsed;
 }

@@ -314,16 +314,44 @@ export default function CrmCampaigns({ isActive = true, onNavigate }) {
                 </div>
               )}
               <div className="crm-form-field">
-                <label className="crm-field-label">Load Email Template</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                  <label className="crm-field-label" style={{ margin: 0 }}>Load Email Template</label>
+                  <button
+                    type="button"
+                    className="crm-link-btn"
+                    style={{ fontSize: '11px' }}
+                    onClick={() => {
+                      setShowModal(false);
+                      onNavigate('crm-templates');
+                    }}
+                  >
+                    Manage Templates →
+                  </button>
+                </div>
                 <select
                   className="crm-select"
                   value={form.templateId}
                   onChange={(e) => handleTemplatePick(e.target.value)}
                 >
                   <option value="">-- Custom Message or Pick Template --</option>
-                  {templates.map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
-                  ))}
+                  {templates.some((t) => (t.category || '') === 'Campaign') && (
+                    <optgroup label="Campaign Templates">
+                      {templates
+                        .filter((t) => (t.category || '') === 'Campaign')
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>{t.name}</option>
+                        ))}
+                    </optgroup>
+                  )}
+                  {templates.some((t) => (t.category || '') !== 'Campaign') && (
+                    <optgroup label="Other Email Templates">
+                      {templates
+                        .filter((t) => (t.category || '') !== 'Campaign')
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>{t.name} ({t.category || 'General'})</option>
+                        ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
               <div className="crm-form-field full">

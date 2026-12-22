@@ -14,7 +14,9 @@ function attachScannedContactsRoutes(
           { name: { contains: q, mode: 'insensitive' } },
           { company: { contains: q, mode: 'insensitive' } },
           { email: { contains: q, mode: 'insensitive' } },
+          { alternateEmail: { contains: q, mode: 'insensitive' } },
           { phone: { contains: q, mode: 'insensitive' } },
+          { alternatePhone: { contains: q, mode: 'insensitive' } },
           { designation: { contains: q, mode: 'insensitive' } }
         ];
       }
@@ -36,6 +38,7 @@ function attachScannedContactsRoutes(
         company,
         designation,
         email,
+        alternateEmail,
         phone,
         alternatePhone,
         website,
@@ -49,6 +52,7 @@ function attachScannedContactsRoutes(
         (name && String(name).trim()) ||
         (company && String(company).trim()) ||
         (email && String(email).trim()) ||
+        (alternateEmail && String(alternateEmail).trim()) ||
         '';
 
       if (!resolvedName) {
@@ -61,6 +65,7 @@ function attachScannedContactsRoutes(
           company: company ? String(company).trim() : null,
           designation: designation ? String(designation).trim() : null,
           email: email ? String(email).trim() : null,
+          alternateEmail: alternateEmail ? String(alternateEmail).trim() : null,
           phone: phone ? String(phone).trim() : null,
           alternatePhone: alternatePhone ? String(alternatePhone).trim() : null,
           website: website ? String(website).trim() : null,
@@ -86,6 +91,7 @@ function attachScannedContactsRoutes(
         company,
         designation,
         email,
+        alternateEmail,
         phone,
         alternatePhone,
         website,
@@ -101,6 +107,7 @@ function attachScannedContactsRoutes(
           ...(company !== undefined ? { company: company ? String(company).trim() : null } : {}),
           ...(designation !== undefined ? { designation: designation ? String(designation).trim() : null } : {}),
           ...(email !== undefined ? { email: email ? String(email).trim() : null } : {}),
+          ...(alternateEmail !== undefined ? { alternateEmail: alternateEmail ? String(alternateEmail).trim() : null } : {}),
           ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
           ...(alternatePhone !== undefined ? { alternatePhone: alternatePhone ? String(alternatePhone).trim() : null } : {}),
           ...(website !== undefined ? { website: website ? String(website).trim() : null } : {}),
@@ -156,12 +163,16 @@ function attachScannedContactsRoutes(
         }
       }
 
+      const primaryEmail = item.email || item.alternateEmail || null;
+      const primaryPhone = item.phone || item.alternatePhone || null;
+
       const combinedNotes = [
         item.notes || '',
         item.designation ? `Designation: ${item.designation}` : '',
+        item.alternateEmail ? `Alternate Email: ${item.alternateEmail}` : '',
+        item.alternatePhone ? `Alternate Phone: ${item.alternatePhone}` : '',
         item.website ? `Website: ${item.website}` : '',
-        item.address ? `Address: ${item.address}` : '',
-        item.alternatePhone ? `Alt Phone: ${item.alternatePhone}` : ''
+        item.address ? `Address: ${item.address}` : ''
       ]
         .filter(Boolean)
         .join('\n');
@@ -173,9 +184,9 @@ function attachScannedContactsRoutes(
         if (item.linkedLeadId) {
           lead = await prisma.crmLead.findUnique({ where: { id: item.linkedLeadId } }).catch(() => null);
         }
-        if (!lead && item.email) {
+        if (!lead && primaryEmail) {
           lead = await prisma.crmLead.findFirst({
-            where: { email: { equals: item.email, mode: 'insensitive' } }
+            where: { email: { equals: primaryEmail, mode: 'insensitive' } }
           });
         }
         if (!lead) {
@@ -184,8 +195,8 @@ function attachScannedContactsRoutes(
               name: item.name,
               company: item.company || null,
               companyId,
-              email: item.email || null,
-              phone: item.phone || null,
+              email: primaryEmail,
+              phone: primaryPhone,
               source: 'Visiting Card',
               sourceDetail: `Scanned from ${item.scannedFrom || 'Visiting Card'}`,
               stage: 'New',
@@ -202,17 +213,17 @@ function attachScannedContactsRoutes(
         if (item.linkedContactId) {
           contact = await prisma.crmContact.findUnique({ where: { id: item.linkedContactId } }).catch(() => null);
         }
-        if (!contact && item.email) {
+        if (!contact && primaryEmail) {
           contact = await prisma.crmContact.findFirst({
-            where: { email: { equals: item.email, mode: 'insensitive' } }
+            where: { email: { equals: primaryEmail, mode: 'insensitive' } }
           });
         }
         if (!contact) {
           contact = await prisma.crmContact.create({
             data: {
               name: item.name,
-              email: item.email || null,
-              phone: item.phone || null,
+              email: primaryEmail,
+              phone: primaryPhone,
               designation: item.designation || null,
               company: item.company || null,
               companyId,
@@ -225,13 +236,15 @@ function attachScannedContactsRoutes(
         }
         lead = await ensureLeadForContact(prisma, contact, req.crmUser.id, autoEnrollLeadInWorkflows);
         if (lead && (!lead.source || lead.source === 'Website')) {
-          lead = await prisma.crmLead.update({
-            where: { id: lead.id },
-            data: {
-              source: 'Visiting Card',
-              sourceDetail: `Scanned from ${item.scannedFrom || 'Visiting Card'}`
-            }
-          }).catch(() => lead);
+          lead = await prisma.crmLead
+            .update({
+              where: { id: lead.id },
+              data: {
+                source: 'Visiting Card',
+                sourceDetail: `Scanned from ${item.scannedFrom || 'Visiting Card'}`
+              }
+            })
+            .catch(() => lead);
         }
       }
 

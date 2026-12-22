@@ -5,10 +5,9 @@ import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCardScannerModal from './CrmCardScannerModal';
 import './CrmModule.css';
 
-export default function CrmScannedContacts({ isActive = true, onNavigate }) {
+export default function CrmScannedContacts({ isActive = true }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [showScanner, setShowScanner] = useState(false);
 
@@ -18,6 +17,7 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
     company: '',
     designation: '',
     email: '',
+    alternateEmail: '',
     phone: '',
     alternatePhone: '',
     website: '',
@@ -25,7 +25,6 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
     notes: ''
   });
   const [savingEdit, setSavingEdit] = useState(false);
-  const [promotingId, setPromotingId] = useState('');
 
   const { confirm, toast } = useAlert();
 
@@ -50,17 +49,18 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
-      if (statusFilter !== 'All' && (item.status || 'Pending') !== statusFilter) return false;
       if (!q) return true;
       return (
         (item.name || '').toLowerCase().includes(q) ||
         (item.company || '').toLowerCase().includes(q) ||
         (item.email || '').toLowerCase().includes(q) ||
+        (item.alternateEmail || '').toLowerCase().includes(q) ||
         (item.phone || '').toLowerCase().includes(q) ||
+        (item.alternatePhone || '').toLowerCase().includes(q) ||
         (item.designation || '').toLowerCase().includes(q)
       );
     });
-  }, [items, statusFilter, searchQuery]);
+  }, [items, searchQuery]);
 
   const openEditModal = (item) => {
     setEditingItem(item);
@@ -69,6 +69,7 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
       company: item.company || '',
       designation: item.designation || '',
       email: item.email || '',
+      alternateEmail: item.alternateEmail || '',
       phone: item.phone || '',
       alternatePhone: item.alternatePhone || '',
       website: item.website || '',
@@ -93,26 +94,6 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
     }
   };
 
-  const handlePromote = async (item, target) => {
-    setPromotingId(`${item.id}-${target}`);
-    try {
-      const res = await api.post(`/crm/scanned-contacts/${item.id}/promote`, { target });
-      if (res?.scannedContact) {
-        setItems((prev) => prev.map((it) => (it.id === res.scannedContact.id ? res.scannedContact : it)));
-      }
-      toast(
-        target === 'lead'
-          ? `"${item.name}" converted to Lead!`
-          : `"${item.name}" converted to Contact!`,
-        'success'
-      );
-    } catch (err) {
-      toast(err.message || `Failed to convert to ${target}`, 'error');
-    } finally {
-      setPromotingId('');
-    }
-  };
-
   const handleDelete = async (item) => {
     const ok = await confirm(`Delete scanned card "${item.name}"?`);
     if (!ok) return;
@@ -131,7 +112,7 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
         <div>
           <h2 className="crm-page-heading">Scanned Contacts</h2>
           <p className="crm-page-subheading">
-            Visiting cards scanned from anywhere appear here first. Review details or convert them into Contacts or Leads anytime.
+            Visiting cards scanned from anywhere are stored here with primary and additional contact details. Import them into <strong>Leads</strong> or <strong>Contacts</strong> directly from those sections.
           </p>
         </div>
         <div className="crm-toolbar-right">
@@ -148,16 +129,6 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-          <select
-            className="crm-filter-select saas-select"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="All">All Statuses</option>
-            <option value="Pending">Pending</option>
-            <option value="Added to Leads">Added to Leads</option>
-            <option value="Added to Contacts">Added to Contacts</option>
-          </select>
           <button type="button" className="crm-btn-primary" onClick={() => setShowScanner(true)}>
             + Scan Visiting Card
           </button>
@@ -169,12 +140,12 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
           <table className="crm-table">
             <thead>
               <tr>
-                <th>Name</th>
+                <th>Name & Website</th>
                 <th>Company & Role</th>
-                <th>Contact Details</th>
+                <th>Emails</th>
+                <th>Phone Numbers</th>
                 <th>Scanned From</th>
-                <th>Status</th>
-                <th style={{ textAlign: 'right' }}>Convert / Actions</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -209,52 +180,21 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
                     </td>
                     <td>
                       <div>{item.email || '—'}</div>
-                      {item.phone && <div style={{ fontSize: '11px', color: '#64748b' }}>{item.phone}</div>}
+                      {item.alternateEmail && (
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>{item.alternateEmail}</div>
+                      )}
+                    </td>
+                    <td>
+                      <div>{item.phone || '—'}</div>
+                      {item.alternatePhone && (
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>{item.alternatePhone}</div>
+                      )}
                     </td>
                     <td>
                       <span className="crm-pill-badge slate">{item.scannedFrom || 'Scanned Contacts'}</span>
                     </td>
-                    <td>
-                      <span
-                        className={`crm-pill-badge ${
-                          item.status === 'Pending' ? 'amber' : 'green'
-                        }`}
-                      >
-                        {item.status || 'Pending'}
-                      </span>
-                    </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        <button
-                          type="button"
-                          className="crm-btn-secondary"
-                          style={{ padding: '0.26rem 0.6rem', fontSize: '11.5px', color: '#1d4ed8', background: '#eff6ff', borderColor: '#bfdbfe' }}
-                          disabled={promotingId === `${item.id}-lead`}
-                          onClick={() => handlePromote(item, 'lead')}
-                          title="Add to CRM Leads (also links Contact)"
-                        >
-                          {promotingId === `${item.id}-lead` ? 'Converting...' : '→ Convert to Lead'}
-                        </button>
-                        <button
-                          type="button"
-                          className="crm-btn-success"
-                          style={{ padding: '0.26rem 0.6rem', fontSize: '11.5px' }}
-                          disabled={promotingId === `${item.id}-contact`}
-                          onClick={() => handlePromote(item, 'contact')}
-                          title="Add to CRM Contacts (also syncs as possible Lead)"
-                        >
-                          {promotingId === `${item.id}-contact` ? 'Converting...' : '→ Convert to Contact'}
-                        </button>
-                        {item.linkedLeadId && onNavigate && (
-                          <button
-                            type="button"
-                            className="crm-link-btn"
-                            style={{ fontSize: '11px' }}
-                            onClick={() => onNavigate(item.status === 'Added to Contacts' ? 'crm-contacts' : 'crm-leads')}
-                          >
-                            View
-                          </button>
-                        )}
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                         <button
                           type="button"
                           className="crm-btn-icon-ghost"
@@ -283,7 +223,7 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
 
       {editingItem && (
         <div className="crm-modal-backdrop" onClick={() => setEditingItem(null)}>
-          <div className="crm-modal-card" style={{ maxWidth: '640px' }} onClick={(e) => e.stopPropagation()}>
+          <div className="crm-modal-card" style={{ maxWidth: '660px' }} onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="crm-modal-title">Edit Scanned Contact</h3>
               <button type="button" className="crm-btn-icon-ghost" onClick={() => setEditingItem(null)}>✕</button>
@@ -316,7 +256,15 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
                   />
                 </div>
                 <div className="crm-form-field">
-                  <label className="crm-field-label">Email</label>
+                  <label className="crm-field-label">Website</label>
+                  <input
+                    className="crm-input"
+                    value={editForm.website}
+                    onChange={(e) => setEditForm({ ...editForm, website: e.target.value })}
+                  />
+                </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Primary Email</label>
                   <input
                     className="crm-input"
                     value={editForm.email}
@@ -324,7 +272,15 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
                   />
                 </div>
                 <div className="crm-form-field">
-                  <label className="crm-field-label">Phone</label>
+                  <label className="crm-field-label">Additional Email (2nd)</label>
+                  <input
+                    className="crm-input"
+                    value={editForm.alternateEmail}
+                    onChange={(e) => setEditForm({ ...editForm, alternateEmail: e.target.value })}
+                  />
+                </div>
+                <div className="crm-form-field">
+                  <label className="crm-field-label">Primary Phone</label>
                   <input
                     className="crm-input"
                     value={editForm.phone}
@@ -332,11 +288,11 @@ export default function CrmScannedContacts({ isActive = true, onNavigate }) {
                   />
                 </div>
                 <div className="crm-form-field">
-                  <label className="crm-field-label">Website</label>
+                  <label className="crm-field-label">Additional Phone (2nd)</label>
                   <input
                     className="crm-input"
-                    value={editForm.website}
-                    onChange={(e) => setEditForm({ ...editForm, website: e.target.value })}
+                    value={editForm.alternatePhone}
+                    onChange={(e) => setEditForm({ ...editForm, alternatePhone: e.target.value })}
                   />
                 </div>
                 <div className="crm-form-field full">

@@ -651,6 +651,7 @@ model CrmScannedContact {
   company         String?
   designation     String?
   email           String?
+  alternateEmail  String?   @map("alternate_email")
   phone           String?
   alternatePhone  String?   @map("alternate_phone")
   website         String?

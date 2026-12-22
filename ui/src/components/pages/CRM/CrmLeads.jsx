@@ -5,6 +5,7 @@ import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCustomFieldsInput from './CrmCustomFieldsInput';
 import CrmEmailModal from './CrmEmailModal';
 import CrmCardScannerModal from './CrmCardScannerModal';
+import CrmScannedPickerModal from './CrmScannedPickerModal';
 import CrmSourceAnalysisGrid from './CrmSourceAnalysisGrid';
 import './CrmModule.css';
 
@@ -94,6 +95,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
     payloadTarget: {}
   });
   const [showCardScanner, setShowCardScanner] = useState(false);
+  const [showScannedPicker, setShowScannedPicker] = useState(false);
 
   const [opportunityLead, setOpportunityLead] = useState(null);
   const [opportunityForm, setOpportunityForm] = useState({
@@ -411,6 +413,9 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
             onClick={() => setShowSourceAnalysis((v) => !v)}
           >
             {showSourceAnalysis ? 'Hide Source Analysis' : 'Lead Source Analysis'}
+          </button>
+          <button type="button" className="crm-btn-secondary" onClick={() => setShowScannedPicker(true)}>
+            From Scanned Contacts
           </button>
           <button type="button" className="crm-btn-secondary" onClick={() => setShowCardScanner(true)}>
             Scan Visiting Card
@@ -1046,6 +1051,13 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
           </div>
         </div>
       )}
+
+      <CrmScannedPickerModal
+        isOpen={showScannedPicker}
+        onClose={() => setShowScannedPicker(false)}
+        target="lead"
+        onConverted={() => fetchAll(true)}
+      />
 
       <CrmCardScannerModal
         isOpen={showCardScanner}

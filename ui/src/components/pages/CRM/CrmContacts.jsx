@@ -5,6 +5,7 @@ import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmCustomFieldsInput from './CrmCustomFieldsInput';
 import CrmEmailModal from './CrmEmailModal';
 import CrmCardScannerModal from './CrmCardScannerModal';
+import CrmScannedPickerModal from './CrmScannedPickerModal';
 import './CrmModule.css';
 
 const EMPTY_CONTACT = {
@@ -46,6 +47,7 @@ export default function CrmContacts({ isActive = true, onNavigate }) {
     payloadTarget: {}
   });
   const [showCardScanner, setShowCardScanner] = useState(false);
+  const [showScannedPicker, setShowScannedPicker] = useState(false);
 
   const { confirm, toast } = useAlert();
 
@@ -235,6 +237,9 @@ export default function CrmContacts({ isActive = true, onNavigate }) {
               Send Email ({selectedContactIds.length})
             </button>
           )}
+          <button type="button" className="crm-btn-secondary" onClick={() => setShowScannedPicker(true)}>
+            From Scanned Contacts
+          </button>
           <button type="button" className="crm-btn-secondary" onClick={() => setShowCardScanner(true)}>
             Scan Visiting Card
           </button>
@@ -603,6 +608,13 @@ export default function CrmContacts({ isActive = true, onNavigate }) {
           setSelectedContactIds([]);
           fetchAll(true);
         }}
+      />
+
+      <CrmScannedPickerModal
+        isOpen={showScannedPicker}
+        onClose={() => setShowScannedPicker(false)}
+        target="contact"
+        onConverted={() => fetchAll(true)}
       />
 
       <CrmCardScannerModal

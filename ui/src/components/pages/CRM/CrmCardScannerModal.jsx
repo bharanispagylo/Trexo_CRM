@@ -17,6 +17,7 @@ export default function CrmCardScannerModal({
   const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState(0);
   const [extracted, setExtracted] = useState(null);
+  const [scanError, setScanError] = useState('');
   const [showRawText, setShowRawText] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
@@ -24,15 +25,50 @@ export default function CrmCardScannerModal({
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const cameraTokenRef = useRef(0);
+  const isOpenRef = useRef(isOpen);
+  const scanModeRef = useRef(scanMode);
   const { toast } = useAlert();
 
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  useEffect(() => {
+    scanModeRef.current = scanMode;
+  }, [scanMode]);
+
   const stopCamera = useCallback(() => {
+    cameraTokenRef.current += 1;
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch (e) {
+          // ignore track stop error
+        }
+      });
       streamRef.current = null;
     }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
+    const videoEl = videoRef.current;
+    if (videoEl) {
+      if (videoEl.srcObject && typeof videoEl.srcObject.getTracks === 'function') {
+        videoEl.srcObject.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch (e) {
+            // ignore
+          }
+        });
+      }
+      try {
+        videoEl.pause();
+        videoEl.srcObject = null;
+        videoEl.removeAttribute('src');
+        videoEl.load();
+      } catch (e) {
+        // ignore video cleanup error
+      }
     }
     setCameraActive(false);
   }, []);
@@ -44,19 +80,25 @@ export default function CrmCardScannerModal({
       return;
     }
     stopCamera();
+    const requestToken = ++cameraTokenRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       });
+      // Immediately release hardware if modal was closed or switched mode while prompt was open
+      if (
+        requestToken !== cameraTokenRef.current ||
+        !isOpenRef.current ||
+        scanModeRef.current !== 'camera'
+      ) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       setCameraActive(true);
-      requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      });
     } catch (err) {
+      if (requestToken !== cameraTokenRef.current) return;
       console.error('Camera start failed:', err);
       setCameraError(
         err.name === 'NotAllowedError'
@@ -66,6 +108,15 @@ export default function CrmCardScannerModal({
       setCameraActive(false);
     }
   }, [stopCamera]);
+
+  // Attach active MediaStream reliably whenever <video> renders
+  useEffect(() => {
+    if (isOpen && scanMode === 'camera' && cameraActive && streamRef.current && videoRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+      }
+    }
+  }, [isOpen, scanMode, cameraActive, previewUrl]);
 
   useEffect(() => {
     return () => {
@@ -83,6 +134,7 @@ export default function CrmCardScannerModal({
       setSaving(false);
       setProgress(0);
       setExtracted(null);
+      setScanError('');
       setShowRawText(false);
       setCameraError('');
       if (previewUrl) {
@@ -96,10 +148,15 @@ export default function CrmCardScannerModal({
   useEffect(() => {
     if (isOpen && scanMode === 'camera' && !previewUrl) {
       startCamera();
-    } else if (scanMode !== 'camera') {
+    } else if (!isOpen || scanMode !== 'camera' || previewUrl) {
       stopCamera();
     }
   }, [isOpen, scanMode, previewUrl, startCamera, stopCamera]);
+
+  const handleClose = () => {
+    stopCamera();
+    onClose();
+  };
 
   if (!isOpen) return null;
 
@@ -112,17 +169,16 @@ export default function CrmCardScannerModal({
     setScanning(true);
     setProgress(0);
     setExtracted(null);
+    setScanError('');
     try {
       const parsed = await scanVisitingCardImage(file, (pct) => setProgress(pct));
       setExtracted(parsed);
-      if (!parsed.rawText) {
-        toast('Could not detect text on this image. Please try a clearer photo.', 'warning');
-      } else {
-        toast('Card details extracted! Review and save to Scanned Contacts.', 'success');
-      }
+      toast('Card details extracted! Review and save to Scanned Contacts.', 'success');
     } catch (err) {
       console.error('Visiting card scan failed:', err);
-      toast(err.message || 'Failed to scan visiting card', 'error');
+      const errMsg = err.message || 'Failed to scan visiting card';
+      setScanError(errMsg);
+      toast(errMsg, 'error');
     } finally {
       setScanning(false);
     }
@@ -139,6 +195,7 @@ export default function CrmCardScannerModal({
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    stopCamera();
     canvas.toBlob(
       (blob) => {
         if (!blob) {
@@ -159,6 +216,7 @@ export default function CrmCardScannerModal({
       setPreviewUrl('');
     }
     setExtracted(null);
+    setScanError('');
     if (scanMode === 'camera') {
       startCamera();
     } else {
@@ -175,6 +233,7 @@ export default function CrmCardScannerModal({
         company: extracted.company,
         designation: extracted.designation,
         email: extracted.email,
+        alternateEmail: extracted.alternateEmail,
         phone: extracted.phone,
         alternatePhone: extracted.alternatePhone,
         website: extracted.website,
@@ -197,16 +256,16 @@ export default function CrmCardScannerModal({
   };
 
   return (
-    <div className="crm-modal-backdrop" onClick={() => { stopCamera(); onClose(); }}>
-      <div className="crm-modal-card" style={{ maxWidth: '720px' }} onClick={(e) => e.stopPropagation()}>
+    <div className="crm-modal-backdrop" onClick={handleClose}>
+      <div className="crm-modal-card" style={{ maxWidth: '740px' }} onClick={(e) => e.stopPropagation()}>
         <div className="crm-modal-header">
           <div>
             <h3 className="crm-modal-title">Scan Visiting Card</h3>
             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-              Upload a photo or use your live camera. Extracted cards are saved to <strong>Scanned Contacts</strong> where you can convert them into Contacts or Leads.
+              Upload a photo or use your live camera. Saved cards go to <strong>Scanned Contacts</strong>.
             </div>
           </div>
-          <button type="button" className="crm-btn-icon-ghost" onClick={() => { stopCamera(); onClose(); }}>✕</button>
+          <button type="button" className="crm-btn-icon-ghost" onClick={handleClose}>✕</button>
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.9rem' }}>
@@ -215,6 +274,7 @@ export default function CrmCardScannerModal({
             className={scanMode === 'upload' ? 'crm-btn-primary' : 'crm-btn-secondary'}
             style={{ fontSize: '12.5px', padding: '0.42rem 0.9rem' }}
             onClick={() => {
+              stopCamera();
               setScanMode('upload');
               setCameraError('');
             }}
@@ -226,8 +286,10 @@ export default function CrmCardScannerModal({
             className={scanMode === 'camera' ? 'crm-btn-primary' : 'crm-btn-secondary'}
             style={{ fontSize: '12.5px', padding: '0.42rem 0.9rem' }}
             onClick={() => {
+              if (previewUrl) URL.revokeObjectURL(previewUrl);
               setPreviewUrl('');
               setExtracted(null);
+              setScanError('');
               setScanMode('camera');
             }}
           >
@@ -280,7 +342,10 @@ export default function CrmCardScannerModal({
                   <button
                     type="button"
                     className="crm-btn-secondary"
-                    onClick={() => setScanMode('upload')}
+                    onClick={() => {
+                      stopCamera();
+                      setScanMode('upload');
+                    }}
                   >
                     Switch to File Upload
                   </button>
@@ -326,6 +391,23 @@ export default function CrmCardScannerModal({
             >
               {scanMode === 'camera' ? 'Retake Camera Photo' : 'Upload Different Card'}
             </button>
+          </div>
+        )}
+
+        {scanError && !scanning && (
+          <div
+            style={{
+              marginTop: '0.9rem',
+              padding: '0.85rem 1rem',
+              borderRadius: '8px',
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#b91c1c',
+              fontSize: '12.5px',
+              fontWeight: 600
+            }}
+          >
+            {scanError}
           </div>
         )}
 
@@ -375,7 +457,15 @@ export default function CrmCardScannerModal({
                 />
               </div>
               <div className="crm-form-field">
-                <label className="crm-field-label">Email</label>
+                <label className="crm-field-label">Website</label>
+                <input
+                  className="crm-input"
+                  value={extracted.website}
+                  onChange={(e) => setExtracted({ ...extracted, website: e.target.value })}
+                />
+              </div>
+              <div className="crm-form-field">
+                <label className="crm-field-label">Primary Email</label>
                 <input
                   className="crm-input"
                   value={extracted.email}
@@ -383,7 +473,16 @@ export default function CrmCardScannerModal({
                 />
               </div>
               <div className="crm-form-field">
-                <label className="crm-field-label">Phone Number</label>
+                <label className="crm-field-label">Additional Email (2nd)</label>
+                <input
+                  className="crm-input"
+                  placeholder="Optional second email"
+                  value={extracted.alternateEmail || ''}
+                  onChange={(e) => setExtracted({ ...extracted, alternateEmail: e.target.value })}
+                />
+              </div>
+              <div className="crm-form-field">
+                <label className="crm-field-label">Primary Phone Number</label>
                 <input
                   className="crm-input"
                   value={extracted.phone}
@@ -391,11 +490,12 @@ export default function CrmCardScannerModal({
                 />
               </div>
               <div className="crm-form-field">
-                <label className="crm-field-label">Website</label>
+                <label className="crm-field-label">Additional Phone Number (2nd)</label>
                 <input
                   className="crm-input"
-                  value={extracted.website}
-                  onChange={(e) => setExtracted({ ...extracted, website: e.target.value })}
+                  placeholder="Optional second contact number"
+                  value={extracted.alternatePhone || ''}
+                  onChange={(e) => setExtracted({ ...extracted, alternatePhone: e.target.value })}
                 />
               </div>
               <div className="crm-form-field full">
@@ -423,7 +523,7 @@ export default function CrmCardScannerModal({
             )}
 
             <div className="crm-modal-actions">
-              <button type="button" className="crm-btn-secondary" onClick={() => { stopCamera(); onClose(); }}>
+              <button type="button" className="crm-btn-secondary" onClick={handleClose}>
                 Cancel
               </button>
               {onNavigate && targetLabel !== 'Scanned Contacts' && (

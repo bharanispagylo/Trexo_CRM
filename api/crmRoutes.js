@@ -463,6 +463,7 @@ async function ensureCrmTables(prisma) {
         "company" TEXT,
         "designation" TEXT,
         "email" TEXT,
+        "alternate_email" TEXT,
         "phone" TEXT,
         "alternate_phone" TEXT,
         "website" TEXT,
@@ -479,6 +480,7 @@ async function ensureCrmTables(prisma) {
         CONSTRAINT "crm_scanned_contacts_pkey" PRIMARY KEY ("id")
       );
     `);
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "alternate_email" TEXT;');
     await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_scanned_contacts_status" ON "crm_scanned_contacts"("status");');
 
     const constraints = [

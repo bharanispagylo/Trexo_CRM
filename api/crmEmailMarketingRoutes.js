@@ -25,7 +25,29 @@ const parseTagsString = (tagsValue) => {
     .filter(Boolean);
 };
 
+const STARTER_CAMPAIGN_TEMPLATES = [
+  {
+    name: 'Product Launch & Demo Campaign',
+    category: 'Campaign',
+    subject: 'Exclusive showcase for {{name}} at {{company}}',
+    textBody:
+      'Hi {{name}},\n\nWe are excited to share our newest capabilities tailored for growing teams like {{company}}.\n\nReply directly to this campaign email to book a personalized walkthrough for your team.\n\nBest regards,\nSpagylo Team',
+    htmlBody:
+      '<p>Hi <strong>{{name}}</strong>,</p><p>We are excited to share our newest capabilities tailored for growing teams like <strong>{{company}}</strong>.</p><p>Reply directly to this campaign email to book a personalized walkthrough for your team.</p><p>Best regards,<br/>Spagylo Team</p>'
+  },
+  {
+    name: 'Promotional Offer & Segment Campaign',
+    category: 'Campaign',
+    subject: 'Special partnership plan for {{company}}',
+    textBody:
+      'Hi {{name}},\n\nFor a limited window, we are offering priority onboarding and custom pricing packages for {{company}}.\n\nLet us know your preferred time this week to review how this fits your goals.\n\nWarm regards,\nSpagylo Team',
+    htmlBody:
+      '<p>Hi <strong>{{name}}</strong>,</p><p>For a limited window, we are offering priority onboarding and custom pricing packages for <strong>{{company}}</strong>.</p><p>Let us know your preferred time this week to review how this fits your goals.</p><p>Warm regards,<br/>Spagylo Team</p>'
+  }
+];
+
 const STARTER_TEMPLATES = [
+  ...STARTER_CAMPAIGN_TEMPLATES,
   {
     name: 'Personalised Introduction',
     category: 'Outreach',
@@ -593,6 +615,9 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
       let templates = await prisma.crmEmailTemplate.findMany({ orderBy: { createdAt: 'desc' } });
       if (templates.length === 0) {
         await prisma.crmEmailTemplate.createMany({ data: STARTER_TEMPLATES });
+        templates = await prisma.crmEmailTemplate.findMany({ orderBy: { createdAt: 'desc' } });
+      } else if (!templates.some((t) => (t.category || '').toLowerCase() === 'campaign')) {
+        await prisma.crmEmailTemplate.createMany({ data: STARTER_CAMPAIGN_TEMPLATES });
         templates = await prisma.crmEmailTemplate.findMany({ orderBy: { createdAt: 'desc' } });
       }
       res.json(templates);
