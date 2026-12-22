@@ -386,7 +386,9 @@ export default function CrmScannedContacts({ isActive = true }) {
         isOpen={showScanner}
         onClose={() => setShowScanner(false)}
         targetLabel="Scanned Contacts"
-        onSaved={(saved) => setItems((prev) => [saved, ...prev])}
+        onSaved={(saved) =>
+          setItems((prev) => [...(Array.isArray(saved) ? saved : [saved]), ...prev])
+        }
       />
     </div>
   );

@@ -26,6 +26,9 @@ export default function CrmCardScannerModal({
   const [showRawText, setShowRawText] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [scanStatusLabel, setScanStatusLabel] = useState('Scanning visiting card with Gemini AI...');
+  const [batchCards, setBatchCards] = useState([]);
+  const [batchPreviews, setBatchPreviews] = useState([]);
 
   const fileInputRef = useRef(null);
   const backFileInputRef = useRef(null);
@@ -131,6 +134,7 @@ export default function CrmCardScannerModal({
       stopCamera();
       if (frontPreviewUrl) URL.revokeObjectURL(frontPreviewUrl);
       if (backPreviewUrl) URL.revokeObjectURL(backPreviewUrl);
+      batchPreviews.forEach((url) => URL.revokeObjectURL(url));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -144,9 +148,11 @@ export default function CrmCardScannerModal({
       setSaving(false);
       setProgress(0);
       setExtracted(null);
+      setBatchCards([]);
       setScanError('');
       setShowRawText(false);
       setCameraError('');
+      setScanStatusLabel('Scanning visiting card with Gemini AI...');
       setFrontFile(null);
       setBackFile(null);
       if (frontPreviewUrl) {
@@ -156,6 +162,10 @@ export default function CrmCardScannerModal({
       if (backPreviewUrl) {
         URL.revokeObjectURL(backPreviewUrl);
         setBackPreviewUrl('');
+      }
+      if (batchPreviews.length > 0) {
+        batchPreviews.forEach((url) => URL.revokeObjectURL(url));
+        setBatchPreviews([]);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -176,20 +186,40 @@ export default function CrmCardScannerModal({
 
   if (!isOpen) return null;
 
+  const toBatchEntry = (card, idx) => ({
+    ...card,
+    _batchId: `card_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+    selected: true,
+    expanded: idx === 0
+  });
+
   const runScan = async (nextFrontFile, nextBackFile) => {
     if (!nextFrontFile) return;
     setScanning(true);
     setProgress(0);
     setScanError('');
+    setScanStatusLabel(
+      nextBackFile
+        ? 'Scanning Front & Back sides with Gemini AI...'
+        : 'Scanning visiting card with Gemini AI...'
+    );
     try {
       const parsed = await scanVisitingCardImage(nextFrontFile, (pct) => setProgress(pct), nextBackFile);
-      setExtracted(parsed);
-      toast(
-        nextBackFile
-          ? 'Both sides extracted! Review details and save.'
-          : 'Card details extracted! Review and save to Scanned Contacts.',
-        'success'
-      );
+      const detectedList = Array.isArray(parsed?.cards) && parsed.cards.length > 0 ? parsed.cards : [parsed];
+      if (!nextBackFile && detectedList.length > 1) {
+        setExtracted(null);
+        setBatchCards(detectedList.map(toBatchEntry));
+        toast(`Detected ${detectedList.length} visiting cards in this photo! Review and save all.`, 'success');
+      } else {
+        setBatchCards([]);
+        setExtracted(parsed);
+        toast(
+          nextBackFile
+            ? 'Both sides extracted! Review details and save.'
+            : 'Card details extracted! Review and save to Scanned Contacts.',
+          'success'
+        );
+      }
     } catch (err) {
       console.error('Visiting card scan failed:', err);
       const errMsg = err.message || 'Failed to scan visiting card';
@@ -200,11 +230,74 @@ export default function CrmCardScannerModal({
     }
   };
 
+  const handleBatchFilesSelected = async (fileList) => {
+    const files = Array.from(fileList || []).filter(
+      (f) => f && (f.type?.startsWith('image/') || /\.(jpg|jpeg|png|webp|heic|gif)$/i.test(f.name || ''))
+    );
+    if (files.length === 0) return;
+    if (files.length === 1) {
+      await handleFrontSelected(files[0]);
+      return;
+    }
+
+    stopCamera();
+    setCameraSide(null);
+    if (frontPreviewUrl) URL.revokeObjectURL(frontPreviewUrl);
+    if (backPreviewUrl) URL.revokeObjectURL(backPreviewUrl);
+    batchPreviews.forEach((url) => URL.revokeObjectURL(url));
+
+    const urls = files.map((f) => URL.createObjectURL(f));
+    setFrontFile(null);
+    setFrontPreviewUrl('');
+    setBackFile(null);
+    setBackPreviewUrl('');
+    setExtracted(null);
+    setBatchPreviews(urls);
+    setBatchCards([]);
+    setScanning(true);
+    setProgress(0);
+    setScanError('');
+
+    const allCards = [];
+    const failedFiles = [];
+    for (let i = 0; i < files.length; i += 1) {
+      setScanStatusLabel(`Scanning image ${i + 1} of ${files.length} with Gemini AI...`);
+      try {
+        const res = await scanVisitingCardImage(files[i], (pct) => {
+          const overall = Math.round(((i + pct / 100) / files.length) * 100);
+          setProgress(overall);
+        });
+        const list = Array.isArray(res?.cards) && res.cards.length > 0 ? res.cards : [res];
+        list.forEach((card) => allCards.push(toBatchEntry(card, allCards.length)));
+      } catch (err) {
+        failedFiles.push(`${files[i].name}: ${err.message || 'Scan failed'}`);
+      }
+    }
+
+    setScanning(false);
+    setProgress(100);
+    if (allCards.length === 0) {
+      const msg = failedFiles[0] || 'Could not extract any visiting cards from the selected images.';
+      setScanError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
+    setBatchCards(allCards);
+    if (failedFiles.length > 0) {
+      setScanError(`Skipped ${failedFiles.length} image(s): ${failedFiles[0]}`);
+    }
+    toast(`Extracted ${allCards.length} visiting card(s)! Review and save.`, 'success');
+  };
+
   const handleFrontSelected = async (file) => {
     if (!file) return;
     stopCamera();
     setCameraSide(null);
     if (frontPreviewUrl) URL.revokeObjectURL(frontPreviewUrl);
+    batchPreviews.forEach((url) => URL.revokeObjectURL(url));
+    setBatchPreviews([]);
+    setBatchCards([]);
     const nextUrl = URL.createObjectURL(file);
     setFrontFile(file);
     setFrontPreviewUrl(nextUrl);
@@ -275,27 +368,65 @@ export default function CrmCardScannerModal({
     }
   };
 
+  const clearAllCaptures = () => {
+    if (frontPreviewUrl) URL.revokeObjectURL(frontPreviewUrl);
+    if (backPreviewUrl) URL.revokeObjectURL(backPreviewUrl);
+    batchPreviews.forEach((url) => URL.revokeObjectURL(url));
+    setFrontPreviewUrl('');
+    setFrontFile(null);
+    setBackPreviewUrl('');
+    setBackFile(null);
+    setBatchPreviews([]);
+    setBatchCards([]);
+    setExtracted(null);
+    setScanError('');
+  };
+
+  const updateBatchCard = (batchId, updater) => {
+    setBatchCards((prev) => prev.map((c) => (c._batchId === batchId ? updater(c) : c)));
+  };
+
+  const removeBatchCard = (batchId) => {
+    setBatchCards((prev) => prev.filter((c) => c._batchId !== batchId));
+  };
+
   const saveScannedCard = async (openScannedSection = false) => {
-    if (!extracted) return;
+    const selectedBatch = batchCards.filter((c) => c.selected);
+    const cardsToSave = batchCards.length > 0 ? selectedBatch : extracted ? [extracted] : [];
+    if (cardsToSave.length === 0) {
+      toast('Select at least one scanned card to save.', 'warning');
+      return;
+    }
     setSaving(true);
     try {
-      const saved = await api.post('/crm/scanned-contacts', {
-        name: extracted.name,
-        company: extracted.company,
-        designation: extracted.designation,
-        email: extracted.email,
-        alternateEmail: extracted.alternateEmail,
-        phone: extracted.phone,
-        alternatePhone: extracted.alternatePhone,
-        website: extracted.website,
-        address: extracted.address,
-        additionalAddresses: (extracted.additionalAddresses || []).map((a) => a.trim()).filter(Boolean),
-        rawText: extracted.rawText,
-        scannedFrom: targetLabel || 'Scanned Contacts'
-      });
-      toast('Saved to Scanned Contacts!', 'success');
+      const savedResults = [];
+      for (const card of cardsToSave) {
+        const saved = await api.post('/crm/scanned-contacts', {
+          name: card.name,
+          company: card.company,
+          designation: card.designation,
+          email: card.email,
+          alternateEmail: card.alternateEmail,
+          phone: card.phone,
+          alternatePhone: card.alternatePhone,
+          website: card.website,
+          address: card.address,
+          additionalAddresses: (card.additionalAddresses || []).map((a) => a.trim()).filter(Boolean),
+          rawText: card.rawText,
+          scannedFrom: targetLabel || 'Scanned Contacts'
+        });
+        savedResults.push(saved);
+      }
+      toast(
+        savedResults.length > 1
+          ? `Saved ${savedResults.length} cards to Scanned Contacts & Scanned List!`
+          : 'Saved to Scanned Contacts!',
+        'success'
+      );
       stopCamera();
-      if (onSaved) onSaved(saved);
+      if (onSaved) {
+        onSaved(savedResults.length === 1 ? savedResults[0] : savedResults);
+      }
       onClose();
       if (openScannedSection && onNavigate) {
         onNavigate('crm-scanned-contacts');
@@ -341,14 +472,7 @@ export default function CrmCardScannerModal({
             className={scanMode === 'camera' ? 'crm-btn-primary' : 'crm-btn-secondary'}
             style={{ fontSize: '12.5px', padding: '0.42rem 0.9rem' }}
             onClick={() => {
-              if (frontPreviewUrl) URL.revokeObjectURL(frontPreviewUrl);
-              if (backPreviewUrl) URL.revokeObjectURL(backPreviewUrl);
-              setFrontFile(null);
-              setFrontPreviewUrl('');
-              setBackFile(null);
-              setBackPreviewUrl('');
-              setExtracted(null);
-              setScanError('');
+              clearAllCaptures();
               setCameraSide('front');
               setScanMode('camera');
             }}
@@ -361,10 +485,10 @@ export default function CrmCardScannerModal({
           ref={fileInputRef}
           type="file"
           accept="image/*"
-          capture="environment"
+          multiple
           style={{ display: 'none' }}
           onChange={(e) => {
-            handleFrontSelected(e.target.files?.[0]);
+            handleBatchFilesSelected(e.target.files);
             e.target.value = '';
           }}
         />
@@ -476,21 +600,37 @@ export default function CrmCardScannerModal({
         ) : (
           <div
             className="crm-card-scan-dropzone"
-            onClick={() => !scanning && !frontPreviewUrl && fileInputRef.current?.click()}
+            onClick={() => !scanning && !frontPreviewUrl && batchPreviews.length === 0 && fileInputRef.current?.click()}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              if (!scanning && e.dataTransfer.files?.[0]) {
-                if (!frontFile) {
-                  handleFrontSelected(e.dataTransfer.files[0]);
+              if (!scanning && e.dataTransfer.files?.length) {
+                if (e.dataTransfer.files.length > 1 || (!frontFile && batchPreviews.length === 0)) {
+                  handleBatchFilesSelected(e.dataTransfer.files);
                 } else {
                   handleBackSelected(e.dataTransfer.files[0]);
                 }
               }
             }}
-            style={frontPreviewUrl ? { cursor: 'default', padding: '0.75rem' } : undefined}
+            style={frontPreviewUrl || batchPreviews.length > 0 ? { cursor: 'default', padding: '0.75rem' } : undefined}
           >
-            {frontPreviewUrl ? (
+            {batchPreviews.length > 0 ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.6rem', width: '100%' }}>
+                {batchPreviews.map((url, idx) => (
+                  <div key={`batch-prev-${idx}`} style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '0.2rem' }}>
+                      Photo {idx + 1}
+                    </div>
+                    <img
+                      src={url}
+                      alt={`Uploaded card ${idx + 1}`}
+                      className="crm-card-scan-preview"
+                      style={{ maxHeight: '105px', objectFit: 'cover' }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : frontPreviewUrl ? (
               <div style={{ display: 'grid', gridTemplateColumns: backPreviewUrl ? '1fr 1fr' : '1fr', gap: '0.75rem', width: '100%' }}>
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '0.3rem' }}>
@@ -524,46 +664,63 @@ export default function CrmCardScannerModal({
                   <circle cx="8.5" cy="10.5" r="1.5" />
                   <path d="M13 10h5M13 14h5M7 15c0-1 1-1.5 1.5-1.5S10 14 10 15" />
                 </svg>
-                <strong style={{ fontSize: '13px', color: '#0f172a' }}>Click to upload or drop visiting card image</strong>
-                <span style={{ fontSize: '11.5px', color: '#64748b' }}>Supports Front + Back photos (JPG, PNG, WebP)</span>
+                <strong style={{ fontSize: '13px', color: '#0f172a' }}>Click to upload or drop visiting card image(s)</strong>
+                <span style={{ fontSize: '11.5px', color: '#64748b' }}>Supports 1 photo (including multiple cards in 1 shot), Front + Back, or batch photo selection</span>
               </div>
             )}
           </div>
         )}
 
-        {frontPreviewUrl && !showingLiveCameraFeed && !scanning && (
+        {(frontPreviewUrl || batchPreviews.length > 0) && !showingLiveCameraFeed && !scanning && (
           <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.65rem' }}>
-            <button
-              type="button"
-              className="crm-btn-secondary"
-              style={{ padding: '0.32rem 0.75rem', fontSize: '12px' }}
-              onClick={() => retakeSide('front')}
-            >
-              {scanMode === 'camera' ? 'Retake Front' : 'Change Front Photo'}
-            </button>
-            <button
-              type="button"
-              className="crm-btn-primary"
-              style={{ padding: '0.32rem 0.8rem', fontSize: '12px' }}
-              onClick={() => retakeSide('back')}
-            >
-              {backPreviewUrl
-                ? scanMode === 'camera'
-                  ? 'Retake Back Side'
-                  : 'Change Back Photo'
-                : scanMode === 'camera'
-                  ? '+ Scan Back Side'
-                  : '+ Add Back Side'}
-            </button>
-            {backPreviewUrl && (
+            {batchCards.length > 0 ? (
               <button
                 type="button"
                 className="crm-btn-secondary"
-                style={{ padding: '0.32rem 0.75rem', fontSize: '12px', color: '#dc2626', borderColor: '#fecaca' }}
-                onClick={removeBackSide}
+                style={{ padding: '0.32rem 0.75rem', fontSize: '12px' }}
+                onClick={() => {
+                  clearAllCaptures();
+                  if (scanMode === 'camera') setCameraSide('front');
+                  else fileInputRef.current?.click();
+                }}
               >
-                Remove Back
+                Scan Different Cards
               </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="crm-btn-secondary"
+                  style={{ padding: '0.32rem 0.75rem', fontSize: '12px' }}
+                  onClick={() => retakeSide('front')}
+                >
+                  {scanMode === 'camera' ? 'Retake Front' : 'Change Front Photo'}
+                </button>
+                <button
+                  type="button"
+                  className="crm-btn-primary"
+                  style={{ padding: '0.32rem 0.8rem', fontSize: '12px' }}
+                  onClick={() => retakeSide('back')}
+                >
+                  {backPreviewUrl
+                    ? scanMode === 'camera'
+                      ? 'Retake Back Side'
+                      : 'Change Back Photo'
+                    : scanMode === 'camera'
+                      ? '+ Scan Back Side'
+                      : '+ Add Back Side'}
+                </button>
+                {backPreviewUrl && (
+                  <button
+                    type="button"
+                    className="crm-btn-secondary"
+                    style={{ padding: '0.32rem 0.75rem', fontSize: '12px', color: '#dc2626', borderColor: '#fecaca' }}
+                    onClick={removeBackSide}
+                  >
+                    Remove Back
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
@@ -588,7 +745,7 @@ export default function CrmCardScannerModal({
         {scanning && (
           <div style={{ marginTop: '1rem', padding: '0.85rem', borderRadius: '8px', background: '#eff6ff', border: '1px solid #bfdbfe' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', fontWeight: 600, color: '#1d4ed8', marginBottom: '0.45rem' }}>
-              <span>Scanning visiting card with Gemini AI...</span>
+              <span>{scanStatusLabel}</span>
               <span>{progress}%</span>
             </div>
             <div className="crm-stage-track">
@@ -597,7 +754,234 @@ export default function CrmCardScannerModal({
           </div>
         )}
 
-        {extracted && !scanning && (
+        {batchCards.length > 0 && !scanning && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveScannedCard(false);
+            }}
+            style={{ marginTop: '1rem' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span className="crm-pill-badge">{batchCards.length} cards detected</span>
+                <span className="crm-pill-badge green">Extracted with Google Gemini</span>
+              </div>
+              <button
+                type="button"
+                className="crm-link-btn"
+                style={{ fontSize: '12px' }}
+                onClick={() => {
+                  const allSelected = batchCards.every((c) => c.selected);
+                  setBatchCards((prev) => prev.map((c) => ({ ...c, selected: !allSelected })));
+                }}
+              >
+                {batchCards.every((c) => c.selected) ? 'Deselect All' : 'Select All'}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', maxHeight: '360px', overflowY: 'auto', paddingRight: '2px' }}>
+              {batchCards.map((card, idx) => (
+                <div
+                  key={card._batchId}
+                  style={{
+                    border: `1px solid ${card.selected ? '#93c5fd' : '#e2e8f0'}`,
+                    borderRadius: '8px',
+                    padding: '0.7rem 0.85rem',
+                    background: card.selected ? '#f8fafc' : '#ffffff'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', flex: 1 }}>
+                      <input
+                        type="checkbox"
+                        checked={card.selected}
+                        onChange={() =>
+                          updateBatchCard(card._batchId, (c) => ({ ...c, selected: !c.selected }))
+                        }
+                      />
+                      <span className="crm-pill-badge slate">#{idx + 1}</span>
+                      <div style={{ fontSize: '12.5px', color: '#0f172a' }}>
+                        <strong>{card.name || card.company || 'Unnamed Card'}</strong>
+                        {card.company && card.name && (
+                          <span style={{ color: '#475569' }}> • {card.company}</span>
+                        )}
+                        {(card.email || card.phone) && (
+                          <div style={{ fontSize: '11.5px', color: '#64748b' }}>
+                            {[card.email, card.phone].filter(Boolean).join(' • ')}
+                          </div>
+                        )}
+                      </div>
+                    </label>
+                    <div style={{ display: 'inline-flex', gap: '0.45rem', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="crm-link-btn"
+                        style={{ fontSize: '11.5px' }}
+                        onClick={() =>
+                          updateBatchCard(card._batchId, (c) => ({ ...c, expanded: !c.expanded }))
+                        }
+                      >
+                        {card.expanded ? 'Hide Fields' : 'Edit Fields'}
+                      </button>
+                      <button
+                        type="button"
+                        className="crm-btn-danger-ghost"
+                        title="Remove card"
+                        onClick={() => removeBatchCard(card._batchId)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  {card.expanded && (
+                    <div className="crm-form-grid" style={{ marginTop: '0.65rem' }}>
+                      <div className="crm-form-field">
+                        <label className="crm-field-label">Name</label>
+                        <input
+                          className="crm-input"
+                          value={card.name}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, name: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="crm-form-field">
+                        <label className="crm-field-label">Company</label>
+                        <input
+                          className="crm-input"
+                          value={card.company}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, company: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="crm-form-field">
+                        <label className="crm-field-label">Designation</label>
+                        <input
+                          className="crm-input"
+                          value={card.designation}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, designation: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="crm-form-field">
+                        <label className="crm-field-label">Website</label>
+                        <input
+                          className="crm-input"
+                          value={card.website}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, website: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="crm-form-field">
+                        <label className="crm-field-label">Primary Email</label>
+                        <input
+                          className="crm-input"
+                          value={card.email}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, email: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="crm-form-field">
+                        <label className="crm-field-label">Additional Email (2nd)</label>
+                        <input
+                          className="crm-input"
+                          value={card.alternateEmail || ''}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, alternateEmail: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="crm-form-field">
+                        <label className="crm-field-label">Primary Phone</label>
+                        <input
+                          className="crm-input"
+                          value={card.phone}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, phone: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="crm-form-field">
+                        <label className="crm-field-label">Additional Phone (2nd)</label>
+                        <input
+                          className="crm-input"
+                          value={card.alternatePhone || ''}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, alternatePhone: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="crm-form-field full">
+                        <label className="crm-field-label">Address</label>
+                        <input
+                          className="crm-input"
+                          value={card.address}
+                          onChange={(e) =>
+                            updateBatchCard(card._batchId, (c) => ({ ...c, address: e.target.value }))
+                          }
+                        />
+                      </div>
+                      {(card.additionalAddresses || []).map((addr, aIdx) => (
+                        <div key={`${card._batchId}-addr-${aIdx}`} className="crm-form-field full">
+                          <label className="crm-field-label">Address {aIdx + 2}</label>
+                          <input
+                            className="crm-input"
+                            value={addr}
+                            onChange={(e) =>
+                              updateBatchCard(card._batchId, (c) => ({
+                                ...c,
+                                additionalAddresses: (c.additionalAddresses || []).map((v, i) =>
+                                  i === aIdx ? e.target.value : v
+                                )
+                              }))
+                            }
+                          />
+                        </div>
+                      ))}
+                      {card.rawText && (
+                        <div className="crm-form-field full">
+                          <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>OCR Raw Text</div>
+                          <pre className="crm-ocr-raw-box">{formatOcrRawText(card.rawText)}</pre>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="crm-modal-actions">
+              <button type="button" className="crm-btn-secondary" onClick={handleClose}>
+                Cancel
+              </button>
+              {onNavigate && targetLabel !== 'Scanned Contacts' && (
+                <button
+                  type="button"
+                  className="crm-btn-secondary"
+                  disabled={saving || batchCards.filter((c) => c.selected).length === 0}
+                  onClick={() => saveScannedCard(true)}
+                >
+                  {saving ? 'Saving...' : `Save (${batchCards.filter((c) => c.selected).length}) & View Scanned Contacts`}
+                </button>
+              )}
+              <button
+                type="submit"
+                className="crm-btn-primary"
+                disabled={saving || batchCards.filter((c) => c.selected).length === 0}
+              >
+                {saving ? 'Saving...' : `Save All (${batchCards.filter((c) => c.selected).length}) to Scanned Contacts`}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {extracted && batchCards.length === 0 && !scanning && (
           <form
             onSubmit={(e) => {
               e.preventDefault();

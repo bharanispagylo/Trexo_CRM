@@ -485,25 +485,33 @@ function mergeParsedCards(primary, secondary) {
   };
 }
 
-const encodeImageForGemini = (img, maxEdge = 2048) => {
+const encodeImageForGemini = (img, maxEdge = 3600) => {
   const srcW = img.naturalWidth || img.width || 1000;
   const srcH = img.naturalHeight || img.height || 600;
-  const longest = Math.max(srcW, srcH);
-  const scale = longest > maxEdge ? maxEdge / longest : 1;
-  const w = Math.max(1, Math.round(srcW * scale));
-  const h = Math.max(1, Math.round(srcH * scale));
+  const renderScaled = (edgeLimit, quality) => {
+    const longest = Math.max(srcW, srcH);
+    const scale = longest > edgeLimit ? edgeLimit / longest : 1;
+    const w = Math.max(1, Math.round(srcW * scale));
+    const h = Math.max(1, Math.round(srcH * scale));
 
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, w, h);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
 
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    return dataUrl.split(',')[1] || '';
+  };
+
+  let base64 = renderScaled(maxEdge, 0.92);
+  if (base64.length > 6_500_000) {
+    base64 = renderScaled(Math.min(maxEdge, 2800), 0.85);
+  }
   return {
-    imageBase64: dataUrl.split(',')[1] || '',
+    imageBase64: base64,
     mimeType: 'image/jpeg'
   };
 };
@@ -593,9 +601,24 @@ export async function scanVisitingCardImage(file, onProgress, backFile = null) {
   const backImg = backFile ? await loadFileAsImage(backFile) : null;
   if (typeof onProgress === 'function') onProgress(15);
 
-  // Try Google Gemini Vision first for accurate small/large text & structured extraction
+  const normalizeCardShape = (c = {}, scannerTag = 'gemini') => ({
+    name: c.name || '',
+    company: c.company || '',
+    designation: c.designation || '',
+    email: c.email || '',
+    alternateEmail: c.alternateEmail || '',
+    phone: c.phone || '',
+    alternatePhone: c.alternatePhone || '',
+    website: c.website || '',
+    address: c.address || '',
+    additionalAddresses: Array.isArray(c.additionalAddresses) ? c.additionalAddresses : [],
+    rawText: c.rawText || '',
+    scanner: scannerTag
+  });
+
+  // Try Google Gemini Vision first for accurate small/large text & single or multi-card extraction
   try {
-    const maxEdge = backImg ? 1800 : 2048;
+    const maxEdge = backImg ? 2048 : 3600;
     const frontPayload = encodeImageForGemini(frontImg, maxEdge);
     const backPayload = backImg ? encodeImageForGemini(backImg, maxEdge) : null;
     if (typeof onProgress === 'function') onProgress(40);
@@ -615,18 +638,14 @@ export async function scanVisitingCardImage(file, onProgress, backFile = null) {
     }
     if (geminiResult && geminiResult.isVisitingCard) {
       if (typeof onProgress === 'function') onProgress(100);
+      const rawList =
+        Array.isArray(geminiResult.cards) && geminiResult.cards.length > 0
+          ? geminiResult.cards
+          : [geminiResult];
+      const normalizedCards = rawList.map((c) => normalizeCardShape(c, 'gemini'));
       return {
-        name: geminiResult.name || '',
-        company: geminiResult.company || '',
-        designation: geminiResult.designation || '',
-        email: geminiResult.email || '',
-        alternateEmail: geminiResult.alternateEmail || '',
-        phone: geminiResult.phone || '',
-        alternatePhone: geminiResult.alternatePhone || '',
-        website: geminiResult.website || '',
-        address: geminiResult.address || '',
-        additionalAddresses: Array.isArray(geminiResult.additionalAddresses) ? geminiResult.additionalAddresses : [],
-        rawText: geminiResult.rawText || '',
+        ...normalizedCards[0],
+        cards: normalizedCards,
         scanner: 'gemini'
       };
     }
@@ -642,15 +661,16 @@ export async function scanVisitingCardImage(file, onProgress, backFile = null) {
       onProgress(backImg ? Math.round(pct * 0.5) : pct);
     }
   });
-  if (!backImg) return frontParsed;
+  if (!backImg) {
+    const single = normalizeCardShape(frontParsed, 'tesseract');
+    return { ...single, cards: [single] };
+  }
 
   const backParsed = await scanWithTesseractFallback(backImg, (pct) => {
     if (typeof onProgress === 'function') {
       onProgress(50 + Math.round(pct * 0.5));
     }
   });
-  return {
-    ...mergeParsedCards(frontParsed, backParsed),
-    scanner: 'tesseract'
-  };
+  const merged = normalizeCardShape(mergeParsedCards(frontParsed, backParsed), 'tesseract');
+  return { ...merged, cards: [merged] };
 }

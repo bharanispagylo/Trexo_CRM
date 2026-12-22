@@ -15,41 +15,50 @@ function ensureScannedExtraColumns(prisma) {
   return scannedColsReadyPromise;
 }
 
+const GEMINI_SINGLE_CARD_PROPERTIES = {
+  name: { type: 'STRING' },
+  company: { type: 'STRING' },
+  designation: { type: 'STRING' },
+  email: { type: 'STRING' },
+  alternateEmail: { type: 'STRING' },
+  phone: { type: 'STRING' },
+  alternatePhone: { type: 'STRING' },
+  website: { type: 'STRING' },
+  address: { type: 'STRING' },
+  additionalAddresses: {
+    type: 'ARRAY',
+    items: { type: 'STRING' }
+  },
+  rawText: { type: 'STRING' }
+};
+
 const GEMINI_CARD_SCHEMA = {
   type: 'OBJECT',
   properties: {
     isVisitingCard: { type: 'BOOLEAN' },
     rejectionReason: { type: 'STRING' },
-    name: { type: 'STRING' },
-    company: { type: 'STRING' },
-    designation: { type: 'STRING' },
-    email: { type: 'STRING' },
-    alternateEmail: { type: 'STRING' },
-    phone: { type: 'STRING' },
-    alternatePhone: { type: 'STRING' },
-    website: { type: 'STRING' },
-    address: { type: 'STRING' },
-    additionalAddresses: {
+    cards: {
       type: 'ARRAY',
-      items: { type: 'STRING' }
-    },
-    rawText: { type: 'STRING' }
+      items: {
+        type: 'OBJECT',
+        properties: GEMINI_SINGLE_CARD_PROPERTIES,
+        required: [
+          'name',
+          'company',
+          'designation',
+          'email',
+          'alternateEmail',
+          'phone',
+          'alternatePhone',
+          'website',
+          'address',
+          'additionalAddresses',
+          'rawText'
+        ]
+      }
+    }
   },
-  required: [
-    'isVisitingCard',
-    'rejectionReason',
-    'name',
-    'company',
-    'designation',
-    'email',
-    'alternateEmail',
-    'phone',
-    'alternatePhone',
-    'website',
-    'address',
-    'additionalAddresses',
-    'rawText'
-  ]
+  required: ['isVisitingCard', 'rejectionReason', 'cards']
 };
 
 const GEMINI_CARD_PROMPT = `You are a high-precision visiting/business card OCR and contact parser.
@@ -58,20 +67,23 @@ Carefully examine the entire image, including BOTH very small fine print (6-8pt 
 Rules:
 1. First decide isVisitingCard:
    - Return false ONLY if the photo is a human face/selfie/portrait without a business card, or clearly a blank/unreadable or unrelated object.
-   - Return true if it is a business card / visiting card / digital contact card (even if a small headshot photo or logo appears on the card).
-   - If isVisitingCard is false, explain clearly in rejectionReason (e.g. "Human face portrait detected instead of a visiting card.") and leave contact fields empty.
-2. When isVisitingCard is true, set rejectionReason to "" and extract all fields verbatim without guessing missing values:
-   - name: Full name of the person on the card (not the company name). Empty string if only a company card.
-   - company: Company / business / organization name.
-   - designation: Job title, role, or position.
-   - email: Primary email address (fix no domain typos unless obvious OCR spacing, lowercase cleanly).
-   - alternateEmail: Second distinct email address if two emails appear on the card; otherwise "".
-   - phone: Primary phone / mobile number (preserve country code like +91 and exact digits).
-   - alternatePhone: Second distinct phone / office / landline / WhatsApp number if present; otherwise "".
-   - website: Company or personal website URL (empty string if none).
-   - address: Primary / Head office full address joined neatly with commas; empty string if none.
-   - additionalAddresses: Array of any extra distinct branch / corporate / factory / regional addresses if more than one address appears on the card (front or back); otherwise [].
-   - rawText: Line-by-line transcription of ALL visible text on the visiting card, using newline characters (\n) between each line/detail (and "--- Front ---" / "--- Back ---" headings if two images are provided). Do NOT flatten everything onto one line.`;
+   - Return true if one OR multiple business cards / visiting cards / digital contact cards appear in the image (even if small headshot photos or logos appear on the cards).
+   - If isVisitingCard is false, explain clearly in rejectionReason (e.g. "Human face portrait detected instead of a visiting card.") and return cards: [].
+2. When isVisitingCard is true, set rejectionReason to "" and populate the cards array:
+   - If there is 1 visiting card in the image, return 1 item in cards.
+   - If there are MULTIPLE visiting cards arranged in the same photo (e.g. 2 to 9 cards laid out side-by-side or in a grid), extract EACH separate visiting card as its own distinct item in cards (ordered top-to-bottom, left-to-right). NEVER mix fields from neighboring cards into one item.
+   - For each card, extract all fields verbatim without guessing missing values:
+     * name: Full name of the person on that card (not the company name). Empty string if only a company card.
+     * company: Company / business / organization name.
+     * designation: Job title, role, or position.
+     * email: Primary email address (lowercase cleanly).
+     * alternateEmail: Second distinct email address on that card if present; otherwise "".
+     * phone: Primary phone / mobile number (preserve country code like +91 and exact digits).
+     * alternatePhone: Second distinct phone / office / landline / WhatsApp number on that card if present; otherwise "".
+     * website: Company or personal website URL (empty string if none).
+     * address: Primary / Head office full address joined neatly with commas; empty string if none.
+     * additionalAddresses: Array of any extra distinct branch / corporate / factory / regional addresses on that card; otherwise [].
+     * rawText: Line-by-line transcription of ALL visible text on that card, using newline characters (\n) between each line/detail (and "--- Front ---" / "--- Back ---" headings if two sides are provided). Do NOT flatten everything onto one line.`;
 
 function parseExtraAddresses(raw) {
   if (Array.isArray(raw)) {
@@ -143,7 +155,7 @@ async function parseVisitingCardWithGemini({ imageBase64, mimeType, backImageBas
   }
 
   const promptText = back?.cleanBase64
-    ? `${GEMINI_CARD_PROMPT}\n\nIMPORTANT TWO-SIDED CARD NOTE: Image 1 is the FRONT side and Image 2 is the BACK side of the same visiting/business card. Read BOTH images thoroughly and combine all details into one unified contact record (for instance, person name/title/mobile from one side and company/services/address/website/additional phone or email from the other side). If a human face portrait without any visiting card is captured instead, set isVisitingCard to false.`
+    ? `${GEMINI_CARD_PROMPT}\n\nIMPORTANT TWO-SIDED CARD NOTE: Image 1 is the FRONT side and Image 2 is the BACK side of the same visiting/business card. Read BOTH images thoroughly and return 1 unified card object inside cards combining all details from both sides.`
     : GEMINI_CARD_PROMPT;
 
   const parts = [
@@ -164,8 +176,44 @@ async function parseVisitingCardWithGemini({ imageBase64, mimeType, backImageBas
     });
   }
 
+  const sanitizeSingleCard = (card = {}) => {
+    const emailList = [];
+    for (const em of [card.email, card.alternateEmail]) {
+      const clean = String(em || '').trim();
+      if (clean && !emailList.some((e) => e.toLowerCase() === clean.toLowerCase())) {
+        emailList.push(clean);
+      }
+    }
+
+    const phoneList = [];
+    for (const ph of [card.phone, card.alternatePhone]) {
+      const clean = String(ph || '').trim();
+      const digits = normalizePhoneDigits(clean);
+      if (clean && digits.length >= 6 && !phoneList.some((p) => normalizePhoneDigits(p) === digits)) {
+        phoneList.push(clean);
+      }
+    }
+
+    const normalizedAddr = normalizeAddressList(card.address, card.additionalAddresses);
+
+    return {
+      name: String(card.name || '').trim(),
+      company: String(card.company || '').trim(),
+      designation: String(card.designation || '').trim(),
+      email: emailList[0] || '',
+      alternateEmail: emailList[1] || '',
+      phone: phoneList[0] || '',
+      alternatePhone: phoneList[1] || '',
+      website: String(card.website || '').trim(),
+      address: normalizedAddr.address,
+      additionalAddresses: normalizedAddr.additionalAddresses,
+      rawText: String(card.rawText || '').trim(),
+      scanner: 'gemini'
+    };
+  };
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 35000);
+  const timer = setTimeout(() => controller.abort(), 45000);
 
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -199,43 +247,29 @@ async function parseVisitingCardWithGemini({ imageBase64, mimeType, backImageBas
         isVisitingCard: false,
         rejectionReason:
           String(parsed.rejectionReason || '').trim() ||
-          'A human face or non-card image was detected instead of a visiting card.'
+          'A human face or non-card image was detected instead of a visiting card.',
+        cards: []
       };
     }
 
-    const emailList = [];
-    for (const em of [parsed.email, parsed.alternateEmail]) {
-      const clean = String(em || '').trim();
-      if (clean && !emailList.some((e) => e.toLowerCase() === clean.toLowerCase())) {
-        emailList.push(clean);
-      }
-    }
+    const rawCards = Array.isArray(parsed.cards) && parsed.cards.length > 0 ? parsed.cards : [parsed];
+    const normalizedCards = rawCards
+      .map(sanitizeSingleCard)
+      .filter((c) => Boolean(c.name || c.company || c.email || c.alternateEmail || c.phone || c.alternatePhone || c.rawText));
 
-    const phoneList = [];
-    for (const ph of [parsed.phone, parsed.alternatePhone]) {
-      const clean = String(ph || '').trim();
-      const digits = normalizePhoneDigits(clean);
-      if (clean && digits.length >= 6 && !phoneList.some((p) => normalizePhoneDigits(p) === digits)) {
-        phoneList.push(clean);
-      }
+    if (normalizedCards.length === 0) {
+      return {
+        isVisitingCard: false,
+        rejectionReason: 'No readable visiting card details were found in the image.',
+        cards: []
+      };
     }
-
-    const normalizedAddr = normalizeAddressList(parsed.address, parsed.additionalAddresses);
 
     return {
       isVisitingCard: true,
       rejectionReason: '',
-      name: String(parsed.name || '').trim(),
-      company: String(parsed.company || '').trim(),
-      designation: String(parsed.designation || '').trim(),
-      email: emailList[0] || '',
-      alternateEmail: emailList[1] || '',
-      phone: phoneList[0] || '',
-      alternatePhone: phoneList[1] || '',
-      website: String(parsed.website || '').trim(),
-      address: normalizedAddr.address,
-      additionalAddresses: normalizedAddr.additionalAddresses,
-      rawText: String(parsed.rawText || '').trim(),
+      cards: normalizedCards,
+      ...normalizedCards[0],
       scanner: 'gemini'
     };
   } finally {
