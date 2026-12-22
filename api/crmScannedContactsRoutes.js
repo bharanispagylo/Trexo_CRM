@@ -1,7 +1,7 @@
 function attachScannedContactsRoutes(
   router,
   prisma,
-  { ensureContactForLead, ensureLeadForContact, autoEnrollLeadInWorkflows }
+  { autoEnrollLeadInWorkflows }
 ) {
   router.get('/scanned-contacts', async (req, res) => {
     try {
@@ -208,7 +208,6 @@ function attachScannedContactsRoutes(
           });
           await autoEnrollLeadInWorkflows(prisma, lead);
         }
-        contact = await ensureContactForLead(prisma, lead, req.crmUser.id);
       } else {
         if (item.linkedContactId) {
           contact = await prisma.crmContact.findUnique({ where: { id: item.linkedContactId } }).catch(() => null);
@@ -233,18 +232,6 @@ function attachScannedContactsRoutes(
               createdById: req.crmUser.id
             }
           });
-        }
-        lead = await ensureLeadForContact(prisma, contact, req.crmUser.id, autoEnrollLeadInWorkflows);
-        if (lead && (!lead.source || lead.source === 'Website')) {
-          lead = await prisma.crmLead
-            .update({
-              where: { id: lead.id },
-              data: {
-                source: 'Visiting Card',
-                sourceDetail: `Scanned from ${item.scannedFrom || 'Visiting Card'}`
-              }
-            })
-            .catch(() => lead);
         }
       }
 

@@ -44,115 +44,6 @@ const getUserName = (u) => {
   return u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'Admin';
 };
 
-async function ensureContactForLead(prisma, lead, userId) {
-  if (!lead) return null;
-  let contact = await prisma.crmContact.findFirst({
-    where: { sourceLeadId: lead.id }
-  });
-  if (!contact && lead.convertedContactId) {
-    contact = await prisma.crmContact.findUnique({ where: { id: lead.convertedContactId } });
-  }
-  if (!contact && lead.email) {
-    contact = await prisma.crmContact.findFirst({
-      where: { email: { equals: String(lead.email).trim(), mode: 'insensitive' } }
-    });
-  }
-  if (contact) {
-    if (!contact.sourceLeadId) {
-      contact = await prisma.crmContact.update({
-        where: { id: contact.id },
-        data: { sourceLeadId: lead.id }
-      });
-    }
-    return contact;
-  }
-  return prisma.crmContact.create({
-    data: {
-      name: lead.name,
-      email: lead.email || null,
-      phone: lead.phone || null,
-      company: lead.company || null,
-      companyId: lead.companyId || null,
-      tags: lead.source || null,
-      status: 'Subscribed',
-      notes: lead.notes || null,
-      customFields: lead.customFields || {},
-      sourceLeadId: lead.id,
-      createdById: userId || lead.createdById || null
-    }
-  });
-}
-
-async function ensureLeadForContact(prisma, contact, userId, autoEnrollFn) {
-  if (!contact) return null;
-  let lead = null;
-  if (contact.sourceLeadId) {
-    lead = await prisma.crmLead.findUnique({ where: { id: contact.sourceLeadId } });
-  }
-  if (!lead) {
-    lead = await prisma.crmLead.findFirst({ where: { convertedContactId: contact.id } });
-  }
-  if (!lead && contact.email) {
-    lead = await prisma.crmLead.findFirst({
-      where: { email: { equals: String(contact.email).trim(), mode: 'insensitive' } }
-    });
-  }
-  if (lead) {
-    if (contact.sourceLeadId !== lead.id) {
-      await prisma.crmContact.update({
-        where: { id: contact.id },
-        data: { sourceLeadId: lead.id }
-      }).catch(() => {});
-    }
-    return lead;
-  }
-  const newLead = await prisma.crmLead.create({
-    data: {
-      name: contact.name,
-      email: contact.email || null,
-      phone: contact.phone || null,
-      company: contact.company || null,
-      companyId: contact.companyId || null,
-      source: 'Website',
-      stage: 'New',
-      profileTier: 'Standard',
-      requirement: contact.designation || null,
-      notes: contact.notes || null,
-      customFields: contact.customFields || {},
-      createdById: userId || contact.createdById || null
-    }
-  });
-  await prisma.crmContact.update({
-    where: { id: contact.id },
-    data: { sourceLeadId: newLead.id }
-  }).catch(() => {});
-  if (typeof autoEnrollFn === 'function') {
-    await autoEnrollFn(prisma, newLead);
-  }
-  return newLead;
-}
-
-async function reconcileContactsAndLeads(prisma) {
-  try {
-    const [unlinkedContacts, allLeads] = await Promise.all([
-      prisma.crmContact.findMany({ where: { sourceLeadId: null } }),
-      prisma.crmLead.findMany({ select: { id: true, name: true, email: true, phone: true, company: true, companyId: true, source: true, notes: true, convertedContactId: true, createdById: true } })
-    ]);
-    for (const c of unlinkedContacts) {
-      await ensureLeadForContact(prisma, c, c.createdById, null);
-    }
-    const contacts = await prisma.crmContact.findMany({ select: { id: true, sourceLeadId: true, email: true } });
-    const linkedLeadIds = new Set(contacts.map((c) => c.sourceLeadId).filter(Boolean));
-    for (const l of allLeads) {
-      if (!linkedLeadIds.has(l.id)) {
-        await ensureContactForLead(prisma, l, l.createdById);
-      }
-    }
-  } catch (e) {
-    console.warn('[Self-Healing] Contacts-Leads reconciliation warning:', e.message);
-  }
-}
-
 async function ensureCrmTables(prisma) {
   try {
     await prisma.$executeRawUnsafe(`
@@ -512,7 +403,6 @@ async function ensureCrmTables(prisma) {
       `);
     }
     console.log('[Self-Healing] CRM Phase 1 tables verified/created successfully.');
-    await reconcileContactsAndLeads(prisma);
   } catch (e) {
     console.warn('[Self-Healing] CRM tables verification warning:', e.message);
   }
@@ -771,7 +661,6 @@ function createCrmRouter(prisma) {
           activities: true
         }
       });
-      await ensureContactForLead(prisma, created, req.crmUser.id);
       await autoEnrollLeadInWorkflows(prisma, created);
       res.status(201).json(created);
     } catch (err) {
@@ -839,20 +728,19 @@ function createCrmRouter(prisma) {
           activities: { orderBy: { createdAt: 'desc' } }
         }
       });
-      const linkedContactFilter = updated.convertedContactId
-        ? { OR: [{ sourceLeadId: updated.id }, { id: updated.convertedContactId }] }
-        : { sourceLeadId: updated.id };
-      await prisma.crmContact.updateMany({
-        where: linkedContactFilter,
-        data: {
-          ...(name !== undefined ? { name: String(name).trim() } : {}),
-          ...(resolvedCompanyName !== undefined ? { company: resolvedCompanyName } : {}),
-          ...(companyId !== undefined ? { companyId: companyId || null } : {}),
-          ...(email !== undefined ? { email: email ? String(email).trim() : null } : {}),
-          ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
-          ...(notes !== undefined ? { notes } : {})
-        }
-      }).catch(() => {});
+      if (updated.convertedContactId) {
+        await prisma.crmContact.updateMany({
+          where: { id: updated.convertedContactId },
+          data: {
+            ...(name !== undefined ? { name: String(name).trim() } : {}),
+            ...(resolvedCompanyName !== undefined ? { company: resolvedCompanyName } : {}),
+            ...(companyId !== undefined ? { companyId: companyId || null } : {}),
+            ...(email !== undefined ? { email: email ? String(email).trim() : null } : {}),
+            ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
+            ...(notes !== undefined ? { notes } : {})
+          }
+        }).catch(() => {});
+      }
       res.json(updated);
     } catch (err) {
       console.error('PUT /api/crm/leads/:id error:', err);
@@ -919,18 +807,10 @@ function createCrmRouter(prisma) {
 
   router.delete('/leads/:id', async (req, res) => {
     try {
-      const existing = await prisma.crmLead.findUnique({ where: { id: req.params.id } });
-      if (existing) {
-        const contactFilter = existing.convertedContactId
-          ? { OR: [{ sourceLeadId: existing.id }, { id: existing.convertedContactId }] }
-          : { sourceLeadId: existing.id };
-        const linkedContacts = await prisma.crmContact.findMany({ where: contactFilter, select: { id: true } });
-        const cIds = linkedContacts.map((c) => c.id);
-        if (cIds.length > 0) {
-          await prisma.crmEmailListMember.deleteMany({ where: { contactId: { in: cIds } } }).catch(() => {});
-          await prisma.crmContact.deleteMany({ where: { id: { in: cIds } } }).catch(() => {});
-        }
-      }
+      await prisma.crmContact.updateMany({
+        where: { sourceLeadId: req.params.id },
+        data: { sourceLeadId: null }
+      }).catch(() => {});
       await prisma.crmLead.delete({ where: { id: req.params.id } });
       res.json({ success: true });
     } catch (err) {
@@ -1118,7 +998,6 @@ function createCrmRouter(prisma) {
         },
         include: { companyRef: { select: { id: true, name: true } }, activities: true }
       });
-      await ensureLeadForContact(prisma, created, req.crmUser.id, autoEnrollLeadInWorkflows);
       res.status(201).json(created);
     } catch (err) {
       console.error('POST /api/crm/contacts error:', err);
@@ -1153,11 +1032,8 @@ function createCrmRouter(prisma) {
           activities: { orderBy: { createdAt: 'desc' } }
         }
       });
-      const leadWhere = updated.sourceLeadId
-        ? { OR: [{ id: updated.sourceLeadId }, { convertedContactId: updated.id }] }
-        : { convertedContactId: updated.id };
       await prisma.crmLead.updateMany({
-        where: leadWhere,
+        where: { convertedContactId: updated.id },
         data: {
           ...(name !== undefined ? { name: String(name).trim() } : {}),
           ...(email !== undefined ? { email: email ? String(email).trim() : null } : {}),
@@ -1176,14 +1052,11 @@ function createCrmRouter(prisma) {
 
   router.delete('/contacts/:id', async (req, res) => {
     try {
-      const existing = await prisma.crmContact.findUnique({ where: { id: req.params.id } });
       await prisma.crmEmailListMember.deleteMany({ where: { contactId: req.params.id } }).catch(() => {});
-      if (existing) {
-        const leadDeleteFilter = existing.sourceLeadId
-          ? { OR: [{ id: existing.sourceLeadId }, { convertedContactId: req.params.id }] }
-          : { convertedContactId: req.params.id };
-        await prisma.crmLead.deleteMany({ where: leadDeleteFilter }).catch(() => {});
-      }
+      await prisma.crmLead.updateMany({
+        where: { convertedContactId: req.params.id },
+        data: { convertedContactId: null }
+      }).catch(() => {});
       await prisma.crmContact.delete({ where: { id: req.params.id } });
       res.json({ success: true });
     } catch (err) {
@@ -1723,13 +1596,10 @@ function createCrmRouter(prisma) {
 
   attachEmailMarketingRoutes(router, prisma, {
     sendCrmEmail,
-    getUserName,
-    onContactSynced: (contact, userId) => ensureLeadForContact(prisma, contact, userId, autoEnrollLeadInWorkflows)
+    getUserName
   });
   attachNurturingRoutes(router, prisma);
   attachScannedContactsRoutes(router, prisma, {
-    ensureContactForLead,
-    ensureLeadForContact,
     autoEnrollLeadInWorkflows
   });
 
