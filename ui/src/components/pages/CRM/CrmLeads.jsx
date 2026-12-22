@@ -10,13 +10,13 @@ import CrmSourceAnalysisGrid from './CrmSourceAnalysisGrid';
 import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
-const STAGE_SELECT_STYLES = {
-  New: { background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' },
-  Contacted: { background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe' },
-  Qualified: { background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' },
-  'Proposal Sent': { background: '#f5f3ff', color: '#6d28d9', border: '1px solid #ddd6fe' },
-  Converted: { background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' },
-  Lost: { background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }
+const STAGE_BADGE_MAP = {
+  New: 'slate',
+  Contacted: '',
+  Qualified: 'amber',
+  'Proposal Sent': 'purple',
+  Converted: 'green',
+  Lost: 'red'
 };
 
 const getUserLabel = (u) =>
@@ -527,30 +527,33 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                       )}
                     </td>
                     <td>
-                      <select
-                        value={lead.stage || 'New'}
-                        onChange={(e) => handleStageChange(lead, e.target.value)}
-                        title="Change pipeline stage"
-                        style={{
-                          ...(STAGE_SELECT_STYLES[lead.stage] || STAGE_SELECT_STYLES.Contacted),
-                          padding: '0 0.3rem',
-                          height: '22px',
-                          minHeight: '22px',
-                          maxWidth: '104px',
-                          borderRadius: '9999px',
-                          fontSize: '10.5px',
-                          lineHeight: '20px',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          outline: 'none'
-                        }}
+                      <span
+                        className={`crm-pill-badge ${STAGE_BADGE_MAP[lead.stage] || ''}`}
+                        style={{ position: 'relative', cursor: 'pointer', gap: '0.25rem' }}
+                        title="Click to change pipeline stage"
                       >
-                        {stages.map((s) => (
-                          <option key={s} value={s} style={{ background: '#ffffff', color: '#0f172a' }}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
+                        <span>{lead.stage || 'New'}</span>
+                        <span style={{ fontSize: '9px', opacity: 0.75, lineHeight: 1 }}>▾</span>
+                        <select
+                          aria-label="Pipeline stage"
+                          value={lead.stage || 'New'}
+                          onChange={(e) => handleStageChange(lead, e.target.value)}
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            width: '100%',
+                            height: '100%',
+                            opacity: 0,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {stages.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </span>
                       {lead.isOpportunity && lead.estimatedValue ? (
                         <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#059669', marginTop: '0.25rem' }}>
                           Est: {formatMoney(lead.estimatedValue, lead.currency)}
