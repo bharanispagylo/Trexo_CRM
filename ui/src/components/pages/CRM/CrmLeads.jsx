@@ -578,7 +578,7 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                         >
                           {lead.isOpportunity ? 'Estimate' : 'Opportunity'}
                         </button>
-                        {!lead.convertedContactId && lead.stage !== 'Lost' && (
+                        {!lead.convertedContactId && lead.stage !== 'Lost' && lead.stage !== 'Converted' && (
                           <button
                             type="button"
                             className="crm-btn-secondary"
@@ -587,26 +587,6 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                             onClick={() => openNurtureModal(lead)}
                           >
                             Follow-Up
-                          </button>
-                        )}
-                        {!lead.convertedContactId ? (
-                          <button
-                            type="button"
-                            className="crm-btn-success"
-                            title="Convert Lead into Contact"
-                            onClick={() => handleConvertLead(lead)}
-                          >
-                            Convert
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="crm-pill-badge green"
-                            style={{ border: 'none', cursor: 'pointer' }}
-                            onClick={() => onNavigate('crm-contacts')}
-                            title="View in Contacts"
-                          >
-                            Converted
                           </button>
                         )}
                         {lead.email && (
