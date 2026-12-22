@@ -513,11 +513,10 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                     </td>
                     <td>
                       <span
-                        className={`crm-pill-badge ${
-                          lead.profileTier === 'High Profile' || lead.profileTier === 'Enterprise'
-                            ? 'purple'
-                            : 'slate'
-                        }`}
+                        className={`crm-pill-badge ${lead.profileTier === 'High Profile' || lead.profileTier === 'Enterprise'
+                          ? 'purple'
+                          : 'slate'
+                          }`}
                       >
                         {lead.profileTier || 'Standard'}
                       </span>
@@ -534,9 +533,13 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                         title="Change pipeline stage"
                         style={{
                           ...(STAGE_SELECT_STYLES[lead.stage] || STAGE_SELECT_STYLES.Contacted),
-                          padding: '0.2rem 0.45rem',
+                          padding: '0 0.3rem',
+                          height: '22px',
+                          minHeight: '22px',
+                          maxWidth: '104px',
                           borderRadius: '9999px',
-                          fontSize: '11.5px',
+                          fontSize: '10.5px',
+                          lineHeight: '20px',
                           fontWeight: 600,
                           cursor: 'pointer',
                           outline: 'none'
