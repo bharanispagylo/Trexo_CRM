@@ -263,7 +263,7 @@ export default function CrmCardScannerModal({
           <div>
             <h3 className="crm-modal-title">Scan Visiting Card</h3>
             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-              Upload a photo or use your live camera. Saved cards go to <strong>Scanned Contacts</strong>.
+              Upload a photo or use your live camera. Saved cards go to <strong>Scanned Contacts</strong> and the <strong>Scanned List</strong> email list.
             </div>
           </div>
           <button type="button" className="crm-btn-icon-ghost" onClick={handleClose}>✕</button>

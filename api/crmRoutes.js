@@ -3,6 +3,11 @@ const { sendCrmEmail } = require('./emailSender');
 const { applyMergeTags, isLikelyHtml, attachEmailMarketingRoutes } = require('./crmEmailMarketingRoutes');
 const { attachNurturingRoutes, autoEnrollLeadInWorkflows } = require('./crmNurturingRoutes');
 const { attachScannedContactsRoutes } = require('./crmScannedContactsRoutes');
+const {
+  isScannedEmailList,
+  ensureScannedEmailList,
+  fetchScannedListSubscribers
+} = require('./crmScannedListHelper');
 
 const DEFAULT_LEAD_STAGES = ['New', 'Contacted', 'Qualified', 'Proposal Sent', 'Converted', 'Lost'];
 const LEGACY_LEAD_SOURCES_KEY = 'Website|Facebook|Google|Referral|LinkedIn|Email|Other';
@@ -372,7 +377,10 @@ async function ensureCrmTables(prisma) {
       );
     `);
     await prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "alternate_email" TEXT;');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "in_scanned_list" BOOLEAN DEFAULT TRUE;');
+    await prisma.$executeRawUnsafe('ALTER TABLE "crm_scanned_contacts" ADD COLUMN IF NOT EXISTS "list_status" TEXT DEFAULT \'Subscribed\';');
     await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "idx_crm_scanned_contacts_status" ON "crm_scanned_contacts"("status");');
+    await ensureScannedEmailList(prisma);
 
     const constraints = [
       ['crm_leads_company_id_fkey', 'ALTER TABLE "crm_leads" ADD CONSTRAINT "crm_leads_company_id_fkey" FOREIGN KEY ("company_id") REFERENCES "crm_companies"("id") ON DELETE SET NULL ON UPDATE NO ACTION'],
@@ -739,7 +747,7 @@ function createCrmRouter(prisma) {
             ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
             ...(notes !== undefined ? { notes } : {})
           }
-        }).catch(() => {});
+        }).catch(() => { });
       }
       res.json(updated);
     } catch (err) {
@@ -810,7 +818,7 @@ function createCrmRouter(prisma) {
       await prisma.crmContact.updateMany({
         where: { sourceLeadId: req.params.id },
         data: { sourceLeadId: null }
-      }).catch(() => {});
+      }).catch(() => { });
       await prisma.crmLead.delete({ where: { id: req.params.id } });
       res.json({ success: true });
     } catch (err) {
@@ -1042,7 +1050,7 @@ function createCrmRouter(prisma) {
           ...(companyId !== undefined ? { companyId: companyId || null } : {}),
           ...(notes !== undefined ? { notes } : {})
         }
-      }).catch(() => {});
+      }).catch(() => { });
       res.json(updated);
     } catch (err) {
       console.error('PUT /api/crm/contacts/:id error:', err);
@@ -1052,11 +1060,11 @@ function createCrmRouter(prisma) {
 
   router.delete('/contacts/:id', async (req, res) => {
     try {
-      await prisma.crmEmailListMember.deleteMany({ where: { contactId: req.params.id } }).catch(() => {});
+      await prisma.crmEmailListMember.deleteMany({ where: { contactId: req.params.id } }).catch(() => { });
       await prisma.crmLead.updateMany({
         where: { convertedContactId: req.params.id },
         data: { convertedContactId: null }
-      }).catch(() => {});
+      }).catch(() => { });
       await prisma.crmContact.delete({ where: { id: req.params.id } });
       res.json({ success: true });
     } catch (err) {
@@ -1455,7 +1463,7 @@ function createCrmRouter(prisma) {
   // ── Send CRM Email to Contact(s) / Lead ───────────────────────────────────
   router.post('/send-email', async (req, res) => {
     try {
-      const { contactId, contactIds, leadId, to, subject, message, templateId } = req.body || {};
+      const { contactId, contactIds, listId, leadId, to, subject, message, templateId } = req.body || {};
       let resolvedSubject = subject;
       let resolvedMessage = message;
       if (templateId) {
@@ -1512,6 +1520,43 @@ function createCrmRouter(prisma) {
             });
           }
         });
+      } else if (listId) {
+        const list = await prisma.crmEmailList.findUnique({ where: { id: String(listId) } });
+        if (!list) return res.status(404).json({ error: 'Email list not found' });
+        if (isScannedEmailList(list)) {
+          const members = await fetchScannedListSubscribers(prisma, { listId: list.id, subscribedOnly: true });
+          members.forEach((m) => {
+            const c = m.contactRef;
+            if (c?.email) {
+              targets.push({
+                email: c.email,
+                name: c.name,
+                company: c.company || '',
+                designation: c.designation || '',
+                contactId: null,
+                companyId: null
+              });
+            }
+          });
+        } else {
+          const members = await prisma.crmEmailListMember.findMany({
+            where: { listId: list.id, status: 'Subscribed' },
+            include: { contactRef: { include: { companyRef: { select: { id: true, name: true } } } } }
+          });
+          members.forEach((m) => {
+            const c = m.contactRef;
+            if (c?.email && c.status !== 'Unsubscribed') {
+              targets.push({
+                email: c.email,
+                name: c.name,
+                company: c.companyRef?.name || c.company || '',
+                designation: c.designation || '',
+                contactId: c.id,
+                companyId: c.companyId || null
+              });
+            }
+          });
+        }
       } else if (leadId) {
         const lead = await prisma.crmLead.findUnique({
           where: { id: String(leadId) },

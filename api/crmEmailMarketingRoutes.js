@@ -261,6 +261,13 @@ const handleCampaignOpenPixel = (prisma) => async (req, res) => {
   res.send(TRANSPARENT_GIF);
 };
 
+const {
+  SCANNED_LIST_NAME,
+  isScannedEmailList,
+  ensureScannedEmailList,
+  fetchScannedListSubscribers
+} = require('./crmScannedListHelper');
+
 function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName, onContactSynced }) {
   // ── Contacts CSV/Bulk Import into central Contacts DB ─────────────────────
   router.post('/contacts/import-csv', async (req, res) => {
@@ -316,16 +323,19 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
 
       let addedToList = 0;
       if (listId && savedContactIds.length > 0) {
-        for (const cid of savedContactIds) {
-          try {
-            await prisma.crmEmailListMember.upsert({
-              where: { listId_contactId: { listId: String(listId), contactId: cid } },
-              update: { status: 'Subscribed' },
-              create: { listId: String(listId), contactId: cid, status: 'Subscribed' }
-            });
-            addedToList += 1;
-          } catch (e) {
-            // ignore
+        const targetList = await prisma.crmEmailList.findUnique({ where: { id: String(listId) } }).catch(() => null);
+        if (targetList && !isScannedEmailList(targetList)) {
+          for (const cid of savedContactIds) {
+            try {
+              await prisma.crmEmailListMember.upsert({
+                where: { listId_contactId: { listId: String(listId), contactId: cid } },
+                update: { status: 'Subscribed' },
+                create: { listId: String(listId), contactId: cid, status: 'Subscribed' }
+              });
+              addedToList += 1;
+            } catch (e) {
+              // ignore
+            }
           }
         }
       }
@@ -346,6 +356,7 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
   // ── Email Lists / Audiences ───────────────────────────────────────────────
   router.get('/lists', async (req, res) => {
     try {
+      await ensureScannedEmailList(prisma);
       const lists = await prisma.crmEmailList.findMany({
         orderBy: { createdAt: 'desc' },
         include: {
@@ -359,7 +370,17 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
           }
         }
       });
-      res.json(lists);
+      const enriched = await Promise.all(
+        lists.map(async (list) => {
+          if (isScannedEmailList(list)) {
+            const scannedMembers = await fetchScannedListSubscribers(prisma, { listId: list.id });
+            return { ...list, isScannedList: true, members: scannedMembers };
+          }
+          return { ...list, isScannedList: false };
+        })
+      );
+      enriched.sort((a, b) => (a.isScannedList === b.isScannedList ? 0 : a.isScannedList ? -1 : 1));
+      res.json(enriched);
     } catch (err) {
       console.error('GET /api/crm/lists error:', err);
       res.status(500).json({ error: err.message });
@@ -371,6 +392,10 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
       const { name, description, contactIds } = req.body || {};
       if (!name || !String(name).trim()) {
         return res.status(400).json({ error: 'List name is required' });
+      }
+      if (String(name).trim().toLowerCase() === SCANNED_LIST_NAME.toLowerCase()) {
+        const scannedList = await ensureScannedEmailList(prisma);
+        return res.json({ ...scannedList, isScannedList: true });
       }
       const created = await prisma.crmEmailList.create({
         data: {
@@ -396,10 +421,12 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
   router.put('/lists/:id', async (req, res) => {
     try {
       const { name, description } = req.body || {};
+      const existing = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
+      if (!existing) return res.status(404).json({ error: 'Email list not found' });
       const updated = await prisma.crmEmailList.update({
         where: { id: req.params.id },
         data: {
-          ...(name !== undefined ? { name: String(name).trim() } : {}),
+          ...(!isScannedEmailList(existing) && name !== undefined ? { name: String(name).trim() } : {}),
           ...(description !== undefined ? { description: description ? String(description).trim() : null } : {})
         },
         include: { members: { include: { contactRef: true } } }
@@ -413,6 +440,10 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
 
   router.delete('/lists/:id', async (req, res) => {
     try {
+      const existing = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
+      if (existing && isScannedEmailList(existing)) {
+        return res.status(400).json({ error: `The default "${SCANNED_LIST_NAME}" email list cannot be deleted.` });
+      }
       await prisma.crmEmailList.delete({ where: { id: req.params.id } });
       res.json({ success: true });
     } catch (err) {
@@ -423,6 +454,11 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
 
   router.post('/lists/:id/members', async (req, res) => {
     try {
+      const targetList = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
+      if (!targetList) return res.status(404).json({ error: 'Email list not found' });
+      if (isScannedEmailList(targetList)) {
+        return res.status(400).json({ error: `"${SCANNED_LIST_NAME}" only holds scanned visiting cards.` });
+      }
       const { contactId, contactIds } = req.body || {};
       const ids = Array.isArray(contactIds)
         ? contactIds.map(String)
@@ -453,9 +489,19 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
   router.put('/lists/:id/members/:contactId', async (req, res) => {
     try {
       const { status } = req.body || {};
+      const nextStatus = status === 'Unsubscribed' ? 'Unsubscribed' : 'Subscribed';
+      const targetList = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
+      if (targetList && isScannedEmailList(targetList)) {
+        await prisma.$executeRawUnsafe(
+          'UPDATE "crm_scanned_contacts" SET "list_status" = $1 WHERE "id" = $2',
+          nextStatus,
+          req.params.contactId
+        );
+        return res.json({ id: `scanned_${req.params.contactId}`, listId: req.params.id, contactId: req.params.contactId, status: nextStatus });
+      }
       const updated = await prisma.crmEmailListMember.update({
         where: { listId_contactId: { listId: req.params.id, contactId: req.params.contactId } },
-        data: { status: status === 'Unsubscribed' ? 'Unsubscribed' : 'Subscribed' }
+        data: { status: nextStatus }
       });
       res.json(updated);
     } catch (err) {
@@ -466,6 +512,14 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
 
   router.delete('/lists/:id/members/:contactId', async (req, res) => {
     try {
+      const targetList = await prisma.crmEmailList.findUnique({ where: { id: req.params.id } });
+      if (targetList && isScannedEmailList(targetList)) {
+        await prisma.$executeRawUnsafe(
+          'UPDATE "crm_scanned_contacts" SET "in_scanned_list" = FALSE WHERE "id" = $1',
+          req.params.contactId
+        );
+        return res.json({ success: true });
+      }
       await prisma.crmEmailListMember.delete({
         where: { listId_contactId: { listId: req.params.id, contactId: req.params.contactId } }
       });
@@ -872,22 +926,43 @@ function attachEmailMarketingRoutes(router, prisma, { sendCrmEmail, getUserName,
           })
         );
       } else if (campaign.targetType === 'list' && campaign.listId) {
-        const members = await prisma.crmEmailListMember.findMany({
-          where: { listId: campaign.listId, status: 'Subscribed' },
-          include: { contactRef: { include: { companyRef: { select: { name: true } } } } }
-        });
-        members.forEach((m) => {
-          const c = m.contactRef;
-          if (!c || c.status === 'Unsubscribed') return;
-          pushRecipient({
-            email: c.email,
-            name: c.name,
-            company: c.companyRef?.name || c.company || '',
-            designation: c.designation || '',
-            contactId: c.id,
-            companyId: c.companyId
+        const targetList = await prisma.crmEmailList.findUnique({ where: { id: campaign.listId } });
+        if (targetList && isScannedEmailList(targetList)) {
+          const scannedMembers = await fetchScannedListSubscribers(prisma, {
+            listId: targetList.id,
+            subscribedOnly: true
           });
-        });
+          scannedMembers.forEach((m) => {
+            const c = m.contactRef;
+            if (!c?.email) return;
+            pushRecipient({
+              email: c.email,
+              name: c.name,
+              company: c.company || '',
+              designation: c.designation || '',
+              contactId: null,
+              leadId: null,
+              companyId: null
+            });
+          });
+        } else {
+          const members = await prisma.crmEmailListMember.findMany({
+            where: { listId: campaign.listId, status: 'Subscribed' },
+            include: { contactRef: { include: { companyRef: { select: { name: true } } } } }
+          });
+          members.forEach((m) => {
+            const c = m.contactRef;
+            if (!c || c.status === 'Unsubscribed') return;
+            pushRecipient({
+              email: c.email,
+              name: c.name,
+              company: c.companyRef?.name || c.company || '',
+              designation: c.designation || '',
+              contactId: c.id,
+              companyId: c.companyId
+            });
+          });
+        }
       } else {
         const contacts = await prisma.crmContact.findMany({
           where: { status: 'Subscribed', email: { not: null } },

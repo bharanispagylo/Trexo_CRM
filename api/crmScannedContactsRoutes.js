@@ -1,3 +1,5 @@
+const { ensureScannedEmailList } = require('./crmScannedListHelper');
+
 function attachScannedContactsRoutes(
   router,
   prisma,
@@ -77,6 +79,11 @@ function attachScannedContactsRoutes(
           createdById: req.crmUser.id
         }
       });
+      await prisma.$executeRawUnsafe(
+        'UPDATE "crm_scanned_contacts" SET "in_scanned_list" = TRUE, "list_status" = \'Subscribed\' WHERE "id" = $1',
+        created.id
+      );
+      await ensureScannedEmailList(prisma);
       res.status(201).json(created);
     } catch (err) {
       console.error('POST /api/crm/scanned-contacts error:', err);

@@ -3,6 +3,7 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import CrmEmailModal from './CrmEmailModal';
+import CrmCardScannerModal from './CrmCardScannerModal';
 import { getModalBackdropProps } from './crmModalUtils';
 import './CrmModule.css';
 
@@ -24,6 +25,7 @@ export default function CrmEmailLists({ isActive = true }) {
   const [showImportModal, setShowImportModal] = useState(false);
   const [csvText, setCsvText] = useState('name,email,phone,company,designation\n');
   const [importing, setImporting] = useState(false);
+  const [showCardScanner, setShowCardScanner] = useState(false);
 
   const [emailModalConfig, setEmailModalConfig] = useState({
     isOpen: false,
@@ -149,13 +151,14 @@ export default function CrmEmailLists({ isActive = true }) {
     e.preventDefault();
     if (!csvText.trim()) return;
     setImporting(true);
+    const attachToSelected = selectedList && !selectedList.isScannedList;
     try {
       const res = await api.post('/crm/contacts/import-csv', {
         csvText,
-        listId: selectedList?.id || undefined
+        listId: attachToSelected ? selectedList.id : undefined
       });
       toast(
-        `Imported CSV: ${res.createdCount} created, ${res.updatedCount} updated${selectedList ? `, ${res.addedToList} added to ${selectedList.name}` : ''}.`,
+        `Imported CSV: ${res.createdCount} created, ${res.updatedCount} updated${attachToSelected ? `, ${res.addedToList} added to ${selectedList.name}` : ''}.`,
         'success'
       );
       setShowImportModal(false);
@@ -221,34 +224,43 @@ export default function CrmEmailLists({ isActive = true }) {
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                        <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>{list.name}</strong>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>{list.name}</strong>
+                          {list.isScannedList && (
+                            <span className="crm-pill-badge purple" style={{ fontSize: '10px', padding: '0.1rem 0.45rem' }}>
+                              Scanned
+                            </span>
+                          )}
+                        </div>
                         <span className="crm-pill-badge">{subCount} subscribed</span>
                       </div>
                       {list.description && (
                         <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '0.25rem' }}>{list.description}</div>
                       )}
-                      <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }} onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="crm-link-btn"
-                          style={{ fontSize: '11.5px' }}
-                          onClick={() => {
-                            setEditingList(list);
-                            setListForm({ name: list.name, description: list.description || '' });
-                            setShowListModal(true);
-                          }}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="crm-link-btn"
-                          style={{ fontSize: '11.5px', color: '#dc2626' }}
-                          onClick={() => handleDeleteList(list)}
-                        >
-                          Delete
-                        </button>
-                      </div>
+                      {!list.isScannedList && (
+                        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="crm-link-btn"
+                            style={{ fontSize: '11.5px' }}
+                            onClick={() => {
+                              setEditingList(list);
+                              setListForm({ name: list.name, description: list.description || '' });
+                              setShowListModal(true);
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="crm-link-btn"
+                            style={{ fontSize: '11.5px', color: '#dc2626' }}
+                            onClick={() => handleDeleteList(list)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -267,31 +279,42 @@ export default function CrmEmailLists({ isActive = true }) {
             </div>
             {selectedList && (
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="crm-btn-secondary"
-                  style={{ fontSize: '12px', padding: '0.38rem 0.75rem' }}
-                  onClick={() => {
-                    setSelectedContactIds([]);
-                    setContactSearch('');
-                    setShowAddContactsModal(true);
-                  }}
-                >
-                  + Add Contacts
-                </button>
+                {selectedList.isScannedList ? (
+                  <button
+                    type="button"
+                    className="crm-btn-secondary"
+                    style={{ fontSize: '12px', padding: '0.38rem 0.75rem' }}
+                    onClick={() => setShowCardScanner(true)}
+                  >
+                    + Scan Visiting Card
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="crm-btn-secondary"
+                    style={{ fontSize: '12px', padding: '0.38rem 0.75rem' }}
+                    onClick={() => {
+                      setSelectedContactIds([]);
+                      setContactSearch('');
+                      setShowAddContactsModal(true);
+                    }}
+                  >
+                    + Add Contacts
+                  </button>
+                )}
                 {(selectedList.members || []).some((m) => m.status === 'Subscribed' && (m.contactRef?.email || m.contact?.email)) && (
                   <button
                     type="button"
                     className="crm-btn-primary"
                     style={{ fontSize: '12px', padding: '0.38rem 0.75rem' }}
                     onClick={() => {
-                      const cids = (selectedList.members || [])
-                        .filter((m) => m.status === 'Subscribed' && (m.contactRef?.email || m.contact?.email))
-                        .map((m) => m.contactId);
+                      const subCount = (selectedList.members || []).filter(
+                        (m) => m.status === 'Subscribed' && (m.contactRef?.email || m.contact?.email)
+                      ).length;
                       setEmailModalConfig({
                         isOpen: true,
-                        recipientsLabel: `${cids.length} subscriber(s) in "${selectedList.name}"`,
-                        payloadTarget: { contactIds: cids }
+                        recipientsLabel: `${subCount} subscriber(s) in "${selectedList.name}"`,
+                        payloadTarget: { listId: selectedList.id }
                       });
                     }}
                   >
@@ -322,7 +345,9 @@ export default function CrmEmailLists({ isActive = true }) {
                 ) : (selectedList.members || []).length === 0 ? (
                   <tr>
                     <td colSpan="5" style={{ textAlign: 'center', padding: '2.5rem', color: '#94a3b8' }}>
-                      No contacts added to "{selectedList.name}" yet. Click "+ Add Contacts" or "Import CSV Contacts".
+                      {selectedList.isScannedList
+                        ? 'No scanned cards in "Scanned List" yet. Scan a visiting card and it will appear here automatically.'
+                        : `No contacts added to "${selectedList.name}" yet. Click "+ Add Contacts" or "Import CSV Contacts".`}
                     </td>
                   </tr>
                 ) : (
@@ -513,7 +538,7 @@ export default function CrmEmailLists({ isActive = true }) {
                   onChange={(e) => setCsvText(e.target.value)}
                 />
               </div>
-              {selectedList && (
+              {selectedList && !selectedList.isScannedList && (
                 <div style={{ fontSize: '12px', color: '#2563eb', marginTop: '0.5rem' }}>
                   Imported contacts will be saved to Central Contacts and automatically added to "{selectedList.name}".
                 </div>
@@ -535,6 +560,13 @@ export default function CrmEmailLists({ isActive = true }) {
         recipientsLabel={emailModalConfig.recipientsLabel}
         payloadTarget={emailModalConfig.payloadTarget}
         onSent={() => fetchAll(true)}
+      />
+
+      <CrmCardScannerModal
+        isOpen={showCardScanner}
+        onClose={() => setShowCardScanner(false)}
+        targetLabel="Scanned List"
+        onSaved={() => fetchAll(true)}
       />
     </div>
   );
