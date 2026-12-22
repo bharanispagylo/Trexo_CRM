@@ -13,7 +13,11 @@ export default function CrmCardScannerModal({
   onNavigate
 }) {
   const [scanMode, setScanMode] = useState('upload'); // 'upload' | 'camera'
-  const [previewUrl, setPreviewUrl] = useState('');
+  const [frontFile, setFrontFile] = useState(null);
+  const [frontPreviewUrl, setFrontPreviewUrl] = useState('');
+  const [backFile, setBackFile] = useState(null);
+  const [backPreviewUrl, setBackPreviewUrl] = useState('');
+  const [cameraSide, setCameraSide] = useState('front'); // 'front' | 'back' | null
   const [scanning, setScanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -24,6 +28,7 @@ export default function CrmCardScannerModal({
   const [cameraError, setCameraError] = useState('');
 
   const fileInputRef = useRef(null);
+  const backFileInputRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const cameraTokenRef = useRef(0);
@@ -110,19 +115,22 @@ export default function CrmCardScannerModal({
     }
   }, [stopCamera]);
 
+  const showingLiveCameraFeed = scanMode === 'camera' && Boolean(cameraSide);
+
   // Attach active MediaStream reliably whenever <video> renders
   useEffect(() => {
-    if (isOpen && scanMode === 'camera' && cameraActive && streamRef.current && videoRef.current) {
+    if (isOpen && showingLiveCameraFeed && cameraActive && streamRef.current && videoRef.current) {
       if (videoRef.current.srcObject !== streamRef.current) {
         videoRef.current.srcObject = streamRef.current;
       }
     }
-  }, [isOpen, scanMode, cameraActive, previewUrl]);
+  }, [isOpen, showingLiveCameraFeed, cameraActive]);
 
   useEffect(() => {
     return () => {
       stopCamera();
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (frontPreviewUrl) URL.revokeObjectURL(frontPreviewUrl);
+      if (backPreviewUrl) URL.revokeObjectURL(backPreviewUrl);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -131,6 +139,7 @@ export default function CrmCardScannerModal({
     if (!isOpen) {
       stopCamera();
       setScanMode('upload');
+      setCameraSide('front');
       setScanning(false);
       setSaving(false);
       setProgress(0);
@@ -138,21 +147,27 @@ export default function CrmCardScannerModal({
       setScanError('');
       setShowRawText(false);
       setCameraError('');
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-        setPreviewUrl('');
+      setFrontFile(null);
+      setBackFile(null);
+      if (frontPreviewUrl) {
+        URL.revokeObjectURL(frontPreviewUrl);
+        setFrontPreviewUrl('');
+      }
+      if (backPreviewUrl) {
+        URL.revokeObjectURL(backPreviewUrl);
+        setBackPreviewUrl('');
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen && scanMode === 'camera' && !previewUrl) {
+    if (isOpen && showingLiveCameraFeed) {
       startCamera();
-    } else if (!isOpen || scanMode !== 'camera' || previewUrl) {
+    } else {
       stopCamera();
     }
-  }, [isOpen, scanMode, previewUrl, startCamera, stopCamera]);
+  }, [isOpen, showingLiveCameraFeed, cameraSide, startCamera, stopCamera]);
 
   const handleClose = () => {
     stopCamera();
@@ -161,20 +176,20 @@ export default function CrmCardScannerModal({
 
   if (!isOpen) return null;
 
-  const handleFileSelected = async (file) => {
-    if (!file) return;
-    stopCamera();
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const nextUrl = URL.createObjectURL(file);
-    setPreviewUrl(nextUrl);
+  const runScan = async (nextFrontFile, nextBackFile) => {
+    if (!nextFrontFile) return;
     setScanning(true);
     setProgress(0);
-    setExtracted(null);
     setScanError('');
     try {
-      const parsed = await scanVisitingCardImage(file, (pct) => setProgress(pct));
+      const parsed = await scanVisitingCardImage(nextFrontFile, (pct) => setProgress(pct), nextBackFile);
       setExtracted(parsed);
-      toast('Card details extracted! Review and save to Scanned Contacts.', 'success');
+      toast(
+        nextBackFile
+          ? 'Both sides extracted! Review details and save.'
+          : 'Card details extracted! Review and save to Scanned Contacts.',
+        'success'
+      );
     } catch (err) {
       console.error('Visiting card scan failed:', err);
       const errMsg = err.message || 'Failed to scan visiting card';
@@ -185,12 +200,37 @@ export default function CrmCardScannerModal({
     }
   };
 
+  const handleFrontSelected = async (file) => {
+    if (!file) return;
+    stopCamera();
+    setCameraSide(null);
+    if (frontPreviewUrl) URL.revokeObjectURL(frontPreviewUrl);
+    const nextUrl = URL.createObjectURL(file);
+    setFrontFile(file);
+    setFrontPreviewUrl(nextUrl);
+    await runScan(file, backFile);
+  };
+
+  const handleBackSelected = async (file) => {
+    if (!file) return;
+    stopCamera();
+    setCameraSide(null);
+    if (backPreviewUrl) URL.revokeObjectURL(backPreviewUrl);
+    const nextUrl = URL.createObjectURL(file);
+    setBackFile(file);
+    setBackPreviewUrl(nextUrl);
+    if (frontFile) {
+      await runScan(frontFile, file);
+    }
+  };
+
   const handleCapturePhoto = () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) {
       toast('Camera feed is still initializing. Wait a moment and try again.', 'warning');
       return;
     }
+    const targetSide = cameraSide || 'front';
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
@@ -203,25 +243,35 @@ export default function CrmCardScannerModal({
           toast('Failed to capture camera frame', 'error');
           return;
         }
-        const capturedFile = new File([blob], `visiting-card-${Date.now()}.png`, { type: 'image/png' });
-        handleFileSelected(capturedFile);
+        const capturedFile = new File([blob], `visiting-card-${targetSide}-${Date.now()}.png`, { type: 'image/png' });
+        if (targetSide === 'back') {
+          handleBackSelected(capturedFile);
+        } else {
+          handleFrontSelected(capturedFile);
+        }
       },
       'image/png',
       0.95
     );
   };
 
-  const resetCapture = () => {
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-      setPreviewUrl('');
-    }
-    setExtracted(null);
+  const retakeSide = (side) => {
     setScanError('');
     if (scanMode === 'camera') {
-      startCamera();
+      setCameraSide(side);
+    } else if (side === 'back') {
+      backFileInputRef.current?.click();
     } else {
       fileInputRef.current?.click();
+    }
+  };
+
+  const removeBackSide = async () => {
+    if (backPreviewUrl) URL.revokeObjectURL(backPreviewUrl);
+    setBackPreviewUrl('');
+    setBackFile(null);
+    if (frontFile) {
+      await runScan(frontFile, null);
     }
   };
 
@@ -270,13 +320,14 @@ export default function CrmCardScannerModal({
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.9rem' }}>
-          {(scanMode !== 'camera' || Boolean(previewUrl)) && (
+          {!showingLiveCameraFeed && (
             <button
               type="button"
               className={scanMode === 'upload' ? 'crm-btn-primary' : 'crm-btn-secondary'}
               style={{ fontSize: '12.5px', padding: '0.42rem 0.9rem' }}
               onClick={() => {
                 stopCamera();
+                setCameraSide(null);
                 setScanMode('upload');
                 setCameraError('');
               }}
@@ -289,10 +340,15 @@ export default function CrmCardScannerModal({
             className={scanMode === 'camera' ? 'crm-btn-primary' : 'crm-btn-secondary'}
             style={{ fontSize: '12.5px', padding: '0.42rem 0.9rem' }}
             onClick={() => {
-              if (previewUrl) URL.revokeObjectURL(previewUrl);
-              setPreviewUrl('');
+              if (frontPreviewUrl) URL.revokeObjectURL(frontPreviewUrl);
+              if (backPreviewUrl) URL.revokeObjectURL(backPreviewUrl);
+              setFrontFile(null);
+              setFrontPreviewUrl('');
+              setBackFile(null);
+              setBackPreviewUrl('');
               setExtracted(null);
               setScanError('');
+              setCameraSide('front');
               setScanMode('camera');
             }}
           >
@@ -306,24 +362,57 @@ export default function CrmCardScannerModal({
           accept="image/*"
           capture="environment"
           style={{ display: 'none' }}
-          onChange={(e) => handleFileSelected(e.target.files?.[0])}
+          onChange={(e) => {
+            handleFrontSelected(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={backFileInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            handleBackSelected(e.target.files?.[0]);
+            e.target.value = '';
+          }}
         />
 
-        {scanMode === 'camera' && !previewUrl ? (
+        {showingLiveCameraFeed ? (
           <div style={{ background: '#0f172a', borderRadius: '10px', padding: '0.75rem', textAlign: 'center' }}>
+            <div style={{ marginBottom: '0.5rem' }}>
+              <span className="crm-pill-badge" style={{ background: '#1e293b', color: '#e2e8f0' }}>
+                {cameraSide === 'back' ? 'Step 2: Capture Back Side of Card' : 'Capture Front Side of Card'}
+              </span>
+            </div>
             {cameraError ? (
               <div style={{ padding: '2rem 1rem', color: '#fca5a5', fontSize: '13px' }}>
                 <div style={{ marginBottom: '0.75rem' }}>{cameraError}</div>
-                <div style={{ display: 'flex', justifyContent: 'center', gap: '0.6rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                   <button type="button" className="crm-btn-secondary" onClick={startCamera}>
                     Retry Camera
                   </button>
+                  {cameraSide === 'back' && frontPreviewUrl && (
+                    <button
+                      type="button"
+                      className="crm-btn-secondary"
+                      onClick={() => {
+                        stopCamera();
+                        setCameraError('');
+                        setCameraSide(null);
+                      }}
+                    >
+                      Back to Front Result
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="crm-btn-secondary"
                     onClick={() => {
                       stopCamera();
                       setCameraError('');
+                      setCameraSide(null);
                       setScanMode('upload');
                     }}
                   >
@@ -346,25 +435,39 @@ export default function CrmCardScannerModal({
                     objectFit: 'cover'
                   }}
                 />
-                <div style={{ display: 'flex', justifyContent: 'center', gap: '0.6rem', marginTop: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '0.6rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="crm-btn-primary"
                     disabled={!cameraActive || scanning}
                     onClick={handleCapturePhoto}
                   >
-                    Capture & Scan Card
+                    {cameraSide === 'back' ? 'Capture & Scan Back Side' : 'Capture & Scan Front Side'}
                   </button>
-                  <button
-                    type="button"
-                    className="crm-btn-secondary"
-                    onClick={() => {
-                      stopCamera();
-                      setScanMode('upload');
-                    }}
-                  >
-                    Switch to File Upload
-                  </button>
+                  {cameraSide === 'back' && frontPreviewUrl ? (
+                    <button
+                      type="button"
+                      className="crm-btn-secondary"
+                      onClick={() => {
+                        stopCamera();
+                        setCameraSide(null);
+                      }}
+                    >
+                      Cancel Back Side
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="crm-btn-secondary"
+                      onClick={() => {
+                        stopCamera();
+                        setCameraSide(null);
+                        setScanMode('upload');
+                      }}
+                    >
+                      Switch to File Upload
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -372,17 +475,47 @@ export default function CrmCardScannerModal({
         ) : (
           <div
             className="crm-card-scan-dropzone"
-            onClick={() => !scanning && fileInputRef.current?.click()}
+            onClick={() => !scanning && !frontPreviewUrl && fileInputRef.current?.click()}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
               if (!scanning && e.dataTransfer.files?.[0]) {
-                handleFileSelected(e.dataTransfer.files[0]);
+                if (!frontFile) {
+                  handleFrontSelected(e.dataTransfer.files[0]);
+                } else {
+                  handleBackSelected(e.dataTransfer.files[0]);
+                }
               }
             }}
+            style={frontPreviewUrl ? { cursor: 'default', padding: '0.75rem' } : undefined}
           >
-            {previewUrl ? (
-              <img src={previewUrl} alt="Visiting card preview" className="crm-card-scan-preview" />
+            {frontPreviewUrl ? (
+              <div style={{ display: 'grid', gridTemplateColumns: backPreviewUrl ? '1fr 1fr' : '1fr', gap: '0.75rem', width: '100%' }}>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '0.3rem' }}>
+                    Front Side
+                  </div>
+                  <img
+                    src={frontPreviewUrl}
+                    alt="Visiting card front preview"
+                    className="crm-card-scan-preview"
+                    style={{ maxHeight: '190px', objectFit: 'contain' }}
+                  />
+                </div>
+                {backPreviewUrl && (
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '0.3rem' }}>
+                      Back Side
+                    </div>
+                    <img
+                      src={backPreviewUrl}
+                      alt="Visiting card back preview"
+                      className="crm-card-scan-preview"
+                      style={{ maxHeight: '190px', objectFit: 'contain' }}
+                    />
+                  </div>
+                )}
+              </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem' }}>
                 <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#2563eb" strokeWidth="1.8">
@@ -391,22 +524,46 @@ export default function CrmCardScannerModal({
                   <path d="M13 10h5M13 14h5M7 15c0-1 1-1.5 1.5-1.5S10 14 10 15" />
                 </svg>
                 <strong style={{ fontSize: '13px', color: '#0f172a' }}>Click to upload or drop visiting card image</strong>
-                <span style={{ fontSize: '11.5px', color: '#64748b' }}>Supports JPG, PNG, WebP photos</span>
+                <span style={{ fontSize: '11.5px', color: '#64748b' }}>Supports Front + Back photos (JPG, PNG, WebP)</span>
               </div>
             )}
           </div>
         )}
 
-        {previewUrl && !scanning && (
-          <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', marginTop: '0.6rem' }}>
+        {frontPreviewUrl && !showingLiveCameraFeed && !scanning && (
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.65rem' }}>
             <button
               type="button"
               className="crm-btn-secondary"
               style={{ padding: '0.32rem 0.75rem', fontSize: '12px' }}
-              onClick={resetCapture}
+              onClick={() => retakeSide('front')}
             >
-              {scanMode === 'camera' ? 'Retake Camera Photo' : 'Upload Different Card'}
+              {scanMode === 'camera' ? 'Retake Front' : 'Change Front Photo'}
             </button>
+            <button
+              type="button"
+              className="crm-btn-primary"
+              style={{ padding: '0.32rem 0.8rem', fontSize: '12px' }}
+              onClick={() => retakeSide('back')}
+            >
+              {backPreviewUrl
+                ? scanMode === 'camera'
+                  ? 'Retake Back Side'
+                  : 'Change Back Photo'
+                : scanMode === 'camera'
+                  ? '+ Scan Back Side'
+                  : '+ Add Back Side'}
+            </button>
+            {backPreviewUrl && (
+              <button
+                type="button"
+                className="crm-btn-secondary"
+                style={{ padding: '0.32rem 0.75rem', fontSize: '12px', color: '#dc2626', borderColor: '#fecaca' }}
+                onClick={removeBackSide}
+              >
+                Remove Back
+              </button>
+            )}
           </div>
         )}
 

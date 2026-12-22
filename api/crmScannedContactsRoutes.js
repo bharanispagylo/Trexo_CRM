@@ -56,15 +56,7 @@ function normalizePhoneDigits(val) {
   return String(val || '').replace(/\D/g, '');
 }
 
-async function parseVisitingCardWithGemini({ imageBase64, mimeType }) {
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
-    const err = new Error('GEMINI_API_KEY is not configured');
-    err.statusCode = 503;
-    throw err;
-  }
-
-  const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+function normalizeImageInput(imageBase64, mimeType) {
   const cleanMime = /^image\/(jpeg|jpg|png|webp|heic|gif)$/i.test(String(mimeType || ''))
     ? String(mimeType).toLowerCase() === 'image/jpg'
       ? 'image/jpeg'
@@ -75,14 +67,51 @@ async function parseVisitingCardWithGemini({ imageBase64, mimeType }) {
     .replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '')
     .trim();
 
-  if (!cleanBase64 || cleanBase64.length > 12_000_000) {
+  return { cleanBase64, cleanMime };
+}
+
+async function parseVisitingCardWithGemini({ imageBase64, mimeType, backImageBase64, backMimeType }) {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    const err = new Error('GEMINI_API_KEY is not configured');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const front = normalizeImageInput(imageBase64, mimeType);
+  const back = backImageBase64 ? normalizeImageInput(backImageBase64, backMimeType) : null;
+
+  if (!front.cleanBase64 || front.cleanBase64.length + (back?.cleanBase64.length || 0) > 18_000_000) {
     const err = new Error('Invalid or oversized card image payload');
     err.statusCode = 400;
     throw err;
   }
 
+  const promptText = back?.cleanBase64
+    ? `${GEMINI_CARD_PROMPT}\n\nIMPORTANT TWO-SIDED CARD NOTE: Image 1 is the FRONT side and Image 2 is the BACK side of the same visiting/business card. Read BOTH images thoroughly and combine all details into one unified contact record (for instance, person name/title/mobile from one side and company/services/address/website/additional phone or email from the other side). If a human face portrait without any visiting card is captured instead, set isVisitingCard to false.`
+    : GEMINI_CARD_PROMPT;
+
+  const parts = [
+    { text: promptText },
+    {
+      inlineData: {
+        mimeType: front.cleanMime,
+        data: front.cleanBase64
+      }
+    }
+  ];
+  if (back?.cleanBase64) {
+    parts.push({
+      inlineData: {
+        mimeType: back.cleanMime,
+        data: back.cleanBase64
+      }
+    });
+  }
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), 35000);
 
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -91,19 +120,7 @@ async function parseVisitingCardWithGemini({ imageBase64, mimeType }) {
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: GEMINI_CARD_PROMPT },
-              {
-                inlineData: {
-                  mimeType: cleanMime,
-                  data: cleanBase64
-                }
-              }
-            ]
-          }
-        ],
+        contents: [{ parts }],
         generationConfig: {
           temperature: 0.1,
           responseMimeType: 'application/json',
@@ -176,11 +193,16 @@ function attachScannedContactsRoutes(
 ) {
   router.post('/scanned-contacts/parse-card', async (req, res) => {
     try {
-      const { imageBase64, mimeType } = req.body || {};
+      const { imageBase64, mimeType, backImageBase64, backMimeType } = req.body || {};
       if (!imageBase64) {
         return res.status(400).json({ error: 'imageBase64 is required' });
       }
-      const result = await parseVisitingCardWithGemini({ imageBase64, mimeType });
+      const result = await parseVisitingCardWithGemini({
+        imageBase64,
+        mimeType,
+        backImageBase64,
+        backMimeType
+      });
       res.json(result);
     } catch (err) {
       console.error('POST /api/crm/scanned-contacts/parse-card error:', err.message);

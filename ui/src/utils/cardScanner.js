@@ -566,16 +566,24 @@ async function scanWithTesseractFallback(img, onProgress) {
   }
 }
 
-export async function scanVisitingCardImage(file, onProgress) {
+export async function scanVisitingCardImage(file, onProgress, backFile = null) {
   if (!file) throw new Error('Please choose a visiting card image');
-  const img = await loadFileAsImage(file);
+  const frontImg = await loadFileAsImage(file);
+  const backImg = backFile ? await loadFileAsImage(backFile) : null;
   if (typeof onProgress === 'function') onProgress(15);
 
   // Try Google Gemini Vision first for accurate small/large text & structured extraction
   try {
-    const payload = encodeImageForGemini(img);
+    const maxEdge = backImg ? 1800 : 2048;
+    const frontPayload = encodeImageForGemini(frontImg, maxEdge);
+    const backPayload = backImg ? encodeImageForGemini(backImg, maxEdge) : null;
     if (typeof onProgress === 'function') onProgress(40);
-    const geminiResult = await api.post('/crm/scanned-contacts/parse-card', payload);
+    const geminiResult = await api.post('/crm/scanned-contacts/parse-card', {
+      ...frontPayload,
+      ...(backPayload
+        ? { backImageBase64: backPayload.imageBase64, backMimeType: backPayload.mimeType }
+        : {})
+    });
     if (geminiResult && geminiResult.isVisitingCard === false) {
       const rejectionErr = new Error(
         geminiResult.rejectionReason ||
@@ -607,5 +615,20 @@ export async function scanVisitingCardImage(file, onProgress) {
     console.warn('[CardScanner] Gemini endpoint unavailable, falling back to local OCR:', err.message);
   }
 
-  return scanWithTesseractFallback(img, onProgress);
+  const frontParsed = await scanWithTesseractFallback(frontImg, (pct) => {
+    if (typeof onProgress === 'function') {
+      onProgress(backImg ? Math.round(pct * 0.5) : pct);
+    }
+  });
+  if (!backImg) return frontParsed;
+
+  const backParsed = await scanWithTesseractFallback(backImg, (pct) => {
+    if (typeof onProgress === 'function') {
+      onProgress(50 + Math.round(pct * 0.5));
+    }
+  });
+  return {
+    ...mergeParsedCards(frontParsed, backParsed),
+    scanner: 'tesseract'
+  };
 }
