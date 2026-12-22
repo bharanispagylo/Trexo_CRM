@@ -1,10 +1,192 @@
 const { ensureScannedEmailList } = require('./crmScannedListHelper');
 
+const GEMINI_CARD_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    isVisitingCard: { type: 'BOOLEAN' },
+    rejectionReason: { type: 'STRING' },
+    name: { type: 'STRING' },
+    company: { type: 'STRING' },
+    designation: { type: 'STRING' },
+    email: { type: 'STRING' },
+    alternateEmail: { type: 'STRING' },
+    phone: { type: 'STRING' },
+    alternatePhone: { type: 'STRING' },
+    website: { type: 'STRING' },
+    address: { type: 'STRING' },
+    rawText: { type: 'STRING' }
+  },
+  required: [
+    'isVisitingCard',
+    'rejectionReason',
+    'name',
+    'company',
+    'designation',
+    'email',
+    'alternateEmail',
+    'phone',
+    'alternatePhone',
+    'website',
+    'address',
+    'rawText'
+  ]
+};
+
+const GEMINI_CARD_PROMPT = `You are a high-precision visiting/business card OCR and contact parser.
+Carefully examine the entire image, including BOTH very small fine print (6-8pt emails, websites, addresses, phone numbers) AND large stylized brand headings or logos.
+
+Rules:
+1. First decide isVisitingCard:
+   - Return false ONLY if the photo is a human face/selfie/portrait without a business card, or clearly a blank/unreadable or unrelated object.
+   - Return true if it is a business card / visiting card / digital contact card (even if a small headshot photo or logo appears on the card).
+   - If isVisitingCard is false, explain clearly in rejectionReason (e.g. "Human face portrait detected instead of a visiting card.") and leave contact fields empty.
+2. When isVisitingCard is true, set rejectionReason to "" and extract all fields verbatim without guessing missing values:
+   - name: Full name of the person on the card (not the company name). Empty string if only a company card.
+   - company: Company / business / organization name.
+   - designation: Job title, role, or position.
+   - email: Primary email address (fix no domain typos unless obvious OCR spacing, lowercase cleanly).
+   - alternateEmail: Second distinct email address if two emails appear on the card; otherwise "".
+   - phone: Primary phone / mobile number (preserve country code like +91 and exact digits).
+   - alternatePhone: Second distinct phone / office / landline / WhatsApp number if present; otherwise "".
+   - website: Company or personal website URL (empty string if none).
+   - address: Full office/mailing address joined neatly with commas; empty string if none.
+   - rawText: Clean transcription of all visible text on the visiting card.`;
+
+function normalizePhoneDigits(val) {
+  return String(val || '').replace(/\D/g, '');
+}
+
+async function parseVisitingCardWithGemini({ imageBase64, mimeType }) {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    const err = new Error('GEMINI_API_KEY is not configured');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const cleanMime = /^image\/(jpeg|jpg|png|webp|heic|gif)$/i.test(String(mimeType || ''))
+    ? String(mimeType).toLowerCase() === 'image/jpg'
+      ? 'image/jpeg'
+      : String(mimeType).toLowerCase()
+    : 'image/jpeg';
+
+  const cleanBase64 = String(imageBase64 || '')
+    .replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '')
+    .trim();
+
+  if (!cleanBase64 || cleanBase64.length > 12_000_000) {
+    const err = new Error('Invalid or oversized card image payload');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: GEMINI_CARD_PROMPT },
+              {
+                inlineData: {
+                  mimeType: cleanMime,
+                  data: cleanBase64
+                }
+              }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: GEMINI_CARD_SCHEMA
+        }
+      })
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      const err = new Error(`Gemini API request failed (${response.status}): ${errText.slice(0, 200)}`);
+      err.statusCode = 502;
+      throw err;
+    }
+
+    const data = await response.json();
+    const rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parsed = JSON.parse(rawJsonText);
+
+    if (parsed.isVisitingCard === false) {
+      return {
+        isVisitingCard: false,
+        rejectionReason:
+          String(parsed.rejectionReason || '').trim() ||
+          'A human face or non-card image was detected instead of a visiting card.'
+      };
+    }
+
+    const emailList = [];
+    for (const em of [parsed.email, parsed.alternateEmail]) {
+      const clean = String(em || '').trim();
+      if (clean && !emailList.some((e) => e.toLowerCase() === clean.toLowerCase())) {
+        emailList.push(clean);
+      }
+    }
+
+    const phoneList = [];
+    for (const ph of [parsed.phone, parsed.alternatePhone]) {
+      const clean = String(ph || '').trim();
+      const digits = normalizePhoneDigits(clean);
+      if (clean && digits.length >= 6 && !phoneList.some((p) => normalizePhoneDigits(p) === digits)) {
+        phoneList.push(clean);
+      }
+    }
+
+    return {
+      isVisitingCard: true,
+      rejectionReason: '',
+      name: String(parsed.name || '').trim(),
+      company: String(parsed.company || '').trim(),
+      designation: String(parsed.designation || '').trim(),
+      email: emailList[0] || '',
+      alternateEmail: emailList[1] || '',
+      phone: phoneList[0] || '',
+      alternatePhone: phoneList[1] || '',
+      website: String(parsed.website || '').trim(),
+      address: String(parsed.address || '').trim(),
+      rawText: String(parsed.rawText || '').trim(),
+      scanner: 'gemini'
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function attachScannedContactsRoutes(
   router,
   prisma,
   { autoEnrollLeadInWorkflows }
 ) {
+  router.post('/scanned-contacts/parse-card', async (req, res) => {
+    try {
+      const { imageBase64, mimeType } = req.body || {};
+      if (!imageBase64) {
+        return res.status(400).json({ error: 'imageBase64 is required' });
+      }
+      const result = await parseVisitingCardWithGemini({ imageBase64, mimeType });
+      res.json(result);
+    } catch (err) {
+      console.error('POST /api/crm/scanned-contacts/parse-card error:', err.message);
+      res.status(err.statusCode || 500).json({ error: err.message });
+    }
+  });
   router.get('/scanned-contacts', async (req, res) => {
     try {
       const { status, search } = req.query;

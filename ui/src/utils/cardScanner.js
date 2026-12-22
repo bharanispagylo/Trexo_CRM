@@ -1,4 +1,5 @@
 import Tesseract from 'tesseract.js';
+import { api } from '../api/client';
 
 const FREE_EMAIL_DOMAINS = new Set([
   'gmail.com', 'yahoo.com', 'yahoo.co.in', 'outlook.com', 'hotmail.com',
@@ -474,11 +475,31 @@ function mergeParsedCards(primary, secondary) {
   };
 }
 
-export async function scanVisitingCardImage(file, onProgress) {
-  if (!file) throw new Error('Please choose a visiting card image');
-  const img = await loadFileAsImage(file);
+const encodeImageForGemini = (img, maxEdge = 2048) => {
+  const srcW = img.naturalWidth || img.width || 1000;
+  const srcH = img.naturalHeight || img.height || 600;
+  const longest = Math.max(srcW, srcH);
+  const scale = longest > maxEdge ? maxEdge / longest : 1;
+  const w = Math.max(1, Math.round(srcW * scale));
+  const h = Math.max(1, Math.round(srcH * scale));
 
-  // Reject selfies / human faces before running OCR
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+  return {
+    imageBase64: dataUrl.split(',')[1] || '',
+    mimeType: 'image/jpeg'
+  };
+};
+
+async function scanWithTesseractFallback(img, onProgress) {
+  // Reject selfies / human faces before running local OCR
   await detectHumanFace(img);
 
   const { canvas: primaryCanvas, meanLum } = preprocessCardCanvas(img, { invert: false });
@@ -539,8 +560,52 @@ export async function scanVisitingCardImage(file, onProgress) {
       );
     }
 
-    return parsed;
+    return { ...parsed, scanner: 'tesseract' };
   } finally {
     await worker.terminate();
   }
+}
+
+export async function scanVisitingCardImage(file, onProgress) {
+  if (!file) throw new Error('Please choose a visiting card image');
+  const img = await loadFileAsImage(file);
+  if (typeof onProgress === 'function') onProgress(15);
+
+  // Try Google Gemini Vision first for accurate small/large text & structured extraction
+  try {
+    const payload = encodeImageForGemini(img);
+    if (typeof onProgress === 'function') onProgress(40);
+    const geminiResult = await api.post('/crm/scanned-contacts/parse-card', payload);
+    if (geminiResult && geminiResult.isVisitingCard === false) {
+      const rejectionErr = new Error(
+        geminiResult.rejectionReason ||
+          'A human face or non-card image was detected. Please upload or capture a visiting card.'
+      );
+      rejectionErr.isCardValidationRejection = true;
+      throw rejectionErr;
+    }
+    if (geminiResult && geminiResult.isVisitingCard) {
+      if (typeof onProgress === 'function') onProgress(100);
+      return {
+        name: geminiResult.name || '',
+        company: geminiResult.company || '',
+        designation: geminiResult.designation || '',
+        email: geminiResult.email || '',
+        alternateEmail: geminiResult.alternateEmail || '',
+        phone: geminiResult.phone || '',
+        alternatePhone: geminiResult.alternatePhone || '',
+        website: geminiResult.website || '',
+        address: geminiResult.address || '',
+        rawText: geminiResult.rawText || '',
+        scanner: 'gemini'
+      };
+    }
+  } catch (err) {
+    if (err.isCardValidationRejection) {
+      throw err;
+    }
+    console.warn('[CardScanner] Gemini endpoint unavailable, falling back to local OCR:', err.message);
+  }
+
+  return scanWithTesseractFallback(img, onProgress);
 }

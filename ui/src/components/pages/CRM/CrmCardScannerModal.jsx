@@ -430,7 +430,7 @@ export default function CrmCardScannerModal({
         {scanning && (
           <div style={{ marginTop: '1rem', padding: '0.85rem', borderRadius: '8px', background: '#eff6ff', border: '1px solid #bfdbfe' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', fontWeight: 600, color: '#1d4ed8', marginBottom: '0.45rem' }}>
-              <span>Scanning visiting card...</span>
+              <span>Scanning visiting card with Gemini AI...</span>
               <span>{progress}%</span>
             </div>
             <div className="crm-stage-track">
@@ -447,6 +447,11 @@ export default function CrmCardScannerModal({
             }}
             style={{ marginTop: '1rem' }}
           >
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <span className={`crm-pill-badge ${extracted.scanner === 'gemini' ? 'green' : 'slate'}`}>
+                {extracted.scanner === 'gemini' ? 'Extracted with Google Gemini' : 'Extracted via Local OCR'}
+              </span>
+            </div>
             <div className="crm-form-grid">
               <div className="crm-form-field">
                 <label className="crm-field-label">Extracted Name</label>
