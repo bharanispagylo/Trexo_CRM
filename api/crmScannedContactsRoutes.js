@@ -388,10 +388,26 @@ function attachScannedContactsRoutes(
       } = req.body || {};
 
       const hasExtraAddresses = additionalAddresses !== undefined;
-      const normalizedAddr =
-        address !== undefined || hasExtraAddresses
-          ? normalizeAddressList(address, hasExtraAddresses ? parseExtraAddresses(additionalAddresses) : [])
-          : null;
+      let normalizedAddr = null;
+      if (address !== undefined || hasExtraAddresses) {
+        const existingItem =
+          address === undefined || !hasExtraAddresses
+            ? await prisma.crmScannedContact.findUnique({ where: { id: req.params.id } })
+            : null;
+        let currentAddress = address;
+        if (address === undefined) {
+          currentAddress = existingItem?.address || '';
+        }
+        let currentExtras = hasExtraAddresses ? parseExtraAddresses(additionalAddresses) : [];
+        if (!hasExtraAddresses) {
+          const curExtraRows = await prisma.$queryRawUnsafe(
+            'SELECT "additional_addresses" AS "additionalAddressesRaw" FROM "crm_scanned_contacts" WHERE "id" = $1',
+            req.params.id
+          ).catch(() => []);
+          currentExtras = parseExtraAddresses(curExtraRows?.[0]?.additionalAddressesRaw);
+        }
+        normalizedAddr = normalizeAddressList(currentAddress, currentExtras);
+      }
 
       const updated = await prisma.crmScannedContact.update({
         where: { id: req.params.id },
