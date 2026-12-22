@@ -64,7 +64,6 @@ async function detectHumanFace(img) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, w, h);
 
-  // Layer 1: Native browser FaceDetector API (Chrome / Edge when enabled)
   if (typeof window !== 'undefined' && typeof window.FaceDetector === 'function') {
     try {
       const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
@@ -80,11 +79,9 @@ async function detectHumanFace(img) {
       }
     } catch (err) {
       if (err.message && err.message.includes('Human face detected')) throw err;
-      // Ignore unsupported FaceDetector runtime error and proceed to heuristic
     }
   }
 
-  // Layer 2: Central portrait skin-tone vs sharp text-edge heuristic
   const { data } = ctx.getImageData(0, 0, w, h);
   let centralPixels = 0;
   let centralSkin = 0;
@@ -129,11 +126,17 @@ async function detectHumanFace(img) {
   }
 }
 
-function preprocessCardCanvas(img) {
-  const targetMinWidth = 1400;
-  const scale = img.width < targetMinWidth ? Math.min(2.5, targetMinWidth / Math.max(1, img.width)) : 1;
-  const w = Math.round(img.width * scale);
-  const h = Math.round(img.height * scale);
+/**
+ * Upscales the visiting card so both small (8pt) and large (36pt+) letters have crisp pixel height,
+ * stretches local contrast per tile so colored/shaded bands keep both large headers and tiny footers sharp,
+ * and applies light unsharp sharpening for LSTM OCR clarity.
+ */
+function preprocessCardCanvas(img, { targetMinWidth = 2200, targetMaxWidth = 2800, invert = false } = {}) {
+  const desiredScale = Math.max(1, targetMinWidth / Math.max(1, img.width));
+  const clampedW = Math.min(targetMaxWidth, Math.round(img.width * desiredScale));
+  const scale = clampedW / Math.max(1, img.width);
+  const w = Math.max(1, Math.round(img.width * scale));
+  const h = Math.max(1, Math.round(img.height * scale));
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -145,40 +148,125 @@ function preprocessCardCanvas(img) {
 
   const imgData = ctx.getImageData(0, 0, w, h);
   const px = imgData.data;
+  const totalPx = w * h;
+  const gray = new Uint8Array(totalPx);
 
-  let minL = 255;
-  let maxL = 0;
-  const lums = new Uint8Array(px.length / 4);
+  let sumLum = 0;
   for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
     const lum = Math.round(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
-    lums[p] = lum;
-    if (lum < minL) minL = lum;
-    if (lum > maxL) maxL = lum;
+    gray[p] = lum;
+    sumLum += lum;
+  }
+  const meanLum = sumLum / Math.max(1, totalPx);
+
+  // Local 6x4 tile contrast stretching so small footer text & large colored headers are both high-contrast
+  const cols = 6;
+  const rows = 4;
+  const tileW = Math.ceil(w / cols);
+  const tileH = Math.ceil(h / rows);
+  const tileMin = new Float32Array(cols * rows);
+  const tileMax = new Float32Array(cols * rows);
+
+  for (let tr = 0; tr < rows; tr += 1) {
+    for (let tc = 0; tc < cols; tc += 1) {
+      let minV = 255;
+      let maxV = 0;
+      const y0 = tr * tileH;
+      const y1 = Math.min(h, y0 + tileH);
+      const x0 = tc * tileW;
+      const x1 = Math.min(w, x0 + tileW);
+      for (let y = y0; y < y1; y += 2) {
+        const rowOff = y * w;
+        for (let x = x0; x < x1; x += 2) {
+          const v = gray[rowOff + x];
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+      }
+      const idx = tr * cols + tc;
+      tileMin[idx] = minV;
+      tileMax[idx] = maxV;
+    }
   }
 
-  const range = Math.max(25, maxL - minL);
-  for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
-    let norm = ((lums[p] - minL) / range) * 255;
-    // Slight contrast S-curve to sharpen printed text on card stock
-    norm = norm < 128 ? norm * 0.9 : Math.min(255, 128 + (norm - 128) * 1.15);
-    const val = Math.max(0, Math.min(255, Math.round(norm)));
-    px[i] = val;
-    px[i + 1] = val;
-    px[i + 2] = val;
+  const stretched = new Uint8Array(totalPx);
+  for (let y = 0; y < h; y += 1) {
+    const fy = (y + 0.5) / tileH - 0.5;
+    const r0 = Math.max(0, Math.min(rows - 1, Math.floor(fy)));
+    const r1 = Math.max(0, Math.min(rows - 1, r0 + 1));
+    const wy = Math.max(0, Math.min(1, fy - r0));
+    const rowOff = y * w;
+
+    for (let x = 0; x < w; x += 1) {
+      const fx = (x + 0.5) / tileW - 0.5;
+      const c0 = Math.max(0, Math.min(cols - 1, Math.floor(fx)));
+      const c1 = Math.max(0, Math.min(cols - 1, c0 + 1));
+      const wx = Math.max(0, Math.min(1, fx - c0));
+
+      const i00 = r0 * cols + c0;
+      const i01 = r0 * cols + c1;
+      const i10 = r1 * cols + c0;
+      const i11 = r1 * cols + c1;
+
+      const localMin =
+        (tileMin[i00] * (1 - wx) + tileMin[i01] * wx) * (1 - wy) +
+        (tileMin[i10] * (1 - wx) + tileMin[i11] * wx) * wy;
+      const localMax =
+        (tileMax[i00] * (1 - wx) + tileMax[i01] * wx) * (1 - wy) +
+        (tileMax[i10] * (1 - wx) + tileMax[i11] * wx) * wy;
+
+      const span = Math.max(35, localMax - localMin);
+      const raw = gray[rowOff + x];
+      let norm = ((raw - localMin) / span) * 255;
+      if (invert) norm = 255 - norm;
+      stretched[rowOff + x] = Math.max(0, Math.min(255, Math.round(norm)));
+    }
+  }
+
+  // Light 3x3 sharpening pass so small lowercase glyphs stay distinct
+  for (let y = 0; y < h; y += 1) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x += 1) {
+      let val = stretched[rowOff + x];
+      if (x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+        const neighbors =
+          (stretched[rowOff + x - 1] +
+            stretched[rowOff + x + 1] +
+            stretched[rowOff - w + x] +
+            stretched[rowOff + w + x]) /
+          4;
+        val = Math.max(0, Math.min(255, Math.round(val + 0.55 * (val - neighbors))));
+      }
+      const pIdx = (rowOff + x) * 4;
+      px[pIdx] = val;
+      px[pIdx + 1] = val;
+      px[pIdx + 2] = val;
+    }
   }
   ctx.putImageData(imgData, 0, 0);
-  return canvas;
+  return { canvas, meanLum };
 }
 
 const cleanEmailText = (text) =>
   String(text || '')
     .replace(/\s*@\s*/g, '@')
-    .replace(/@([A-Za-z0-9-]+)\s+\.\s*([A-Za-z]{2,})/g, '@$1.$2');
+    .replace(/@([A-Za-z0-9-]+)\s*[.,]\s*([A-Za-z]{2,})/g, '@$1.$2')
+    .replace(/\.c0m\b/gi, '.com')
+    .replace(/,com\b/gi, '.com')
+    .replace(/,in\b/gi, '.in');
 
 const sanitizeOcrPhoneCandidate = (str) =>
   String(str || '')
-    .replace(/[Oo]/g, '0')
-    .replace(/[Il|]/g, '1');
+    .replace(/[OoQD]/g, '0')
+    .replace(/[Il|!]/g, '1')
+    .replace(/[Ss]/g, '5')
+    .replace(/[Bb]/g, '8');
+
+const stripLeadingIconNoise = (line) =>
+  String(line || '')
+    .replace(/^[©®™•·‣›»*>\-–—@&§¥£€]+\s*/g, '')
+    .replace(/^(?:[QOe0]\s+)(?=[+\d(])/g, '')
+    .trim();
 
 export function parseVisitingCardText(rawText) {
   const normalizedText = String(rawText || '')
@@ -187,7 +275,7 @@ export function parseVisitingCardText(rawText) {
 
   const lines = normalizedText
     .split('\n')
-    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .map((line) => stripLeadingIconNoise(line.replace(/\s+/g, ' ').trim()))
     .filter((line) => line.length >= 2);
 
   // 1. Extract ALL Emails (primary + alternate)
@@ -227,7 +315,6 @@ export function parseVisitingCardText(rawText) {
     const clean = rawNum.trim().replace(/\s+/g, ' ');
     const digits = clean.replace(/\D/g, '');
     if (digits.length < (hasPhoneLabel ? 8 : 10) || digits.length > 15) return;
-    // Ignore obvious 6-digit Indian pincodes even if space-padded
     if (digits.length === 6) return;
     if (!phones.some((p) => p.replace(/\D/g, '') === digits)) {
       phones.push(clean);
@@ -237,7 +324,6 @@ export function parseVisitingCardText(rawText) {
   for (const line of lines) {
     if (/\bfax\b/i.test(line) && !/\b(mob|mobile|cell|ph|tel|phone)\b/i.test(line)) continue;
     if (ADDRESS_REGEX.test(line) && !PHONE_LABEL_PREFIX.test(line) && !/\+\d/.test(line)) {
-      // Skip street address lines unless explicitly prefixed or international +code
       continue;
     }
     const hasLabel = PHONE_LABEL_PREFIX.test(line) || /\b(mob|mobile|ph|phone|tel|whatsapp|cell)\b/i.test(line);
@@ -285,7 +371,6 @@ export function parseVisitingCardText(rawText) {
     }
   }
 
-  // Match personal Name: boost candidate whose words match the email prefix (e.g. rahul.verma@ -> Rahul Verma)
   const emailLocalTokens = (email.split('@')[0] || '')
     .toLowerCase()
     .split(/[^a-z]+/)
@@ -321,7 +406,6 @@ export function parseVisitingCardText(rawText) {
     }
   }
 
-  // Fallbacks from email domain or website if company still blank
   if (!company && email) {
     company = toCleanCompanyFromDomain(email.split('@')[1]);
   }
@@ -344,6 +428,52 @@ export function parseVisitingCardText(rawText) {
   };
 }
 
+function mergeParsedCards(primary, secondary) {
+  if (!secondary) return primary;
+  const pickLongestOrPrimary = (a, b) => {
+    if (a && !b) return a;
+    if (b && !a) return b;
+    return a || b || '';
+  };
+  const uniqueEmails = [
+    primary.email,
+    primary.alternateEmail,
+    secondary.email,
+    secondary.alternateEmail
+  ].filter(Boolean);
+  const dedupEmails = [];
+  for (const em of uniqueEmails) {
+    if (!dedupEmails.some((x) => x.toLowerCase() === em.toLowerCase())) dedupEmails.push(em);
+  }
+  const uniquePhones = [
+    primary.phone,
+    primary.alternatePhone,
+    secondary.phone,
+    secondary.alternatePhone
+  ].filter(Boolean);
+  const dedupPhones = [];
+  for (const ph of uniquePhones) {
+    const digits = ph.replace(/\D/g, '');
+    if (digits && !dedupPhones.some((x) => x.replace(/\D/g, '') === digits)) dedupPhones.push(ph);
+  }
+
+  return {
+    name: pickLongestOrPrimary(primary.name, secondary.name),
+    company: pickLongestOrPrimary(primary.company, secondary.company),
+    designation: pickLongestOrPrimary(primary.designation, secondary.designation),
+    email: dedupEmails[0] || '',
+    alternateEmail: dedupEmails[1] || '',
+    phone: dedupPhones[0] || '',
+    alternatePhone: dedupPhones[1] || '',
+    website: pickLongestOrPrimary(primary.website, secondary.website),
+    address:
+      (secondary.address || '').length > (primary.address || '').length
+        ? secondary.address
+        : primary.address || secondary.address || '',
+    rawText: [primary.rawText, secondary.rawText].filter(Boolean).join('\n--- Pass 2 ---\n')
+  };
+}
+
 export async function scanVisitingCardImage(file, onProgress) {
   if (!file) throw new Error('Please choose a visiting card image');
   const img = await loadFileAsImage(file);
@@ -351,29 +481,66 @@ export async function scanVisitingCardImage(file, onProgress) {
   // Reject selfies / human faces before running OCR
   await detectHumanFace(img);
 
-  const preprocessedCanvas = preprocessCardCanvas(img);
-  const result = await Tesseract.recognize(preprocessedCanvas, 'eng', {
+  const { canvas: primaryCanvas, meanLum } = preprocessCardCanvas(img, { invert: false });
+  const worker = await Tesseract.createWorker('eng', 1, {
     logger: (info) => {
       if (info?.status === 'recognizing text' && typeof onProgress === 'function') {
-        onProgress(Math.round((info.progress || 0) * 100));
+        onProgress(Math.min(95, Math.round((info.progress || 0) * 100)));
       }
     }
   });
 
-  const rawText = result?.data?.text || '';
-  const confidence = Number(result?.data?.confidence) || 0;
-  const parsed = parseVisitingCardText(rawText);
+  try {
+    await worker.setParameters({
+      user_defined_dpi: '300',
+      preserve_interword_spaces: '1',
+      tessedit_pageseg_mode: '11' // SPARSE_TEXT captures mixed small & large card blocks cleanly
+    });
 
-  const alphaWords = rawText.match(/[A-Za-z]{2,}/g) || [];
-  const hasContactInfo = Boolean(
-    parsed.email || parsed.alternateEmail || parsed.phone || parsed.alternatePhone || parsed.website
-  );
+    const pass1 = await worker.recognize(primaryCanvas, { rotateAuto: true });
+    const text1 = pass1?.data?.text || '';
+    const conf1 = Number(pass1?.data?.confidence) || 0;
+    let parsed = parseVisitingCardText(text1);
+    let bestConfidence = conf1;
 
-  if (!hasContactInfo && (alphaWords.length < 3 || confidence < 45)) {
-    throw new Error(
-      'Unable to detect valid visiting card details (a face, blank, or blurry image was captured). Please hold the visiting card clearly in frame.'
+    // Run Pass 2 (inverted for dark/white-on-color cards OR AUTO layout) if fields are incomplete
+    const needsSecondPass =
+      meanLum < 130 ||
+      !parsed.name ||
+      !parsed.email ||
+      !parsed.phone ||
+      conf1 < 72;
+
+    if (needsSecondPass) {
+      if (meanLum < 135) {
+        const { canvas: invertedCanvas } = preprocessCardCanvas(img, { invert: true });
+        await worker.setParameters({ tessedit_pageseg_mode: '11' });
+        const pass2Inv = await worker.recognize(invertedCanvas, { rotateAuto: true });
+        bestConfidence = Math.max(bestConfidence, Number(pass2Inv?.data?.confidence) || 0);
+        parsed = mergeParsedCards(parsed, parseVisitingCardText(pass2Inv?.data?.text || ''));
+      } else {
+        await worker.setParameters({ tessedit_pageseg_mode: '3' });
+        const pass2Auto = await worker.recognize(primaryCanvas, { rotateAuto: true });
+        bestConfidence = Math.max(bestConfidence, Number(pass2Auto?.data?.confidence) || 0);
+        parsed = mergeParsedCards(parsed, parseVisitingCardText(pass2Auto?.data?.text || ''));
+      }
+    }
+
+    if (typeof onProgress === 'function') onProgress(100);
+
+    const alphaWords = (parsed.rawText || '').match(/[A-Za-z]{2,}/g) || [];
+    const hasContactInfo = Boolean(
+      parsed.email || parsed.alternateEmail || parsed.phone || parsed.alternatePhone || parsed.website
     );
-  }
 
-  return parsed;
+    if (!hasContactInfo && (alphaWords.length < 3 || bestConfidence < 45)) {
+      throw new Error(
+        'Unable to detect valid visiting card details (a face, blank, or blurry image was captured). Please hold the visiting card clearly in frame.'
+      );
+    }
+
+    return parsed;
+  } finally {
+    await worker.terminate();
+  }
 }
