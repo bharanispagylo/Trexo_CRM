@@ -9,12 +9,20 @@ async function ensureScannedEmailList(prisma) {
   const existing = await prisma.crmEmailList.findFirst({
     where: { name: { equals: SCANNED_LIST_NAME, mode: 'insensitive' } }
   });
-  if (existing) return existing;
+  if (existing) {
+    if (existing.description === 'Default email list automatically populated when visiting cards are scanned') {
+      return prisma.crmEmailList.update({
+        where: { id: existing.id },
+        data: { description: null }
+      });
+    }
+    return existing;
+  }
 
   return prisma.crmEmailList.create({
     data: {
       name: SCANNED_LIST_NAME,
-      description: 'Default email list automatically populated when visiting cards are scanned'
+      description: null
     }
   });
 }

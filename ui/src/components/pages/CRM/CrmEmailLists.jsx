@@ -234,7 +234,7 @@ export default function CrmEmailLists({ isActive = true }) {
                         </div>
                         <span className="crm-pill-badge">{subCount} subscribed</span>
                       </div>
-                      {list.description && (
+                      {!list.isScannedList && list.description && (
                         <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '0.25rem' }}>{list.description}</div>
                       )}
                       {!list.isScannedList && (
@@ -273,7 +273,7 @@ export default function CrmEmailLists({ isActive = true }) {
           <div className="crm-card-header">
             <div>
               <h3 className="crm-card-title">{selectedList ? `${selectedList.name} — Members` : 'Select a List'}</h3>
-              {selectedList?.description && (
+              {!selectedList?.isScannedList && selectedList?.description && (
                 <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>{selectedList.description}</div>
               )}
             </div>
