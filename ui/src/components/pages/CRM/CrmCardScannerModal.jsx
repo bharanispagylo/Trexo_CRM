@@ -270,18 +270,20 @@ export default function CrmCardScannerModal({
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.9rem' }}>
-          <button
-            type="button"
-            className={scanMode === 'upload' ? 'crm-btn-primary' : 'crm-btn-secondary'}
-            style={{ fontSize: '12.5px', padding: '0.42rem 0.9rem' }}
-            onClick={() => {
-              stopCamera();
-              setScanMode('upload');
-              setCameraError('');
-            }}
-          >
-            Upload Photo
-          </button>
+          {(scanMode !== 'camera' || Boolean(previewUrl)) && (
+            <button
+              type="button"
+              className={scanMode === 'upload' ? 'crm-btn-primary' : 'crm-btn-secondary'}
+              style={{ fontSize: '12.5px', padding: '0.42rem 0.9rem' }}
+              onClick={() => {
+                stopCamera();
+                setScanMode('upload');
+                setCameraError('');
+              }}
+            >
+              Upload Photo
+            </button>
+          )}
           <button
             type="button"
             className={scanMode === 'camera' ? 'crm-btn-primary' : 'crm-btn-secondary'}
@@ -312,9 +314,22 @@ export default function CrmCardScannerModal({
             {cameraError ? (
               <div style={{ padding: '2rem 1rem', color: '#fca5a5', fontSize: '13px' }}>
                 <div style={{ marginBottom: '0.75rem' }}>{cameraError}</div>
-                <button type="button" className="crm-btn-secondary" onClick={startCamera}>
-                  Retry Camera
-                </button>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '0.6rem' }}>
+                  <button type="button" className="crm-btn-secondary" onClick={startCamera}>
+                    Retry Camera
+                  </button>
+                  <button
+                    type="button"
+                    className="crm-btn-secondary"
+                    onClick={() => {
+                      stopCamera();
+                      setCameraError('');
+                      setScanMode('upload');
+                    }}
+                  >
+                    Switch to File Upload
+                  </button>
+                </div>
               </div>
             ) : (
               <>
