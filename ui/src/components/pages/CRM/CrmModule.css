@@ -373,6 +373,12 @@
   color: #2563eb;
 }
 
+.crm-pill-badge > * {
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  line-height: inherit !important;
+}
+
 .crm-pill-badge.green { background: #dcfce7; color: #15803d; }
 .crm-pill-badge.amber { background: #fef3c7; color: #b45309; }
 .crm-pill-badge.purple { background: #f3e8ff; color: #7e22ce; }

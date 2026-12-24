@@ -529,28 +529,11 @@ export default function CrmLeads({ isActive = true, onNavigate }) {
                     <td>
                       <span
                         className={`crm-pill-badge ${STAGE_BADGE_MAP[lead.stage] || ''}`}
-                        style={{
-                          position: 'relative',
-                          cursor: 'pointer',
-                          gap: '0.2rem',
-                          width: '78px',
-                          justifyContent: 'center',
-                          padding: '0.18rem 0.42rem',
-                          boxSizing: 'border-box'
-                        }}
-                        title={`${lead.stage || 'New'} — Click to change pipeline stage`}
+                        style={{ position: 'relative', cursor: 'pointer', gap: '0.25rem' }}
+                        title="Click to change pipeline stage"
                       >
-                        <span
-                          style={{
-                            minWidth: 0,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          {lead.stage || 'New'}
-                        </span>
-                        <span style={{ fontSize: '9px', opacity: 0.75, lineHeight: 1, flexShrink: 0 }}>▾</span>
+                        {lead.stage || 'New'}
+                        <span style={{ fontSize: '9px', opacity: 0.75 }}>▾</span>
                         <select
                           aria-label="Pipeline stage"
                           value={lead.stage || 'New'}
