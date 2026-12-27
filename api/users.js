@@ -71,7 +71,7 @@ async function createUserRecord(prisma, data) {
  * @param deps.assignLeaveRule        (user, actor) => gives a new employee the default leave accrual rule
  * @param deps.deleteEmployeeRecords  (userId) => removes a deleted user's personal details
  */
-function registerUserRoutes(app, prisma, { JWT_SECRET, hashPassword, assignDocuments, assignLeaveRule, deleteEmployeeRecords }) {
+function registerUserRoutes(app, prisma, { JWT_SECRET, hashPassword, assignDocuments, assignLeaveRule, deleteEmployeeRecords, syncWishlistFromTask }) {
   const getActor = async (req) => {
     const header = req.headers.authorization || '';
     let payload = null;
@@ -235,7 +235,8 @@ function registerUserRoutes(app, prisma, { JWT_SECRET, hashPassword, assignDocum
     const tasks = await getAssignedTasks(params.id);
     for (const task of tasks) {
       const assignees = task.assignees.split(',').map(a => a.trim()).map(a => (a === params.id ? newUserId : a));
-      await prisma.task.update({ where: { id: task.id }, data: { assignees: [...new Set(assignees)].join(',') } });
+      const updated = await prisma.task.update({ where: { id: task.id }, data: { assignees: [...new Set(assignees)].join(',') } });
+      await syncWishlistFromTask?.(updated, task, { syncAssignees: true }); // Wishlist items taken as this task follow the new assignee
     }
     return { success: true, updatedCount: tasks.length };
   });
