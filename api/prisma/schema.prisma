@@ -547,6 +547,8 @@ model EmployeeProfile {
   joinDate          String?   @map("join_date")
   employmentType    String?   @map("employment_type")
   workLocation      String?   @map("work_location")
+  workMode          String?   @map("work_mode") // Office | Remote | Hybrid
+  officeDays        Json      @default("[]") @map("office_days") // Hybrid only: the weekdays they come to the office
   probationEndDate  String?   @map("probation_end_date")
   dateOfBirth       String?   @map("date_of_birth")
   gender            String?
@@ -562,6 +564,7 @@ model EmployeeProfile {
   emergencyPhone    String?   @map("emergency_phone")
   education         Json      @default("[]")
   experience        Json      @default("[]")
+  training          Json      @default("[]") // The shape of these three is in employeeHistory.js
   exitType          String?   @map("exit_type")
   resignationDate   String?   @map("resignation_date")
   lastWorkingDay    String?   @map("last_working_day")

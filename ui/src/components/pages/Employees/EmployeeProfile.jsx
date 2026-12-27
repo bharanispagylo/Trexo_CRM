@@ -8,56 +8,11 @@ import EmployeeDocuments from './EmployeeDocuments';
 import MyDocuments from './MyDocuments';
 import { Checklist, ExitPanel } from './EmployeeLifecycle';
 import EmployeeAccount from './EmployeeAccount';
+import EmployeeHistory from './EmployeeHistory';
 import { OfferPanel } from './ProspectiveEmployee';
 import { Avatar, EditableTab, FieldInputs, FieldValues, PERSONAL_SECTIONS, StatusBadge, formatDate, getJobFields, getStatus } from './employeeShared';
 
-const HISTORY_SECTIONS = [
-  {
-    name: 'education', title: 'Education', addLabel: '+ Add education',
-    fields: [
-      { name: 'degree', label: 'Degree or course', maxLength: 150 }, { name: 'institution', label: 'Institution', maxLength: 150 },
-      { name: 'year', label: 'Year of passing', maxLength: 10 }, { name: 'grade', label: 'Grade or %', maxLength: 20 }
-    ]
-  },
-  {
-    name: 'experience', title: 'Previous experience', addLabel: '+ Add experience',
-    fields: [
-      { name: 'company', label: 'Company', maxLength: 150 }, { name: 'title', label: 'Job title', maxLength: 150 },
-      { name: 'from', label: 'From', type: 'month' }, { name: 'to', label: 'To', type: 'month' },
-      { name: 'description', label: 'Responsibilities', type: 'textarea', wide: true, maxLength: 1000 }
-    ]
-  }
-];
-
 const pickFields = (employee, names) => Object.fromEntries(names.map(n => [n, employee[n] ?? '']));
-
-function HistoryTab({ employee, canEdit, onSave }) {
-  return (
-    <EditableTab canEdit={canEdit} initial={{ education: employee.education, experience: employee.experience }} onSave={onSave}>
-      {(draft, change) => HISTORY_SECTIONS.map(section => {
-        const rows = (draft || employee)[section.name] || [];
-        const setRows = (next) => change(section.name, next);
-        return (
-          <section key={section.name} className="emp-card emp-section">
-            <h3>{section.title}</h3>
-            {rows.length === 0 && <p className="emp-hint">Nothing added yet.</p>}
-            {rows.map((row, index) => (
-              <div key={index} className="emp-history-row">
-                {draft ? (
-                  <>
-                    <FieldInputs fields={section.fields} values={row} idPrefix={`${section.name}-${index}`} onChange={(name, value) => setRows(rows.map((r, i) => (i === index ? { ...r, [name]: value } : r)))} />
-                    <button type="button" className="emp-link emp-link-danger" onClick={() => setRows(rows.filter((_, i) => i !== index))}>Remove</button>
-                  </>
-                ) : <FieldValues fields={section.fields} values={row} />}
-              </div>
-            ))}
-            {draft && rows.length < 20 && <button type="button" className="emp-btn" onClick={() => setRows([...rows, {}])}>{section.addLabel}</button>}
-          </section>
-        );
-      })}
-    </EditableTab>
-  );
-}
 
 // Loads a read-only tab, and reloads it when its data changes elsewhere
 function useTabData(route, isActive, watch) {
@@ -240,11 +195,12 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
   };
 
   const isOnboarding = employee.lifecycle === 'Onboarding';
+  const fillsOwn = access === 'self' && isOnboarding; // A new employee adding their own details
   const isProspective = employee.lifecycle === 'Prospective';
   const showExit = access === 'full' && !isProspective && (['Exiting', 'Exited'].includes(employee.lifecycle) || (canEdit && employeeId !== selfId && status !== 'Pending'));
   // Not joined yet: no job, leave or attendance until they are converted to an employee
   const tabs = portal ? [
-    isOnboarding && ['onboarding', 'Onboarding'], ['documents', 'Documents'], ['personal', 'Personal']
+    isOnboarding && ['onboarding', 'Onboarding'], ['personal', 'Personal'], ['history', 'Education & Experience'], ['documents', 'Documents']
   ].filter(Boolean) : isProspective ? [
     access === 'full' && ['offer', 'Offer & Joining'],
     ['personal', 'Personal'], ['documents', 'Documents'],
@@ -316,17 +272,30 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
       )}
 
       {currentTab === 'personal' && (
-        <EditableTab canEdit={canEdit} initial={pickFields(employee, PERSONAL_SECTIONS.flatMap(s => s.fields.map(f => f.name)))} onSave={save}>
-          {(draft, change) => PERSONAL_SECTIONS.map(section => (
-            <section key={section.title} className="emp-card emp-section">
-              <h3>{section.title}</h3>
-              {draft ? <FieldInputs fields={section.fields} values={draft} onChange={change} /> : <FieldValues fields={section.fields} values={employee} />}
-            </section>
-          ))}
-        </EditableTab>
+        <>
+          {fillsOwn && <p className="emp-policy-note">Press Edit to add your details. Everything except the blood group is needed. You can change them until your onboarding is finished.</p>}
+          <EditableTab
+            canEdit={canEdit || fillsOwn} initial={pickFields(employee, PERSONAL_SECTIONS.flatMap(s => s.fields.map(f => f.name)))}
+            onSave={fillsOwn ? async changes => setEmployee(await api.put(`${base}/personal`, changes)) : save}
+          >
+            {(draft, change) => PERSONAL_SECTIONS.map(section => (
+              <section key={section.title} className="emp-card emp-section">
+                <h3>{section.title}</h3>
+                {draft
+                  ? <FieldInputs fields={section.fields.map(f => ({ ...f, required: fillsOwn && f.name !== 'bloodGroup' }))} values={draft} onChange={change} />
+                  : <FieldValues fields={section.fields} values={employee} />}
+              </section>
+            ))}
+          </EditableTab>
+        </>
       )}
 
-      {currentTab === 'history' && <HistoryTab employee={employee} canEdit={canEdit} onSave={save} />}
+      {currentTab === 'history' && (
+        <EmployeeHistory
+          employee={employee} isOwn={access === 'self'} canEdit={canEdit || fillsOwn}
+          onSave={async changes => setEmployee(await api.put(`${base}/history`, changes))}
+        />
+      )}
       {currentTab === 'documents' && (isAdmin
         ? <EmployeeDocuments employeeId={employeeId} isActive={isActive} />
         : <MyDocuments isActive={isActive} />)}

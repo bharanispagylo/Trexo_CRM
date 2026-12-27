@@ -7,6 +7,7 @@ const { validateUploadedFile, toVisibleDocuments, computeEmployeeDocumentStatus 
 const { ONBOARDING_STEPS, ensureOnboardingStepSchema, sortChecklist } = require('./onboardingSteps');
 const STEP_TITLES = Object.fromEntries(ONBOARDING_STEPS.map(step => [step.key, step.title]));
 const { ensurePolicySchema } = require('./policies');
+const { parseHistory, historyProgress, HistoryError } = require('./employeeHistory');
 
 // Employee records: profile details, onboarding and exit.
 //
@@ -18,11 +19,12 @@ const { ensurePolicySchema } = require('./policies');
 
 const LIST_KINDS = ['department', 'designation', 'onboarding', 'exit'];
 const EMPLOYMENT_TYPES = ['Full-time', 'Part-time', 'Contract', 'Intern', 'Consultant'];
+const WORK_MODES = ['Office', 'Remote', 'Hybrid'];
+const OFFICE_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']; // Sunday is always off
 const EXIT_TYPES = ['Resignation', 'Termination', 'End of contract', 'Retirement', 'Other'];
 // Prospective: offered a job, submitting documents and signing the offer letter. Converted to Onboarding when they join.
 const LIFECYCLES = { PROSPECTIVE: 'Prospective', ONBOARDING: 'Onboarding', ACTIVE: 'Active', EXITING: 'Exiting', EXITED: 'Exited' };
 const CLOSED_TASK_STATUSES = ['delivered', 'completed', 'done', 'closed', 'archive', 'archived'];
-const MAX_HISTORY_ROWS = 20;
 
 const DEFAULT_LISTS = {
   department: ['Web', 'Product', 'Sales', 'Marketing', 'HR'],
@@ -44,11 +46,13 @@ const TEXT_FIELDS = {
   street: 200, city: 80, state: 80, pincode: 12, country: 80,
   emergencyName: 100, emergencyRelation: 50, emergencyPhone: 20
 };
-const DATE_FIELDS = ['joinDate', 'probationEndDate', 'dateOfBirth'];
-const HISTORY_FIELDS = {
-  education: ['degree', 'institution', 'year', 'grade'],
-  experience: ['company', 'title', 'from', 'to', 'description']
+// What a new employee fills in on the Personal tab during onboarding. All of it is needed except the blood group.
+const PERSONAL_FIELDS = {
+  dateOfBirth: 'date of birth', gender: 'gender', phone: 'phone number', personalEmail: 'personal email',
+  street: 'street address', city: 'city', state: 'state', pincode: 'pincode', country: 'country',
+  emergencyName: 'emergency contact name', emergencyRelation: 'emergency contact relationship', emergencyPhone: 'emergency contact phone'
 };
+const DATE_FIELDS = ['joinDate', 'probationEndDate', 'dateOfBirth'];
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -154,6 +158,9 @@ async function createSchema(prisma) {
       created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
     )`);
+  await prisma.$executeRawUnsafe('ALTER TABLE public.employee_profiles ADD COLUMN IF NOT EXISTS work_mode TEXT');
+  await prisma.$executeRawUnsafe(`ALTER TABLE public.employee_profiles ADD COLUMN IF NOT EXISTS office_days JSONB NOT NULL DEFAULT '[]'`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE public.employee_profiles ADD COLUMN IF NOT EXISTS training JSONB NOT NULL DEFAULT '[]'`);
   await prisma.$executeRawUnsafe(
     `CREATE INDEX IF NOT EXISTS employee_profiles_manager_id_idx ON public.employee_profiles (manager_id)`
   );
@@ -354,6 +361,8 @@ function registerEmployeeRoutes(app, prisma, deps) {
     joinDate: profile?.joinDate || leaveJoinDates.get(user.id) || '',
     employmentType: profile?.employmentType || '',
     workLocation: profile?.workLocation || '',
+    workMode: profile?.workMode || '',
+    officeDays: profile?.officeDays || [],
     lastWorkingDay: profile?.lastWorkingDay || ''
   });
 
@@ -382,6 +391,7 @@ function registerEmployeeRoutes(app, prisma, deps) {
     for (const field of [...Object.keys(TEXT_FIELDS), 'dateOfBirth']) detail[field] = profile[field] || '';
     detail.education = profile.education || [];
     detail.experience = profile.experience || [];
+    detail.training = profile.training || [];
     detail.checklist = await resolveChecklist(user, profile, await prisma.employeeChecklistItem.findMany({
       where: { userId: id, ...(access === 'self' && { process: 'onboarding' }) },
       orderBy: [{ position: 'asc' }, { createdAt: 'asc' }]
@@ -430,6 +440,14 @@ function registerEmployeeRoutes(app, prisma, deps) {
       if (type && !EMPLOYMENT_TYPES.includes(type)) throw new RequestError(400, 'Choose a valid employment type.');
       data.employmentType = type || null;
     }
+    if (body.workMode !== undefined) {
+      const mode = text(body.workMode);
+      if (mode && !WORK_MODES.includes(mode)) throw new RequestError(400, 'Choose a valid work mode.');
+      const chosen = Array.isArray(body.officeDays) ? body.officeDays : [];
+      data.workMode = mode || null;
+      data.officeDays = mode === 'Hybrid' ? OFFICE_DAYS.filter(day => chosen.includes(day)) : [];
+      if (mode === 'Hybrid' && !data.officeDays.length) throw new RequestError(400, 'Choose the days they come to the office.');
+    }
     if (body.departmentId !== undefined) {
       const departmentId = text(body.departmentId);
       if (departmentId && !await prisma.employeeListItem.findFirst({ where: { id: departmentId, kind: 'department' } })) {
@@ -438,15 +456,6 @@ function registerEmployeeRoutes(app, prisma, deps) {
       data.departmentId = departmentId || null;
     }
     if (body.managerId !== undefined) data.managerId = await parseManager(text(body.managerId), userId);
-    for (const [field, columns] of Object.entries(HISTORY_FIELDS)) {
-      if (body[field] === undefined) continue;
-      if (!Array.isArray(body[field]) || body[field].length > MAX_HISTORY_ROWS) {
-        throw new RequestError(400, `Enter up to ${MAX_HISTORY_ROWS} ${field} entries.`);
-      }
-      data[field] = body[field]
-        .map(row => Object.fromEntries(columns.map(c => [c, text(row?.[c]).slice(0, c === 'description' ? 1000 : 150)])))
-        .filter(row => columns.some(c => row[c]));
-    }
     return data;
   };
 
@@ -539,6 +548,15 @@ function registerEmployeeRoutes(app, prisma, deps) {
           return automatic(rest, docs.status === 'Completed', docs.status === 'Completed'
             ? 'All documents verified'
             : docs.required ? `${pending} of ${docs.required} required documents still pending` : 'No required documents are assigned');
+        }
+        case 'personal': {
+          const values = { ...profile, phone: user.phoneNo };
+          const missing = Object.keys(PERSONAL_FIELDS).filter(field => !text(values[field])).map(field => PERSONAL_FIELDS[field]);
+          return automatic(rest, !missing.length, missing.length ? `Still to fill in: ${missing.join(', ')}` : null);
+        }
+        case 'history': {
+          const { isDone, detail } = historyProgress(profile);
+          return automatic(rest, isDone, detail);
         }
         case 'job': {
           const missing = [!profile.departmentId && 'department', !text(user.designation) && 'designation', !profile.managerId && 'manager'].filter(Boolean);
@@ -666,6 +684,43 @@ function registerEmployeeRoutes(app, prisma, deps) {
     return buildDetail(req.actor, user.id);
   });
 
+  // New employees fill in their own personal details until their onboarding is finished. Admins use the route above.
+  route('put', '/employees/:id/personal', ANYONE, async ({ actor, params, body }) => {
+    const { user, profile } = await findEmployee(params.id);
+    if (actor.id !== user.id || profile.lifecycle !== LIFECYCLES.ONBOARDING) {
+      throw new RequestError(403, 'Only an Admin can change these details once onboarding is finished.');
+    }
+    const missing = Object.keys(PERSONAL_FIELDS).find(field => !text(body?.[field]));
+    if (missing) throw new RequestError(400, `Enter your ${PERSONAL_FIELDS[missing]}.`);
+    // Only these fields: the rest of the profile, such as the manager, is for Admins
+    const { phone, ...personal } = Object.fromEntries([...Object.keys(PERSONAL_FIELDS), 'bloodGroup'].map(field => [field, body[field]]));
+    const phoneNo = parsePhone(phone);
+    const data = await parseProfile(personal, user.id);
+    if (data.personalEmail.toLowerCase() === text(user.email).toLowerCase()) throw new RequestError(400, 'The personal email must be different from the work email.');
+    await updateProfile(user.id, data);
+    await prisma.user.update({ where: { id: user.id }, data: { phoneNo } });
+    return buildDetail(actor, user.id);
+  });
+
+  // Education, job experience and training. New employees fill these in themselves until their onboarding is
+  // finished, with every detail of each entry. Admins can correct them at any time.
+  route('put', '/employees/:id/history', ANYONE, async ({ actor, params, body }) => {
+    const employee = await findEmployee(params.id);
+    const access = accessTo(actor, employee);
+    if (access !== 'full' && !(access === 'self' && employee.profile.lifecycle === LIFECYCLES.ONBOARDING)) {
+      throw new RequestError(403, 'Only an Admin can change these details once onboarding is finished.');
+    }
+    let history;
+    try {
+      history = parseHistory(body, { requireAll: access !== 'full' });
+    } catch (error) {
+      if (error instanceof HistoryError) throw new RequestError(400, error.message);
+      throw error;
+    }
+    await updateProfile(employee.user.id, history);
+    return buildDetail(actor, employee.user.id);
+  });
+
   // ── Read-only tabs ──
   const requireFullAccess = async ({ actor, params }) => {
     const employee = await findEmployee(params.id);
@@ -714,7 +769,7 @@ function registerEmployeeRoutes(app, prisma, deps) {
     const lists = Object.fromEntries(LIST_KINDS.map(kind => [kind, []]));
     items.forEach(item => lists[item.kind]?.push({ id: item.id, name: item.name }));
     for (const kind of ['department', 'designation']) lists[kind].sort((a, b) => a.name.localeCompare(b.name));
-    return { ...lists, employmentTypes: EMPLOYMENT_TYPES, exitTypes: EXIT_TYPES };
+    return { ...lists, employmentTypes: EMPLOYMENT_TYPES, workModes: WORK_MODES, officeDays: OFFICE_DAYS, exitTypes: EXIT_TYPES };
   });
 
   const parseListName = (value) => {

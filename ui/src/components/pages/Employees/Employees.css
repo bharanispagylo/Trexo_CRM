@@ -212,6 +212,10 @@ select.emp-input::-ms-expand { display: none; }
 .emp-field label,
 .emp-field dt { display: block; margin-bottom: .3rem; color: #64748b; font-size: 12px !important; }
 .emp-field dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.emp-days-label { display: block; margin-bottom: .3rem; color: #64748b; font-size: 12px !important; }
+.emp-days { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+.emp-field .emp-days label { display: flex; align-items: center; gap: .45rem; margin: 0; color: #0f172a; font-size: 14px !important; cursor: pointer; }
+.emp-days input { width: 16px; height: 16px; accent-color: #2563eb; }
 .emp-section .emp-grid + .emp-hint { margin: 1rem 0 0; }
 
 .emp-history-row { margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #f1f5f9; }

@@ -150,7 +150,7 @@ function PoliciesStep({ item, isSelf, canEdit, employeeId, onOpenPolicy }) {
 }
 
 // The onboarding list as the new employee sees it: what they have to do first, then what the Admin is doing
-const SELF_TASKS = { documents: 'Upload your required documents', policies: 'Read and sign all company policies' };
+const SELF_TASKS = { personal: 'Add your personal details', history: 'Add your education, job experience and training', documents: 'Upload your required documents', policies: 'Read and sign all company policies' };
 
 function SelfOnboarding({ items, employeeId, onOpenTab, onOpenPolicy }) {
   const mine = items.filter(i => SELF_TASKS[i.stepKey]).sort((a, b) => Object.keys(SELF_TASKS).indexOf(a.stepKey) - Object.keys(SELF_TASKS).indexOf(b.stepKey));
@@ -175,6 +175,7 @@ function SelfOnboarding({ items, employeeId, onOpenTab, onOpenPolicy }) {
                   {item.detail && <small className={item.isDone ? undefined : 'emp-step-pending'}>{item.detail}</small>}
                 </span>
               </span>
+              {['personal', 'history'].includes(item.stepKey) && <button type="button" className={`emp-btn${item.isDone ? '' : ' emp-btn-primary'}`} onClick={() => onOpenTab?.(item.stepKey)}>{item.isDone ? 'View or change' : 'Add details'}</button>}
               {item.stepKey === 'documents' && !item.isDone && <button type="button" className="emp-btn emp-btn-primary" onClick={() => onOpenTab?.('documents')}>Go to Documents</button>}
               {item.stepKey === 'policies' && onOpenPolicy && <button type="button" className={`emp-btn${item.isDone ? '' : ' emp-btn-primary'}`} onClick={() => onOpenPolicy(null)}>Go to Policies</button>}
             </div>

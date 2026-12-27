@@ -4,7 +4,7 @@ import Policies from '../Operations/Policies';
 import EmployeeProfile from './EmployeeProfile';
 import './Employees.css';
 
-const NO_LISTS = { department: [], designation: [], employmentTypes: [], exitTypes: [] }; // If the lists cannot be loaded
+const NO_LISTS = { department: [], designation: [], employmentTypes: [], workModes: [], officeDays: [], exitTypes: [] }; // If the lists cannot be loaded
 const CHECK_EVERY_MS = 60 * 1000; // How often to look whether the Admin has finished the onboarding
 
 // What a new employee sees until an Admin finishes their onboarding: their tasks, documents and personal

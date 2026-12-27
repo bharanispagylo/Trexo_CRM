@@ -27,18 +27,42 @@ export function Avatar({ employee, large }) {
     : <span className={className} aria-hidden="true">{(employee.name || '?').charAt(0).toUpperCase()}</span>;
 }
 
+// Checkboxes for picking weekdays, kept in week order. At least one is needed.
+function DayInputs({ id, label, options, value, onChange }) {
+  const selected = Array.isArray(value) ? value : [];
+  return (
+    <div className="emp-field emp-field-wide" role="group" aria-labelledby={id}>
+      <span id={id} className="emp-days-label">{label} *</span>
+      <div className="emp-days">
+        {options.map(day => (
+          <label key={day}>
+            <input
+              type="checkbox" checked={selected.includes(day)} required={!selected.length}
+              onChange={e => onChange(options.filter(d => (d === day ? e.target.checked : selected.includes(d))))}
+            />
+            {day}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const toOption = (option) => (typeof option === 'string' ? { value: option, label: option } : option);
 
 /**
  * A grid of labelled inputs.
  * fields: [{ name, label, type?, options?, required?, wide?, ...input attributes }]
+ * type 'days' is a set of weekday checkboxes. showIf(values) hides a field that does not apply.
+ * format(value) changes how a value is shown when it is not being edited.
  * An option list keeps the current value even if it is no longer on the list.
  */
 export function FieldInputs({ fields, values, onChange, idPrefix = 'emp' }) {
   return (
     <div className="emp-grid">
-      {fields.map(({ name, label, type = 'text', options, wide, ...input }) => {
+      {fields.filter(f => !f.showIf || f.showIf(values)).map(({ name, label, type = 'text', options, wide, showIf, format, ...input }) => {
         const id = `${idPrefix}-${name}`;
+        if (type === 'days') return <DayInputs key={name} id={id} label={label} options={options} value={values[name]} onChange={days => onChange(name, days)} />;
         const value = values[name] ?? '';
         const common = { id, value, className: 'emp-input', onChange: e => onChange(name, e.target.value), ...input };
         const choices = options?.map(toOption);
@@ -62,13 +86,13 @@ export function FieldInputs({ fields, values, onChange, idPrefix = 'emp' }) {
 export function FieldValues({ fields, values }) {
   return (
     <dl className="emp-grid">
-      {fields.map(({ name, label, type, options, wide }) => {
-        const raw = values[name];
+      {fields.filter(f => !f.showIf || f.showIf(values)).map(({ name, label, type, options, wide, format }) => {
+        const raw = Array.isArray(values[name]) ? values[name].join(', ') : values[name];
         const option = options?.find(o => typeof o === 'object' && o.value === raw);
         return (
           <div key={name} className={`emp-field${wide ? ' emp-field-wide' : ''}`}>
             <dt>{label}</dt>
-            <dd>{(type === 'date' ? formatDate(raw) : option?.label || raw) || '—'}</dd>
+            <dd>{(type === 'date' ? formatDate(raw) : format && raw ? format(raw) : option?.label || raw) || '—'}</dd>
           </div>
         );
       })}
@@ -163,5 +187,7 @@ export const getJobFields = (lists, people, excludeId) => [
   },
   { name: 'employmentType', label: 'Employment type', options: lists.employmentTypes },
   { name: 'workLocation', label: 'Work location', maxLength: 120 },
-  { name: 'probationEndDate', label: 'Probation ends', type: 'date' }
+  { name: 'probationEndDate', label: 'Probation ends', type: 'date' },
+  { name: 'workMode', label: 'Work mode', options: lists.workModes },
+  { name: 'officeDays', label: 'Days in the office', type: 'days', options: lists.officeDays, wide: true, showIf: values => values.workMode === 'Hybrid' }
 ];

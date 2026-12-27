@@ -2,6 +2,8 @@
 // Ordinary items from the onboarding template (Employees > Setup) follow them and are ticked by hand.
 const ONBOARDING_STEPS = [
   { key: 'offer', title: 'Offer letter signed' }, // Automatic when the signed copy was uploaded in the CRM
+  { key: 'personal', title: 'Personal details added' }, // Automatic: the employee fills them in
+  { key: 'history', title: 'Education and experience added' }, // Automatic: the employee fills them in
   { key: 'documents', title: 'Required documents collected and verified' }, // Automatic
   { key: 'job', title: 'Department, designation and manager set' }, // Automatic
   { key: 'leave', title: 'Leave accrual rule assigned' }, // Automatic
@@ -38,6 +40,19 @@ async function ensureOnboardingStepSchema(prisma) {
   await prisma.$executeRawUnsafe('ALTER TABLE public.onboarding_photos ENABLE ROW LEVEL SECURITY');
   // Once only, when the column is added: later changes to the template in Setup are left alone
   if (!found) await migrateOnboardingSteps(prisma);
+  // Checklists that were already open when these steps were introduced. The fixed id stops two servers adding one twice.
+  for (const { key, title } of ONBOARDING_STEPS.filter(s => ['personal', 'history'].includes(s.key))) {
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO public.employee_checklist_items (id, user_id, process, title, position, is_done, step_key)
+       SELECT $1::text || '-' || p.user_id, p.user_id, 'onboarding', $2::text, $3::int, false, $1::text
+       FROM public.employee_profiles p
+       WHERE p.lifecycle = 'Onboarding'
+         AND EXISTS (SELECT 1 FROM public.employee_checklist_items c WHERE c.user_id = p.user_id AND c.process = 'onboarding')
+         AND NOT EXISTS (SELECT 1 FROM public.employee_checklist_items c WHERE c.user_id = p.user_id AND c.process = 'onboarding' AND c.step_key = $1::text)
+       ON CONFLICT (id) DO NOTHING`,
+      key, title, STEP_ORDER.get(key)
+    );
+  }
 }
 
 // The steps used to be ordinary checklist items with the same titles, copied from the template

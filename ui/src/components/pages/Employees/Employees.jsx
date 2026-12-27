@@ -47,9 +47,9 @@ function Directory({ employees, documents, lists, isAdmin, onOpen, onAdd, onAddP
 
   const handleExport = () => {
     if (visible.length === 0) return alert('There are no employees to export.');
-    const headers = ['Employee ID', 'Name', 'Email', 'Phone', 'Department', 'Designation', 'Role', 'Reports To', 'Employment Type', 'Work Location', 'Join Date', 'Status', 'Last Working Day'];
+    const headers = ['Employee ID', 'Name', 'Email', 'Phone', 'Department', 'Designation', 'Role', 'Reports To', 'Employment Type', 'Work Location', 'Work Mode', 'Office Days', 'Join Date', 'Status', 'Last Working Day'];
     exportToXlsx('Employees.xlsx', 'Employees', headers, visible.map(e => [
-      e.empId, e.name, e.email, e.phone, e.department, e.designation, e.role, e.manager, e.employmentType, e.workLocation,
+      e.empId, e.name, e.email, e.phone, e.department, e.designation, e.role, e.manager, e.employmentType, e.workLocation, e.workMode, e.officeDays.join(', '),
       formatDate(e.joinDate), getStatus(e), formatDate(e.lastWorkingDay)
     ]));
   };
