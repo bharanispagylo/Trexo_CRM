@@ -405,3 +405,37 @@ select.emp-input::-ms-expand { display: none; }
 @media (max-width: 900px) {
   .emp-leave-groups { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The Admin's switch for an employee's own editing of Personal, Education & Experience and Documents */
+.emp-self-edit {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  cursor: pointer;
+}
+.emp-self-edit input { margin-top: 3px; flex: 0 0 auto; }
+.emp-self-edit span { display: flex; flex-direction: column; gap: 2px; color: #0f172a; }
+.emp-self-edit small { color: #64748b; }
+
+/* Previous / next employee arrows beside Back on a profile */
+.emp-profile-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: nowrap;
+}
+.emp-profile-nav .emp-nav-arrow {
+  min-width: 34px;
+  padding-left: 8px;
+  padding-right: 8px;
+  font-size: 18px !important;
+  line-height: 1;
+}
+.emp-profile-nav .emp-nav-arrow:disabled { opacity: 0.4; cursor: default; }
+.emp-profile-nav .emp-nav-count { color: #64748b; white-space: nowrap; padding: 0 4px; }

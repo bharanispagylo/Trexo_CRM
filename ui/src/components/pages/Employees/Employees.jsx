@@ -29,12 +29,18 @@ function DocumentProgress({ documents }) {
   );
 }
 
+const NO_FILTERS = { search: '', departmentId: '', groupId: 'current' };
+
 // documents: each employee's document progress by id, or null for anyone who may not see it
-function Directory({ employees, documents, lists, isAdmin, onOpen, onAdd, onAddProspect }) {
+// filters: { search, departmentId, groupId }, kept by the page so they survive opening an employee.
+// onOpen(id, ids): ids is the list as shown, for stepping through it from the profile.
+function Directory({ employees, documents, lists, isAdmin, filters, onFiltersChange, onOpen, onAdd, onAddProspect }) {
   const { alert } = useAlert();
-  const [search, setSearch] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [groupId, setGroupId] = useState('current');
+  const { search, departmentId, groupId } = filters;
+  const setSearch = value => onFiltersChange({ ...filters, search: value });
+  const setDepartmentId = value => onFiltersChange({ ...filters, departmentId: value });
+  const setGroupId = value => onFiltersChange({ ...filters, groupId: value });
+  const open = id => onOpen(id, visible.map(e => e.id));
   const group = STATUS_GROUPS.find(g => g.id === groupId);
 
   const visible = useMemo(() => {
@@ -90,11 +96,11 @@ function Directory({ employees, documents, lists, isAdmin, onOpen, onAdd, onAddP
           <tbody>
             {visible.length === 0 && <tr><td colSpan={7 + (documents ? 1 : 0) + (isAdmin ? 1 : 0)} className="emp-empty">No employees match.</td></tr>}
             {visible.map(e => (
-              <tr key={e.id} className="emp-row" onClick={() => onOpen(e.id)}>
+              <tr key={e.id} className="emp-row" onClick={() => open(e.id)}>
                 <td>
                   <div className="emp-person">
                     <Avatar employee={e} />
-                    <button type="button" className="emp-link" onClick={event => { event.stopPropagation(); onOpen(e.id); }}>{e.name}</button>
+                    <button type="button" className="emp-link" onClick={event => { event.stopPropagation(); open(e.id); }}>{e.name}</button>
                   </div>
                 </td>
                 <td>{e.empId || '—'}</td>
@@ -127,6 +133,9 @@ export default function Employees({ user, isActive = true, openRequest = null, r
   const [openId, setOpenId] = useState(null);
   const [activeRequest, setActiveRequest] = useState(null); // The openRequest being shown, if any
   const [isAdding, setIsAdding] = useState(false); // false, 'employee' or 'prospect'
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [browseIds, setBrowseIds] = useState([]); // The directory list the open employee came from, for the arrows
+  const [profileTab, setProfileTab] = useState(''); // Kept while stepping between employees
 
   const fetchData = useCallback(async () => {
     try {
@@ -151,6 +160,8 @@ export default function Employees({ user, isActive = true, openRequest = null, r
     setIsAdding(false);
     setOpenId(null);
     setActiveRequest(null);
+    setBrowseIds([]);
+    setFilters(NO_FILTERS);
     setTab(isAdmin ? 'directory' : 'self');
   }, [resetSignal, isAdmin]);
   useEffect(() => {
@@ -158,10 +169,18 @@ export default function Employees({ user, isActive = true, openRequest = null, r
     setIsAdding(false);
     setOpenId(openRequest.id);
     setActiveRequest(openRequest);
+    setBrowseIds([]); // Opened from elsewhere: no list to step through
   }, [openRequest]);
+
+  const openFromDirectory = (id, ids) => {
+    setOpenId(id);
+    setBrowseIds(ids);
+    setProfileTab('');
+  };
 
   const closeProfile = () => {
     setOpenId(null);
+    setBrowseIds([]);
     setActiveRequest(null);
     activeRequest?.onBack?.();
   };
@@ -195,7 +214,26 @@ export default function Employees({ user, isActive = true, openRequest = null, r
     );
   }
   if (openId) {
-    return <div className="emp-page"><EmployeeProfile key={`${openId}-${activeRequest?.seq || ''}`} employeeId={openId} initialTab={activeRequest?.tab} onBack={closeProfile} {...profileProps} /></div>;
+    // Employees who have since left the list (deleted, say) are skipped
+    const ids = browseIds.filter(id => id === openId || data.employees.some(e => e.id === id));
+    const position = ids.indexOf(openId);
+    const step = (by) => {
+      setOpenId(ids[position + by]);
+      setActiveRequest(null);
+    };
+    const nav = position >= 0 && ids.length > 1 && {
+      position: position + 1, total: ids.length,
+      onPrevious: position > 0 ? () => step(-1) : null,
+      onNext: position < ids.length - 1 ? () => step(1) : null
+    };
+    return (
+      <div className="emp-page">
+        <EmployeeProfile
+          key={`${openId}-${activeRequest?.seq || ''}`} employeeId={openId} initialTab={activeRequest?.tab || profileTab}
+          onTabChange={setProfileTab} onBack={closeProfile} nav={nav} {...profileProps}
+        />
+      </div>
+    );
   }
 
   const tabs = isAdmin
@@ -213,7 +251,7 @@ export default function Employees({ user, isActive = true, openRequest = null, r
         </div>
       )}
       {currentTab === 'self' && <EmployeeProfile employeeId={data.selfId} {...profileProps} />}
-      {currentTab === 'directory' && <Directory employees={data.employees} documents={documents} lists={lists} isAdmin={isAdmin} onOpen={setOpenId} onAdd={() => setIsAdding('employee')} onAddProspect={() => setIsAdding('prospect')} />}
+      {currentTab === 'directory' && <Directory employees={data.employees} documents={documents} lists={lists} isAdmin={isAdmin} filters={filters} onFiltersChange={setFilters} onOpen={openFromDirectory} onAdd={() => setIsAdding('employee')} onAddProspect={() => setIsAdding('prospect')} />}
       {currentTab === 'setup' && <EmployeeSetup lists={lists} />}
     </div>
   );

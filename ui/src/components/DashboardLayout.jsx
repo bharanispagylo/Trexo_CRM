@@ -423,13 +423,23 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     }
   ];
 
-  const permittedModules = modulesConfig.filter(m => {
-    if (!isInDepartment(m.id)) return false;
+  // Whether this person may open a menu page, whichever department it is in
+  const mayOpen = (m) => {
     if (m.id === 'employees') return true; // The API limits what each person sees
     if (m.id === 'policy') return true; // Everyone can read the policies
     if (m.id === 'reports') return canReport('tasks-report') || canReport('reports-status-based') || canReport('timesheet-overall') || canReport('daily-load-all') || canReport('daily-load-individual');
     return can(m.module, 'view');
-  });
+  };
+  const permittedModules = modulesConfig.filter(m => isInDepartment(m.id) && mayOpen(m));
+
+  // Switching department while on a page of the other one opens the first page this person may use in the new one
+  const changeDepartment = (next) => {
+    setDepartment(next);
+    const current = getDepartment(activeTab);
+    if (!current || current === next) return;
+    const first = DEPARTMENT_PAGES[next].map(id => modulesConfig.find(m => m.id === id)).find(m => m && mayOpen(m));
+    navigateToTab(first ? first.id : 'overview');
+  };
   // Attendance always sits in the More drawer: the bottom bar only has room for Punch (employees), not its reports
   const bottomNavCandidates = permittedModules.filter(m => m.id !== 'attendance');
   const showMoreButton = permittedModules.length > 3 || bottomNavCandidates.length < permittedModules.length;
@@ -1526,9 +1536,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
           )}
 
           <div className="saas-header-right">
-            {activeTab === 'overview' && (
-              <DepartmentSelect value={department} options={DEPARTMENT_OPTIONS} onChange={setDepartment} />
-            )}
+            <DepartmentSelect value={department} options={DEPARTMENT_OPTIONS} onChange={changeDepartment} />
             {/* Action Icons Group */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               {/* Notification Bell Icon */}

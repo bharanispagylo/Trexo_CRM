@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
+const { loadMayEditOwnDetails, SELF_EDIT_OFF_MESSAGE } = require('./selfEdit');
 
 const DEFAULT_REQUIRED_DOCUMENTS = [
   'Aadhaar Card',
@@ -450,7 +451,9 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
       });
 
       const summary = buildCountsSummary(docs, req.authUser.role);
+      const canEdit = await loadMayEditOwnDetails(prisma, req.authUser.id);
       res.json({
+        canEdit,
         employee: {
           id: req.authUser.id,
           fullName: req.authUser.fullName || `${req.authUser.firstName || ''} ${req.authUser.lastName || ''}`.trim() || req.authUser.email,
@@ -670,6 +673,9 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
   app.post('/api/employee-documents/additional', requireAuth, handleMulterUpload, async (req, res) => {
     try {
       await ensureEmployeeDocumentSchema(prisma);
+      if (!(await loadMayEditOwnDetails(prisma, req.authUser.id))) {
+        return res.status(403).json({ error: SELF_EDIT_OFF_MESSAGE });
+      }
       const cleanName = String(req.body.documentName || '').trim();
       if (!cleanName) {
         return res.status(400).json({ error: 'Document name is required.' });
@@ -757,6 +763,9 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
 
       if (doc.employeeId !== req.authUser.id) {
         return res.status(403).json({ error: 'You can only upload documents for your own profile.' });
+      }
+      if (!(await loadMayEditOwnDetails(prisma, req.authUser.id))) {
+        return res.status(403).json({ error: SELF_EDIT_OFF_MESSAGE });
       }
 
       if (doc.status === 'Verified') {
@@ -846,6 +855,9 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
 
       if (doc.employeeId !== req.authUser.id) {
         return res.status(403).json({ error: 'You do not have permission to delete this document.' });
+      }
+      if (!(await loadMayEditOwnDetails(prisma, req.authUser.id))) {
+        return res.status(403).json({ error: SELF_EDIT_OFF_MESSAGE });
       }
 
       if (doc.status === 'Verified') {

@@ -140,8 +140,27 @@ function AttendanceTab({ employeeId, isActive }) {
 }
 
 // portal: the onboarding screen of a new employee, who sees only what onboarding needs. onLoaded gets each fresh copy.
-export default function EmployeeProfile({ employeeId, lists, people, selfId, isAdmin, isActive, onBack, initialTab = '', portal = false, onLoaded, onOpenPolicy }) {
-  const { alert, confirm } = useAlert();
+// The Admin's switch for whether an employee may change their own Personal, Education & Experience and Documents
+function SelfEditSwitch({ employee, act }) {
+  const [busy, setBusy] = useState(false);
+  const change = async (enabled) => {
+    setBusy(true);
+    await act('put', '/self-edit', { enabled }, enabled ? `${employee.name} can now edit these tabs.` : `${employee.name} can no longer edit these tabs.`);
+    setBusy(false);
+  };
+  return (
+    <label className="emp-self-edit">
+      <input type="checkbox" checked={employee.selfEdit !== false} disabled={busy} onChange={e => change(e.target.checked)} />
+      <span>
+        Let {employee.name} edit their Personal, Education &amp; Experience and Documents tabs
+        {employee.lifecycle === 'Onboarding' && <small>They can always edit these while onboarding. This applies once onboarding is finished.</small>}
+      </span>
+    </label>
+  );
+}
+
+export default function EmployeeProfile({ employeeId, lists, people, selfId, isAdmin, isActive, onBack, initialTab = '', portal = false, onLoaded, onOpenPolicy, onTabChange, nav }) {
+  const { alert } = useAlert();
   const [employee, setEmployee] = useState(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState(initialTab);
@@ -159,8 +178,21 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
   useEffect(() => { load(); }, [load]);
   useAutoRefresh(load, isActive, ['/hr', '/users', '/leaves']);
   useEffect(() => { if (employee) onLoaded?.(employee); }, [employee, onLoaded]);
+  useEffect(() => { if (tab) onTabChange?.(tab); }, [tab, onTabChange]);
 
-  const back = onBack && <button type="button" className="emp-btn" onClick={onBack}>← Back</button>;
+  // nav: { position, total, onPrevious, onNext } to step through the directory list, or nothing
+  const back = (onBack || nav) && (
+    <div className="emp-profile-nav">
+      {nav && (
+        <>
+          <button type="button" className="emp-btn emp-nav-arrow" aria-label="Previous employee" title="Previous employee" disabled={!nav.onPrevious} onClick={nav.onPrevious || undefined}>‹</button>
+          <span className="emp-nav-count">{nav.position} of {nav.total}</span>
+          <button type="button" className="emp-btn emp-nav-arrow" aria-label="Next employee" title="Next employee" disabled={!nav.onNext} onClick={nav.onNext || undefined}>›</button>
+        </>
+      )}
+      {onBack && <button type="button" className="emp-btn" onClick={onBack}>← Back</button>}
+    </div>
+  );
   if (!employee) return <>{back}<TabMessage error={error} /></>;
 
   const { access } = employee;
@@ -195,7 +227,12 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
   };
 
   const isOnboarding = employee.lifecycle === 'Onboarding';
-  const fillsOwn = access === 'self' && isOnboarding; // A new employee adding their own details
+  // An employee changing their own details: always while onboarding, afterwards unless an Admin turned it off
+  const fillsOwn = access === 'self' && Boolean(employee.editsOwn);
+  const ownLocked = access === 'self' && !fillsOwn && !['Prospective', 'Exited'].includes(employee.lifecycle);
+  const lockedNote = ownLocked && <p className="emp-policy-note">Your Admin has turned off changes to your details. Ask them if something needs updating.</p>;
+  const showSelfEditSwitch = canEdit && employeeId !== selfId && String(employee.role).toLowerCase() !== 'admin'
+    && ['Onboarding', 'Active', 'Exiting'].includes(employee.lifecycle);
   const isProspective = employee.lifecycle === 'Prospective';
   const showExit = access === 'full' && !isProspective && (['Exiting', 'Exited'].includes(employee.lifecycle) || (canEdit && employeeId !== selfId && status !== 'Pending'));
   // Not joined yet: no job, leave or attendance until they are converted to an employee
@@ -225,9 +262,6 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
           <p>{[employee.designation, employee.department, employee.empId].filter(Boolean).join(' · ') || 'No job details yet'}</p>
           <p>{[employee.email, employee.phone].filter(Boolean).join(' · ')}</p>
         </div>
-        {canEdit && status === 'Active' && (
-          <button type="button" className="emp-btn" onClick={() => confirm(`Start onboarding for ${employee.name}? They get a new onboarding checklist.`, () => act('post', '/onboarding', {}, 'Onboarding started.'), 'Start Onboarding')}>Start Onboarding</button>
-        )}
         {back}
       </header>
 
@@ -243,6 +277,8 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
           <button key={id} type="button" className={`emp-tab${id === currentTab ? ' selected' : ''}`} aria-current={id === currentTab ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>
         ))}
       </div>
+
+      {showSelfEditSwitch && ['personal', 'history', 'documents'].includes(currentTab) && <SelfEditSwitch employee={employee} act={act} />}
 
       {currentTab === 'offer' && (
         <OfferPanel employee={employee} lists={lists} people={people} isActive={isActive} onConverted={converted => { setEmployee(converted); setTab('onboarding'); }} />
@@ -273,7 +309,8 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
 
       {currentTab === 'personal' && (
         <>
-          {fillsOwn && <p className="emp-policy-note">Press Edit to add your details. Everything except the blood group is needed. You can change them until your onboarding is finished.</p>}
+          {fillsOwn && <p className="emp-policy-note">Press Edit to add or change your details. Everything except the blood group is needed.</p>}
+          {lockedNote}
           <EditableTab
             canEdit={canEdit || fillsOwn} initial={pickFields(employee, PERSONAL_SECTIONS.flatMap(s => s.fields.map(f => f.name)))}
             onSave={fillsOwn ? async changes => setEmployee(await api.put(`${base}/personal`, changes)) : save}
@@ -290,6 +327,7 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
         </>
       )}
 
+      {currentTab === 'history' && lockedNote}
       {currentTab === 'history' && (
         <EmployeeHistory
           employee={employee} isOwn={access === 'self'} canEdit={canEdit || fillsOwn}

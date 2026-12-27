@@ -256,6 +256,10 @@ export default function MyDocuments({ isActive = true }) {
   }
 
   const allDocs = docData.documents || [];
+  const canEdit = docData.canEdit !== false; // An Admin can turn off an employee's changes
+  const lockedNote = !canEdit && (
+    <p className="emp-policy-note">Your Admin has turned off changes to your documents. Ask them if something needs updating.</p>
+  );
 
   const renderDocRow = (doc) => {
     const isUploaded = doc.status !== 'Not Uploaded' && Boolean(doc.fileName || doc.hasFile);
@@ -292,6 +296,7 @@ export default function MyDocuments({ isActive = true }) {
     <div className="emp-docs-page">
       {selectedDoc ? (
         <>
+          {lockedNote}
           <div className="emp-docs-breadcrumb">
             <button type="button" className="emp-docs-breadcrumb-link" onClick={() => setSelectedDocId(null)}>
               ← All documents
@@ -339,7 +344,7 @@ export default function MyDocuments({ isActive = true }) {
                   Download
                 </button>
               )}
-              <button
+              {canEdit && <button
                 type="button"
                 className={`${selectedDoc.status === 'Not Uploaded' || selectedDoc.status === 'Rejected' ? 'doc-btn-primary' : 'doc-btn-secondary'} ${selectedDoc.status === 'Verified' ? 'doc-btn-disabled-hint' : ''}`}
                 disabled={selectedDoc.status === 'Verified'}
@@ -351,8 +356,8 @@ export default function MyDocuments({ isActive = true }) {
                   : selectedDoc.status === 'Rejected'
                     ? 'Upload Corrected'
                     : 'Replace File'}
-              </button>
-              {selectedDoc.status !== 'Not Uploaded' && (
+              </button>}
+              {canEdit && selectedDoc.status !== 'Not Uploaded' && (
                 <button
                   type="button"
                   className={`doc-btn-danger ${selectedDoc.status === 'Verified' ? 'doc-btn-disabled-hint' : ''}`}
@@ -377,13 +382,13 @@ export default function MyDocuments({ isActive = true }) {
               {selectedDoc.status === 'Not Uploaded' ? (
                 <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#64748b' }}>
                   <p style={{ margin: '0 0 1rem 0' }}>No file has been uploaded for <strong>{selectedDoc.documentName}</strong> yet.</p>
-                  <button
+                  {canEdit && <button
                     type="button"
                     className="doc-btn-primary"
                     onClick={() => { setUploadTargetDoc(selectedDoc); setSelectedFile(null); }}
                   >
                     Upload {selectedDoc.documentName}
-                  </button>
+                  </button>}
                 </div>
               ) : detailMetaLoading && !detailPreview ? (
                 <div style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>Loading secure preview...</div>
@@ -501,7 +506,7 @@ export default function MyDocuments({ isActive = true }) {
         </>
       ) : (
         <>
-          {/* Employee Document Summary Header */}
+          {lockedNote}
           {/* Unified Documents Table (Required + Additional) */}
           <div className="emp-docs-card">
             <div className="emp-docs-toolbar">
@@ -510,13 +515,15 @@ export default function MyDocuments({ isActive = true }) {
                 <span className="emp-docs-count-pill">{allDocs.length}</span>
                 <span className={`doc-status-pill ${getStatusClass(docData.completionStatus)}`}>{docData.completionStatus}</span>
               </div>
-              <button
-                type="button"
-                className="doc-btn-primary"
-                onClick={() => { setShowAddAdditionalModal(true); setAdditionalChoice(''); setAdditionalName(''); setAdditionalFile(null); }}
-              >
-                + Add Document
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  className="doc-btn-primary"
+                  onClick={() => { setShowAddAdditionalModal(true); setAdditionalChoice(''); setAdditionalName(''); setAdditionalFile(null); }}
+                >
+                  + Add Document
+                </button>
+              )}
             </div>
             <div className="emp-docs-table-wrap">
               <table className="emp-docs-table">

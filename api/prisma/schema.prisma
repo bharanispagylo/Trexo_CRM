@@ -568,6 +568,7 @@ model EmployeeProfile {
   education         Json      @default("[]")
   experience        Json      @default("[]")
   training          Json      @default("[]") // The shape of these three is in employeeHistory.js
+  selfEdit          Boolean   @default(true) @map("self_edit") // Whether they may change their own personal details, education and documents
   exitType          String?   @map("exit_type")
   resignationDate   String?   @map("resignation_date")
   lastWorkingDay    String?   @map("last_working_day")

@@ -8,6 +8,7 @@ const { ONBOARDING_STEPS, ensureOnboardingStepSchema, sortChecklist } = require(
 const STEP_TITLES = Object.fromEntries(ONBOARDING_STEPS.map(step => [step.key, step.title]));
 const { ensurePolicySchema } = require('./policies');
 const { parseHistory, historyProgress, HistoryError } = require('./employeeHistory');
+const { mayEditOwnDetails, SELF_EDIT_OFF_MESSAGE } = require('./selfEdit');
 
 // Employee records: profile details, onboarding and exit.
 //
@@ -161,6 +162,7 @@ async function createSchema(prisma) {
   await prisma.$executeRawUnsafe('ALTER TABLE public.employee_profiles ADD COLUMN IF NOT EXISTS work_mode TEXT');
   await prisma.$executeRawUnsafe(`ALTER TABLE public.employee_profiles ADD COLUMN IF NOT EXISTS office_days JSONB NOT NULL DEFAULT '[]'`);
   await prisma.$executeRawUnsafe(`ALTER TABLE public.employee_profiles ADD COLUMN IF NOT EXISTS training JSONB NOT NULL DEFAULT '[]'`);
+  await prisma.$executeRawUnsafe('ALTER TABLE public.employee_profiles ADD COLUMN IF NOT EXISTS self_edit BOOLEAN NOT NULL DEFAULT TRUE');
   await prisma.$executeRawUnsafe(
     `CREATE INDEX IF NOT EXISTS employee_profiles_manager_id_idx ON public.employee_profiles (manager_id)`
   );
@@ -392,6 +394,8 @@ function registerEmployeeRoutes(app, prisma, deps) {
     detail.education = profile.education || [];
     detail.experience = profile.experience || [];
     detail.training = profile.training || [];
+    detail.selfEdit = profile.selfEdit !== false; // The Admin's switch
+    detail.editsOwn = access === 'self' && mayEditOwnDetails(profile); // Whether this employee may change them now
     detail.checklist = await resolveChecklist(user, profile, await prisma.employeeChecklistItem.findMany({
       where: { userId: id, ...(access === 'self' && { process: 'onboarding' }) },
       orderBy: [{ position: 'asc' }, { createdAt: 'asc' }]
@@ -684,12 +688,20 @@ function registerEmployeeRoutes(app, prisma, deps) {
     return buildDetail(req.actor, user.id);
   });
 
-  // New employees fill in their own personal details until their onboarding is finished. Admins use the route above.
+  // Admins turn an employee's own editing of Personal, Education & Experience and Documents on or off
+  route('put', '/employees/:id/self-edit', ADMIN, async ({ actor, params, body }) => {
+    if (typeof body?.enabled !== 'boolean') throw new RequestError(400, 'Say whether editing is on or off.');
+    const { user } = await findEmployee(params.id);
+    await updateProfile(user.id, { selfEdit: body.enabled });
+    return buildDetail(actor, user.id);
+  });
+
+  // Employees fill in their own personal details: always while onboarding, afterwards unless an Admin turned it off.
+  // Admins use the route above.
   route('put', '/employees/:id/personal', ANYONE, async ({ actor, params, body }) => {
     const { user, profile } = await findEmployee(params.id);
-    if (actor.id !== user.id || profile.lifecycle !== LIFECYCLES.ONBOARDING) {
-      throw new RequestError(403, 'Only an Admin can change these details once onboarding is finished.');
-    }
+    if (actor.id !== user.id) throw new RequestError(403, 'Only an Admin can change another employee\'s details.');
+    if (!mayEditOwnDetails(profile)) throw new RequestError(403, SELF_EDIT_OFF_MESSAGE);
     const missing = Object.keys(PERSONAL_FIELDS).find(field => !text(body?.[field]));
     if (missing) throw new RequestError(400, `Enter your ${PERSONAL_FIELDS[missing]}.`);
     // Only these fields: the rest of the profile, such as the manager, is for Admins
@@ -702,13 +714,13 @@ function registerEmployeeRoutes(app, prisma, deps) {
     return buildDetail(actor, user.id);
   });
 
-  // Education, job experience and training. New employees fill these in themselves until their onboarding is
-  // finished, with every detail of each entry. Admins can correct them at any time.
+  // Education, job experience and training. Employees fill these in themselves, with every detail of each entry,
+  // unless an Admin turned their editing off. Admins can correct them at any time.
   route('put', '/employees/:id/history', ANYONE, async ({ actor, params, body }) => {
     const employee = await findEmployee(params.id);
     const access = accessTo(actor, employee);
-    if (access !== 'full' && !(access === 'self' && employee.profile.lifecycle === LIFECYCLES.ONBOARDING)) {
-      throw new RequestError(403, 'Only an Admin can change these details once onboarding is finished.');
+    if (access !== 'full' && !(access === 'self' && mayEditOwnDetails(employee.profile))) {
+      throw new RequestError(403, access === 'self' ? SELF_EDIT_OFF_MESSAGE : 'Only an Admin can change another employee\'s details.');
     }
     let history;
     try {
@@ -1210,15 +1222,6 @@ function registerEmployeeRoutes(app, prisma, deps) {
 
   // ── Onboarding ──
   // New employees start here automatically; this is for people added through the Users page
-  route('post', '/employees/:id/onboarding', ADMIN, async (req) => {
-    const { user, profile } = await findEmployee(req.params.id);
-    if (profile.lifecycle !== LIFECYCLES.ACTIVE) throw new RequestError(400, 'Onboarding can only be started for an active employee.');
-    await prisma.employeeChecklistItem.deleteMany({ where: { userId: user.id, process: 'onboarding' } });
-    await addChecklist(user.id, 'onboarding');
-    await updateProfile(user.id, { lifecycle: LIFECYCLES.ONBOARDING });
-    return buildDetail(req.actor, user.id);
-  });
-
   route('post', '/employees/:id/onboarding/complete', ADMIN, async (req) => {
     const { user, profile } = await findEmployee(req.params.id);
     if (profile.lifecycle !== LIFECYCLES.ONBOARDING) throw new RequestError(400, 'This employee is not being onboarded.');

@@ -98,12 +98,12 @@ function Section({ section, all, editing, requireAll, onChange }) {
   );
 }
 
-// isOwn: a new employee filling in their own details, who must complete every entry they add
+// isOwn: an employee filling in their own details, who must complete every entry they add
 export default function EmployeeHistory({ employee, isOwn, canEdit, onSave }) {
   const initial = { education: employee.education || [], experience: employee.experience || [], training: employee.training || [] };
   return (
     <>
-      {isOwn && canEdit && <p className="emp-policy-note">Press Edit to add your details. 10th Grade is needed; add the rest if they apply to you. You can change them until your onboarding is finished.</p>}
+      {isOwn && canEdit && <p className="emp-policy-note">Press Edit to add your details. 10th Grade is needed; add the rest if they apply to you.</p>}
       <EditableTab canEdit={canEdit} initial={initial} onSave={onSave}>
         {(draft, change) => SECTIONS.map(section => (
           <Section
