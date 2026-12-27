@@ -703,37 +703,6 @@
   border-top: 1px solid #e2e8f0;
 }
 
-/* ── POLICY ACCORDION / CARDS ── */
-.lv-policy-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 1.25rem;
-}
-
-.lv-policy-card {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 1.25rem;
-}
-
-.lv-policy-card h4 {
-  margin: 0 0 0.5rem 0;
-  color: #0f172a;
-  font-size: 1rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.lv-policy-card ul {
-  margin: 0;
-  padding-left: 1.25rem;
-  color: #475569;
-  font-size: 0.85rem;
-  line-height: 1.6;
-}
-
 /* Wrapped headings keep the action buttons in view */
 .lv-balance-table th {
   white-space: normal;

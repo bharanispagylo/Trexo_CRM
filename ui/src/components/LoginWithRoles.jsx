@@ -4,6 +4,8 @@ import DashboardLayout from "./DashboardLayout";
 import { api } from "../api/client";
 import { PermissionProvider, usePermissions } from "../hooks/usePermissions";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
+import { CandidatePortal } from './pages/Employees/ProspectiveEmployee';
+import OnboardingPortal from './pages/Employees/OnboardingPortal';
 import { getSessionUser, saveSessionUser, clearSessionUser, onSignedOutElsewhere } from "../utils/session";
 
 
@@ -324,6 +326,91 @@ function RegisterPage({ onRegister, onLoginClick }) {
             <span className="auth-switch-text">Already have an account? </span>
             <button className="auth-switch-btn" onClick={onLoginClick}>Sign in</button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════════
+//  FIRST SIGN-IN: CHOOSE A NEW PASSWORD
+// ══════════════════════════════════════════════════════════
+// Shown after signing in with the temporary password from the welcome email. The server refuses
+// everything else until the new password is set.
+function ChangePasswordPage({ user, onDone, onLogout }) {
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPwd, setShowPwd] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (newPassword.length < 6) { setError("Your new password needs at least 6 characters."); return; }
+    if (newPassword !== confirmPassword) { setError("The passwords do not match."); return; }
+    setLoading(true);
+    try {
+      const { token } = await api.post('/change-password', { newPassword, confirmPassword });
+      onDone(token);
+    } catch (err) {
+      setError(err.message || "Your password could not be changed. Please try again.");
+      setLoading(false);
+    }
+  };
+
+  const passwordInput = (id, label, value, setValue, hint) => (
+    <div className="input-group">
+      <label className="input-label" htmlFor={id}>{label}</label>
+      <div style={{ position: "relative" }}>
+        <input id={id} type={showPwd ? "text" : "password"} value={value} onChange={e => setValue(e.target.value)}
+          className="input-field input-field-pwd" autoComplete="new-password" required minLength={6} />
+        <button type="button" onClick={() => setShowPwd(v => !v)} className="pwd-toggle-btn" aria-label={showPwd ? "Hide passwords" : "Show passwords"}>
+          <PasswordToggleIcon show={showPwd} />
+        </button>
+      </div>
+      {hint && <div className="first-login-hint">{hint}</div>}
+    </div>
+  );
+
+  return (
+    <div className="login-container app-container">
+      <div className="login-left-panel">
+        <div className="login-bg-gradient" />
+        <div className="login-bg-pattern" />
+        <div className="login-bg-glow-1" />
+        <div className="login-bg-glow-2" />
+        <div className="logo-container">
+          <img src="/spagylo-logo.png" alt="Spagylo CRM Logo" style={{ width: '2.75rem', height: 'auto', objectFit: 'contain' }} />
+          <div><div className="logo-text">Spagylo CRM</div></div>
+        </div>
+        <div className="login-footer">© 2026 Spagylo CRM · All rights reserved</div>
+      </div>
+
+      <div className="login-right-panel">
+        <div className="mobile-logo">
+          <img src="/spagylo-logo.png" alt="Spagylo CRM Logo" style={{ width: '2.25rem', height: 'auto', objectFit: 'contain' }} />
+          <div className="logo-text logo-text-lg">Spagylo CRM</div>
+        </div>
+        <div className="login-form-container">
+          <h1 className="login-heading">Choose a new password</h1>
+          {/* Not "login-subheading": the desktop theme makes any class with "heading" in it bold */}
+          <p className="first-login-intro">
+            Signed in as <strong>{user.email}</strong>. Replace your temporary password with one of your own to continue.
+          </p>
+          {error && <div className="error-message" role="alert"><span>⚠️</span> {error}</div>}
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+            {passwordInput("first-new-password", "New password", newPassword, setNewPassword, "At least 6 characters")}
+            <div className="input-group-mb-lg">
+              {passwordInput("first-confirm-password", "Confirm new password", confirmPassword, setConfirmPassword)}
+            </div>
+            <button type="submit" disabled={loading} className="btn-primary">
+              {loading ? <><span className="spinner"></span> Saving...</> : <>Save and Continue</>}
+            </button>
+          </form>
+          <p className="first-login-switch">
+            Not you? <button type="button" onClick={onLogout} className="first-login-link">Sign out</button>
+          </p>
         </div>
       </div>
     </div>
@@ -792,7 +879,7 @@ function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, pri
       .filter(u => (u.fullName || `${u.firstName || ''} ${u.lastName || ''}`).toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q))
       .slice(0, 2)
       .map(u => ({
-        type: 'user', tab: 'users', id: u.id,
+        type: 'user', tab: 'employees', id: u.id,
         title: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email,
         sub: `${u.role ? u.role.charAt(0).toUpperCase() + u.role.slice(1) : 'User'} · ${u.email || ''}`,
         badge: 'User', badgeColor: '#ea580c', badgeBg: '#fff7ed',
@@ -1536,6 +1623,24 @@ export default function LoginWithRoles() {
     return () => window.removeEventListener('crmSessionExpired', handleExpired);
   }, []);
 
+  // A new employee works only on their onboarding until an Admin finishes it. Admins are never held back.
+  const role = (user?.role || '').toLowerCase();
+  const mayBeOnboarding = Boolean(user?.token) && !user.mustChangePassword && role !== 'admin' && role !== 'prospective';
+  const [checked, setChecked] = useState({ token: null, onboarding: false }); // The answer, and whose login it is for
+  const onboarding = !mayBeOnboarding ? false : checked.token === user.token ? checked.onboarding : null; // null while checking
+  useEffect(() => {
+    if (!mayBeOnboarding) return;
+    const token = user.token;
+    api.get(`/hr/employees/${user.id}`, { fresh: true })
+      .then(employee => setChecked({ token, onboarding: employee.lifecycle === 'Onboarding' }))
+      .catch(() => setChecked({ token, onboarding: false })); // The server still blocks what they may not use, and says so below
+  }, [mayBeOnboarding, user?.id, user?.token]);
+  useEffect(() => {
+    const handleBlocked = () => setChecked({ token: getSessionUser()?.token || null, onboarding: true });
+    window.addEventListener('crmOnboardingRequired', handleBlocked);
+    return () => window.removeEventListener('crmOnboardingRequired', handleBlocked);
+  }, []);
+
   if (!user) {
     if (isRegistering) {
       return <RegisterPage onRegister={handleLogin} onLoginClick={() => setIsRegistering(false)} />;
@@ -1544,6 +1649,21 @@ export default function LoginWithRoles() {
       return <ForgotPasswordPage onBackToLogin={() => setIsForgotPwd(false)} />;
     }
     return <LoginPage notice={loginNotice} onLogin={handleLogin} onRegisterClick={() => setIsRegistering(true)} onForgotPasswordClick={() => setIsForgotPwd(true)} />;
+  }
+
+  if (user.mustChangePassword) {
+    const { mustChangePassword, ...rest } = user;
+    return <ChangePasswordPage user={user} onLogout={handleLogout} onDone={token => handleLogin({ ...rest, token })} />;
+  }
+
+  // Not joined yet: only their documents and offer letter, which is also all the server allows them
+  if ((user.role || '').toLowerCase() === 'prospective') {
+    return <CandidatePortal user={user} onLogout={handleLogout} />;
+  }
+
+  if (onboarding === null) return <div className="emp-portal" aria-busy="true" />;
+  if (onboarding) {
+    return <OnboardingPortal user={user} onLogout={handleLogout} onFinished={() => { api.clearCache(); setChecked({ token: user.token, onboarding: false }); }} />;
   }
 
   return (

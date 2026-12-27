@@ -1,10 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { useAlert } from '../../../context/AlertContext';
 
-// Keep in step with isHr in api/employees.js, which is what actually enforces access
-export const isHrUser = (user) => {
-  const role = (user?.role || '').trim().toLowerCase();
-  return role === 'admin' || /\bhr\b|human resource/.test(role);
-};
+// Keep in step with isAdmin in api/employees.js, which is what actually enforces access
+export const isAdminUser = (user) => (user?.role || '').trim().toLowerCase() === 'admin';
 
 export const formatDate = (value) => {
   if (!value) return '';
@@ -12,9 +10,11 @@ export const formatDate = (value) => {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
-// Accounts switched off in Users without going through an exit show as Inactive
-export const getStatus = (employee) =>
-  employee.lifecycle === 'Active' && employee.accountStatus !== 'Active' ? 'Inactive' : employee.lifecycle;
+// Pending: signed up and waiting for approval. Inactive: cannot sign in, without having gone through an exit.
+export const getStatus = ({ lifecycle, accountStatus }) => {
+  if (lifecycle !== 'Active' || accountStatus === 'Active') return lifecycle;
+  return accountStatus === 'Pending' ? 'Pending' : 'Inactive';
+};
 
 export function StatusBadge({ status }) {
   return <span className={`emp-badge emp-badge-${status.toLowerCase().replace(/\s+/g, '-')}`}>{status}</span>;
@@ -56,6 +56,62 @@ export function FieldInputs({ fields, values, onChange, idPrefix = 'emp' }) {
         );
       })}
     </div>
+  );
+}
+
+export function FieldValues({ fields, values }) {
+  return (
+    <dl className="emp-grid">
+      {fields.map(({ name, label, type, options, wide }) => {
+        const raw = values[name];
+        const option = options?.find(o => typeof o === 'object' && o.value === raw);
+        return (
+          <div key={name} className={`emp-field${wide ? ' emp-field-wide' : ''}`}>
+            <dt>{label}</dt>
+            <dd>{(type === 'date' ? formatDate(raw) : option?.label || raw) || '—'}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+// Shows its content read-only, and switches to a form when Edit is pressed
+export function EditableTab({ canEdit, initial, onSave, children }) {
+  const { alert } = useAlert();
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await onSave(draft);
+      setDraft(null);
+      alert('Details saved.', 'success');
+    } catch (error) {
+      alert(error.message, 'error', 'Not Saved');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!draft) {
+    return (
+      <>
+        {canEdit && <div className="emp-tab-actions"><button type="button" className="emp-btn" onClick={() => setDraft(initial)}>Edit</button></div>}
+        {children(null)}
+      </>
+    );
+  }
+  return (
+    <form onSubmit={handleSubmit}>
+      {children(draft, (name, value) => setDraft(prev => ({ ...prev, [name]: value })))}
+      <div className="emp-form-actions">
+        <button type="button" className="emp-btn" onClick={() => setDraft(null)} disabled={saving}>Cancel</button>
+        <button type="submit" className="emp-btn emp-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
+      </div>
+    </form>
   );
 }
 

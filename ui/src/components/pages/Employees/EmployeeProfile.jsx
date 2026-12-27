@@ -7,7 +7,9 @@ import LeaveExpiryWarning from '../Operations/LeaveExpiryWarning';
 import EmployeeDocuments from './EmployeeDocuments';
 import MyDocuments from './MyDocuments';
 import { Checklist, ExitPanel } from './EmployeeLifecycle';
-import { Avatar, FieldInputs, PERSONAL_SECTIONS, StatusBadge, formatDate, getJobFields, getStatus } from './employeeShared';
+import EmployeeAccount from './EmployeeAccount';
+import { OfferPanel } from './ProspectiveEmployee';
+import { Avatar, EditableTab, FieldInputs, FieldValues, PERSONAL_SECTIONS, StatusBadge, formatDate, getJobFields, getStatus } from './employeeShared';
 
 const HISTORY_SECTIONS = [
   {
@@ -26,62 +28,6 @@ const HISTORY_SECTIONS = [
     ]
   }
 ];
-
-function FieldValues({ fields, values }) {
-  return (
-    <dl className="emp-grid">
-      {fields.map(({ name, label, type, options, wide }) => {
-        const raw = values[name];
-        const option = options?.find(o => typeof o === 'object' && o.value === raw);
-        return (
-          <div key={name} className={`emp-field${wide ? ' emp-field-wide' : ''}`}>
-            <dt>{label}</dt>
-            <dd>{(type === 'date' ? formatDate(raw) : option?.label || raw) || '—'}</dd>
-          </div>
-        );
-      })}
-    </dl>
-  );
-}
-
-// Shows its content read-only, and switches to a form when Edit is pressed
-function EditableTab({ canEdit, initial, onSave, children }) {
-  const { alert } = useAlert();
-  const [draft, setDraft] = useState(null);
-  const [saving, setSaving] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await onSave(draft);
-      setDraft(null);
-      alert('Details saved.', 'success');
-    } catch (error) {
-      alert(error.message, 'error', 'Not Saved');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (!draft) {
-    return (
-      <>
-        {canEdit && <div className="emp-tab-actions"><button type="button" className="emp-btn" onClick={() => setDraft(initial)}>Edit</button></div>}
-        {children(null)}
-      </>
-    );
-  }
-  return (
-    <form onSubmit={handleSubmit}>
-      {children(draft, (name, value) => setDraft(prev => ({ ...prev, [name]: value })))}
-      <div className="emp-form-actions">
-        <button type="button" className="emp-btn" onClick={() => setDraft(null)} disabled={saving}>Cancel</button>
-        <button type="submit" className="emp-btn emp-btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
-      </div>
-    </form>
-  );
-}
 
 const pickFields = (employee, names) => Object.fromEntries(names.map(n => [n, employee[n] ?? '']));
 
@@ -145,19 +91,6 @@ function SimpleTable({ headers, rows, empty }) {
   );
 }
 
-// Read-only list, for HR users who are not Admins
-function DocumentsTab({ employeeId, isActive }) {
-  const { data, error } = useTabData(`/hr/employees/${employeeId}/documents`, isActive, ['/employee-documents']);
-  if (!data) return <TabMessage error={error} />;
-  return (
-    <SimpleTable
-      headers={['Document', 'Required', 'Status', 'Uploaded', 'Checked by']}
-      empty="No documents are assigned."
-      rows={data.map(d => ({ id: d.id, cells: [d.documentName, d.isRequired ? 'Yes' : 'No', <StatusBadge status={d.status} />, formatDate(d.uploadedAt), d.reviewedByName] }))}
-    />
-  );
-}
-
 // Approved leave, in the same shape as the leave history entries
 const toTakenEntry = (request) => ({
   id: request.id,
@@ -182,29 +115,37 @@ function LeaveTab({ employeeId, isActive }) {
 
   const { year, casualLeave: cl, medicalLeave: sl, compOff } = data;
   const add = (a, b) => Math.round((a + b) * 100) / 100;
-  const manualNote = (days) => (days ? `includes ${days > 0 ? '+' : ''}${days} by Admin` : '');
   const summary = [
-    ['Carried over', add(cl.carriedOver, sl.carriedOver), `CL ${cl.carriedOver} · SL ${sl.carriedOver}`],
-    ['Accrued till date', add(cl.accrued, sl.accrued), `CL ${cl.accrued} · SL ${sl.accrued}`],
-    ['Total CL', cl.total, manualNote(cl.manual)],
-    ['Total SL', sl.total, manualNote(sl.manual)],
-    ['Used CL', cl.used],
-    ['Used SL', sl.used],
-    ['Balance CL', cl.balance],
-    ['Balance SL', sl.balance],
-    ['Balance Comp-Off', compOff.balance, compOff.nextExpiry && `${compOff.nextExpiry.days} to use by ${formatDate(compOff.nextExpiry.date)}`]
+    ['Accrued', [
+      ['Carried over', add(cl.carriedOver, sl.carriedOver), `CL ${cl.carriedOver} · SL ${sl.carriedOver}`],
+      ['Accrued till date', add(add(cl.accrued, sl.accrued), compOff.accrued), `CL ${cl.accrued} · SL ${sl.accrued} · Comp-Off ${compOff.accrued}`]
+    ]],
+    ['Used', [
+      ['Used CL', cl.used],
+      ['Used SL', sl.used]
+    ]],
+    ['Balance', [
+      ['Total leave balance', add(add(cl.balance, sl.balance), compOff.balance), `CL ${cl.balance} · SL ${sl.balance} · Comp-Off ${compOff.balance}`, true]
+    ]]
   ];
 
   return (
     <>
       <LeaveExpiryWarning warnings={data.expiryWarnings} />
-      <div className="emp-leave-summary" role="group" aria-label={`Leave summary for ${year}`}>
-        {summary.map(([label, days, note]) => (
-          <div key={label} className="emp-card emp-stat">
-            <span>{label}</span>
-            <strong>{days}</strong>
-            {note && <span>{note}</span>}
-          </div>
+      <div className="emp-leave-groups" role="group" aria-label={`Leave summary for ${year}`}>
+        {summary.map(([group, cards]) => (
+          <section key={group} className="emp-leave-group">
+            <h3>{group}</h3>
+            <div className="emp-leave-summary">
+              {cards.map(([label, days, note, highlight]) => (
+                <div key={label} className={`emp-card emp-stat${highlight ? ' highlight' : ''}`}>
+                  <span>{label}</span>
+                  <strong>{days}</strong>
+                  {note && <span>{note}</span>}
+                </div>
+              ))}
+            </div>
+          </section>
         ))}
       </div>
       <div className="emp-tabs">
@@ -243,7 +184,8 @@ function AttendanceTab({ employeeId, isActive }) {
   );
 }
 
-export default function EmployeeProfile({ employeeId, lists, people, selfId, isAdmin, isActive, onBack, initialTab = '' }) {
+// portal: the onboarding screen of a new employee, who sees only what onboarding needs. onLoaded gets each fresh copy.
+export default function EmployeeProfile({ employeeId, lists, people, selfId, isAdmin, isActive, onBack, initialTab = '', portal = false, onLoaded, onOpenPolicy }) {
   const { alert, confirm } = useAlert();
   const [employee, setEmployee] = useState(null);
   const [error, setError] = useState('');
@@ -261,16 +203,17 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
 
   useEffect(() => { load(); }, [load]);
   useAutoRefresh(load, isActive, ['/hr', '/users', '/leaves']);
+  useEffect(() => { if (employee) onLoaded?.(employee); }, [employee, onLoaded]);
 
   const back = onBack && <button type="button" className="emp-btn" onClick={onBack}>← Back</button>;
   if (!employee) return <>{back}<TabMessage error={error} /></>;
 
   const { access } = employee;
-  const canEdit = access === 'full' && employee.canManage;
+  const canEdit = access === 'full';
   const status = getStatus(employee);
   const onboarding = (employee.checklist || []).filter(c => c.process === 'onboarding');
   const jobFields = getJobFields(lists, people, employeeId);
-  // Only HR can look up managers by id, so everyone else reads the name the server sends
+  // Only Admins can look up managers by id, so everyone else reads the name the server sends
   const jobValues = { ...employee, managerId: employee.manager, departmentId: employee.department };
 
   const save = async (changes) => setEmployee(await api.put(base, changes));
@@ -286,14 +229,33 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
     }
   };
 
+  const approve = async () => {
+    try {
+      await api.put(`/users/${employeeId}`, { status: 'Active' });
+      await load();
+      alert(`${employee.name} can now sign in.`, 'success');
+    } catch (err) {
+      alert(err.message, 'error', 'Not Approved');
+    }
+  };
+
   const isOnboarding = employee.lifecycle === 'Onboarding';
-  const showExit = access === 'full' && (['Exiting', 'Exited'].includes(employee.lifecycle) || (canEdit && employeeId !== selfId));
-  const tabs = [
+  const isProspective = employee.lifecycle === 'Prospective';
+  const showExit = access === 'full' && !isProspective && (['Exiting', 'Exited'].includes(employee.lifecycle) || (canEdit && employeeId !== selfId && status !== 'Pending'));
+  // Not joined yet: no job, leave or attendance until they are converted to an employee
+  const tabs = portal ? [
+    isOnboarding && ['onboarding', 'Onboarding'], ['documents', 'Documents'], ['personal', 'Personal']
+  ].filter(Boolean) : isProspective ? [
+    access === 'full' && ['offer', 'Offer & Joining'],
+    ['personal', 'Personal'], ['documents', 'Documents'],
+    access === 'full' && ['account', 'Account']
+  ].filter(Boolean) : [
     isOnboarding && access !== 'team' && ['onboarding', 'Onboarding'],
     ['job', 'Job'],
     ...(access === 'team' ? [] : [
       ['personal', 'Personal'], ['history', 'Education & Experience'], ['documents', 'Documents'], ['leave', 'Leave'], ['attendance', 'Attendance']
     ]),
+    access === 'full' && ['account', 'Account'],
     showExit && ['exit', 'Exit']
   ].filter(Boolean);
   const currentTab = tabs.some(([id]) => id === tab) ? tab : tabs[0][0];
@@ -313,16 +275,27 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
         {back}
       </header>
 
+      {canEdit && status === 'Pending' && (
+        <section className="emp-card emp-section emp-approval">
+          <p>{employee.name} signed up and cannot sign in until you approve the account. To turn it down, delete it on the Account tab.</p>
+          <button type="button" className="emp-btn emp-btn-primary" onClick={approve}>Approve</button>
+        </section>
+      )}
+
       <div className="emp-tabs">
         {tabs.map(([id, label]) => (
           <button key={id} type="button" className={`emp-tab${id === currentTab ? ' selected' : ''}`} aria-current={id === currentTab ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>
         ))}
       </div>
 
+      {currentTab === 'offer' && (
+        <OfferPanel employee={employee} lists={lists} people={people} isActive={isActive} onConverted={converted => { setEmployee(converted); setTab('onboarding'); }} />
+      )}
+
       {currentTab === 'onboarding' && (
         <section className="emp-card emp-section">
           <h3>Onboarding checklist</h3>
-          <Checklist items={onboarding} process="onboarding" canEdit={canEdit} act={act} />
+          <Checklist items={onboarding} process="onboarding" canEdit={canEdit} isSelf={employeeId === selfId} employeeId={employeeId} act={act} onChanged={load} onOpenTab={setTab} onOpenPolicy={onOpenPolicy} />
           {canEdit && (
             <div className="emp-form-actions">
               <button type="button" className="emp-btn emp-btn-primary" disabled={onboarding.some(c => !c.isDone)} onClick={() => act('post', '/onboarding/complete', {}, `${employee.name} is now active.`)}>Finish Onboarding</button>
@@ -337,7 +310,6 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
             <section className="emp-card emp-section">
               <h3>Job details</h3>
               {draft ? <FieldInputs fields={jobFields} values={draft} onChange={change} /> : <FieldValues fields={jobFields} values={jobValues} />}
-              {draft && <p className="emp-hint">Name, email, employee ID, photo and role are changed in Users.</p>}
             </section>
           )}
         </EditableTab>
@@ -357,11 +329,10 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
       {currentTab === 'history' && <HistoryTab employee={employee} canEdit={canEdit} onSave={save} />}
       {currentTab === 'documents' && (isAdmin
         ? <EmployeeDocuments employeeId={employeeId} isActive={isActive} />
-        : employeeId === selfId
-          ? <MyDocuments isActive={isActive} />
-          : <DocumentsTab employeeId={employeeId} isActive={isActive} />)}
+        : <MyDocuments isActive={isActive} />)}
       {currentTab === 'leave' && <LeaveTab employeeId={employeeId} isActive={isActive} />}
       {currentTab === 'attendance' && <AttendanceTab employeeId={employeeId} isActive={isActive} />}
+      {currentTab === 'account' && <EmployeeAccount employee={employee} people={people} selfId={selfId} onSaved={load} onDeleted={onBack} />}
       {currentTab === 'exit' && <ExitPanel employee={employee} lists={lists} people={people} canEdit={canEdit && employeeId !== selfId} isAdmin={isAdmin} act={act} />}
     </>
   );

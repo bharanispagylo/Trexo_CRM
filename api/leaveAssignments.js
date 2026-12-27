@@ -329,7 +329,12 @@ async function getLeaveRecord(prisma, userId) {
   const casualLeave = summarize(CASUAL, row?.casualBf, row?.casualEarn, row?.casualUsed);
   const medicalLeave = summarize(SICK, row?.medicalBf, row?.medicalEarn, row?.medicalUsed);
   const [{ compOff, expiryWarnings }] = await withCompOff(prisma, [{ userId, casualLeave, medicalLeave }], year, userId);
-  return { year, casualLeave, medicalLeave, compOff, expiryWarnings, history };
+  // Every comp-off earned so far this year, including days that were used or have expired since
+  const today = todayKey();
+  const compOffAccrued = roundDays(history
+    .filter(e => e.entryType === 'Manual' && e.leaveType === COMP_OFF && e.days > 0 && e.effectiveDate.startsWith(`${year}-`) && e.effectiveDate <= today)
+    .reduce((total, e) => total + e.days, 0));
+  return { year, casualLeave, medicalLeave, compOff: { ...compOff, accrued: compOffAccrued }, expiryWarnings, history };
 }
 
 // The id survives a rename; the name covers a database where an Admin had already made a rule with that name

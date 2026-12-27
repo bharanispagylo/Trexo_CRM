@@ -4,7 +4,7 @@ const jwt = require('jsonwebtoken');
 // User accounts and role permissions.
 //
 // Every route needs a signed-in user except sign-up, which can only create a pending Employee.
-// What a role may do comes from the Roles page (role_permissions); Admins can do everything.
+// What a role may do comes from the role_permissions table; Admins can do everything.
 
 // Columns the Users pages may write. Anything else in a request body is ignored.
 const ACCOUNT_FIELDS = [
@@ -181,18 +181,15 @@ function registerUserRoutes(app, prisma, { JWT_SECRET, hashPassword, assignDocum
     return { ...omitPassword(user), requiredDocumentsCount: documents.length };
   }, { isPublic: true });
 
+  // Only Admins change accounts, whatever role_permissions allows
   route('put', '/users/:id', async ({ actor, params, body = {} }) => {
-    await requireUserPermission(actor, 'edit', params.id);
+    requireAdmin(actor);
     const target = await findTarget(actor, params.id);
     const data = parseAccount(body);
     if (body.fullName || body.firstName || body.lastName) Object.assign(data, parseNames(body));
 
     const roleChanges = data.role !== undefined && text(data.role) !== text(target.role);
     const statusChanges = data.status !== undefined && data.status !== target.status;
-    if (!isAdminRole(actor.role)) {
-      if (roleChanges && isAdminRole(data.role)) throw new RequestError(403, 'Only an Admin can make someone an Admin.');
-      if ((roleChanges || statusChanges) && target.id === actor.id) throw new RequestError(403, 'You cannot change your own role or status.');
-    }
     if ((roleChanges && !isAdminRole(data.role)) || (statusChanges && data.status !== 'Active')) await requireAnotherAdmin(target);
 
     const password = text(data.password);

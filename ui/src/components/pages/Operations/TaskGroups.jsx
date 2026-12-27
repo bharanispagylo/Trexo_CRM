@@ -3,6 +3,7 @@ import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { canArchiveTask } from '../../../utils/taskOwnership';
 import { TaskDetailView, TaskTitleTooltip, getDisplayId, formatDDMonDate, validateTaskTitle, sanitizeTaskTitleInput, handleTaskTitlePaste, MAX_TASK_TITLE_LENGTH } from './Tasks';
 import './TaskGroups.css';
 import './Tasks.css'; // import to ensure ClickUp styles are available
@@ -246,19 +247,7 @@ export default function TaskGroups({ user, isActive = true, onBack }) {
     return false;
   };
 
-  const canDeleteTask = (task) => {
-    if (!task) return false;
-    if (user?.role?.toLowerCase() === 'admin') return true;
-    const level = getLevel('tasks', 'delete');
-    if (level === 'All') return true;
-    if (level === 'Self') {
-      const taskAssignees = (task.assignees || '').toLowerCase();
-      const userId = (user?.id || '').toLowerCase();
-      const userName = (user?.fullName || user?.name || '').toLowerCase();
-      return (userId && taskAssignees.includes(userId)) || (userName && taskAssignees.includes(userName));
-    }
-    return false;
-  };
+  const canDeleteTask = (task) => canArchiveTask(getLevel('tasks', 'delete'), task, user);
 
   const getFilteredUsersForGroup = (group) => {
     if (!group || !group.projectId) return users;

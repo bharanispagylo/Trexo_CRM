@@ -28,7 +28,11 @@ export default function NewEmployee({ lists, people, isAdmin, onCancel, onCreate
     setSaving(true);
     try {
       const created = await api.post('/hr/employees', values);
-      alert(`${created.name} added. Their onboarding checklist is ready.`, 'success', 'Employee Added');
+      if (created.loginEmailSent) {
+        alert(`${created.name} added. Their login details were emailed to ${values.personalEmail.trim()}.`, 'success', 'Employee Added');
+      } else {
+        alert(`${created.name} was added, but the login email could not be sent. Try again later with "Email login details" on their Account tab.`, 'warning', 'Login Email Not Sent');
+      }
       onCreated(created.id);
     } catch (error) {
       alert(error.message, 'error', 'Could Not Add Employee');
@@ -40,9 +44,9 @@ export default function NewEmployee({ lists, people, isAdmin, onCancel, onCreate
     { name: 'firstName', label: 'First name', required: true, maxLength: 50 },
     { name: 'lastName', label: 'Last name', required: true, maxLength: 50 },
     { name: 'email', label: 'Work email (used to sign in)', type: 'email', required: true },
-    { name: 'password', label: 'Temporary password', required: true, minLength: 6, autoComplete: 'new-password' },
+    { name: 'personalEmail', label: 'Personal email (login details are sent here)', type: 'email', required: true, maxLength: 150 },
     { name: 'empId', label: 'Employee ID', maxLength: 10 },
-    { name: 'phone', label: 'Phone', type: 'tel', maxLength: 20 },
+    { name: 'phone', label: 'Phone', type: 'tel', required: true, maxLength: 20, pattern: '\\+?[0-9\\s\\-]{10,20}', title: 'At least 10 digits' },
     ...(isAdmin ? [{ name: 'role', label: 'Role', options: roles, required: true }] : [])
   ];
 

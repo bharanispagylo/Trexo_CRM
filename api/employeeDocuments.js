@@ -45,12 +45,6 @@ const PRIVATE_UPLOAD_ROOT = process.env.VERCEL
   ? path.join('/tmp', 'employee-documents')
   : path.join(__dirname, 'private_uploads', 'employee-documents');
 
-function ensurePrivateDir(dirPath) {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
-}
-
 function validateFileSignature(ext, buffer) {
   if (!buffer || buffer.length < 4) return false;
   if (ext === '.pdf') {
@@ -160,50 +154,12 @@ function sanitizeVersionForClient(ver) {
   };
 }
 
-async function storeDocumentFile(employeeId, file, validation) {
-  const isImage = ['.png', '.jpg', '.jpeg', '.webp'].includes(validation.ext);
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME || process.env.REACT_APP_CLOUDINARY_CLOUD_NAME;
-  const uploadPreset = process.env.CLOUDINARY_UPLOAD_PRESET || process.env.REACT_APP_CLOUDINARY_UPLOAD_PRESET || 'img_default';
-
-  // Store image documents in Cloudinary bucket when configured (and stream via backend short-lived signed URLs)
-  if (isImage && cloudName && cloudName !== 'undefined') {
-    try {
-      const fd = new FormData();
-      const blob = new Blob([file.buffer], { type: validation.mimeType });
-      const safeOriginal = path.basename(file.originalname || `doc${validation.ext}`);
-      fd.append('file', blob, safeOriginal);
-      fd.append('upload_preset', uploadPreset);
-      fd.append('folder', `employee-documents/${employeeId}`);
-
-      const resp = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-        method: 'POST',
-        body: fd
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.secure_url) {
-          return {
-            storageProvider: 'cloudinary',
-            storagePath: data.secure_url
-          };
-        }
-      }
-    } catch (cloudErr) {
-      console.warn('[EmployeeDocs] Cloudinary image upload fallback to local private storage:', cloudErr.message);
-    }
-  }
-
-  // Note: Cloudinary raw delivery returns 401 on this account and Supabase storage is over egress quota,
-  // so PDF/DOC/DOCX and fallback files are stored in the private non-static backend vault (outside public webroot).
-  const empDir = path.join(PRIVATE_UPLOAD_ROOT, employeeId);
-  ensurePrivateDir(empDir);
-  const uniqueName = `${Date.now()}_${crypto.randomUUID()}${validation.ext}`;
-  const fullPath = path.join(empDir, uniqueName);
-  fs.writeFileSync(fullPath, file.buffer);
-  return {
-    storageProvider: 'local_private',
-    storagePath: path.join(employeeId, uniqueName)
-  };
+// Files are kept in the database. Older uploads may still be on Cloudinary (images) or the server's disk, and are
+// read from there. The disk is not used for new files, because Vercel clears it between requests.
+async function storeDocumentFile(prisma, file, validation) {
+  const id = crypto.randomUUID();
+  await prisma.employeeDocumentFile.create({ data: { id, mimeType: validation.mimeType, data: file.buffer } });
+  return { storageProvider: 'database', storagePath: id };
 }
 
 function getSafeLocalPath(relativeStoragePath) {
@@ -265,6 +221,16 @@ async function ensureEmployeeDocumentSchema(prisma) {
         reviewed_at TIMESTAMP WITHOUT TIME ZONE
       )
     `);
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS public.employee_document_files (
+        id TEXT PRIMARY KEY,
+        mime_type TEXT NOT NULL,
+        data BYTEA NOT NULL,
+        created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `);
+    // Only this server may read the files, not Supabase's public API
+    await prisma.$executeRawUnsafe('ALTER TABLE public.employee_document_files ENABLE ROW LEVEL SECURITY');
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS idx_employee_documents_employee_id ON public.employee_documents (employee_id)`);
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS idx_employee_doc_versions_document_id ON public.employee_document_versions (document_id)`);
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS idx_employee_doc_versions_employee_id ON public.employee_document_versions (employee_id)`);
@@ -725,7 +691,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         return res.status(409).json({ error: `A document named "${cleanName}" already exists in your list.` });
       }
 
-      const stored = await storeDocumentFile(req.authUser.id, req.file, validation);
+      const stored = await storeDocumentFile(prisma, req.file, validation);
       const now = new Date();
       const safeFileName = path.basename(req.file.originalname || `document${validation.ext}`);
 
@@ -802,7 +768,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
         return res.status(400).json({ error: validation.error });
       }
 
-      const stored = await storeDocumentFile(doc.employeeId, req.file, validation);
+      const stored = await storeDocumentFile(prisma, req.file, validation);
       const now = new Date();
       const safeFileName = path.basename(req.file.originalname || `document${validation.ext}`);
 
@@ -1201,6 +1167,12 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
 
+      if (target.storageProvider === 'database') {
+        const file = await prisma.employeeDocumentFile.findUnique({ where: { id: target.storagePath } });
+        if (!file) return res.status(404).json({ error: 'Stored file not found.' });
+        return res.send(Buffer.from(file.data));
+      }
+
       if (target.storageProvider === 'local_private') {
         const filePath = getSafeLocalPath(target.storagePath);
         if (!filePath || !fs.existsSync(filePath)) {
@@ -1234,5 +1206,6 @@ module.exports = {
   addRequiredDocumentsForEmployee,
   computeEmployeeDocumentStatus,
   toVisibleDocuments,
+  validateUploadedFile,
   registerEmployeeDocumentRoutes
 };

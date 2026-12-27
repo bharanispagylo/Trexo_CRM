@@ -3,7 +3,7 @@ import { api } from '../../../api/client';
 import './Leaves.css';
 import ApplyLeaveModal from './ApplyLeaveModal';
 import LeaveExpiryWarning from './LeaveExpiryWarning';
-import { isHrUser } from '../Employees/employeeShared';
+import { isAdminUser } from '../Employees/employeeShared';
 import CompOffRequests, { CompOffRequestForm } from './CompOffRequests';
 import LeaveAssignment from '../Administration/LeaveAssignment';
 import LeaveHistoryTable from '../Administration/LeaveHistoryTable';
@@ -662,7 +662,7 @@ export default function Leaves({ user, isActive = true, onOpenEmployee }) {
                       <td className="lv-code-cell">{emp.empId || '--'}</td>
                       <td>
                         <div className="lv-user-name" style={{ whiteSpace: 'nowrap' }}>
-                          {isHrUser(user) || emp.userId === user?.id // Others may not open a colleague's leave record
+                          {isAdminUser(user) || emp.userId === user?.id // Others may not open a colleague's leave record
                             ? <button type="button" className="lv-name-link" onClick={() => onOpenEmployee(emp.userId)}>{emp.userName}</button>
                             : emp.userName}
                           {emp.role === 'Admin' && (

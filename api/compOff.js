@@ -5,7 +5,7 @@
 
 const COMP_OFF = 'Comp-Off Leave';
 const EXPIRY_MONTHS = 3;
-const WARNING_MONTHS = 2; // Employees are warned this long before leave is lost
+const WARNING_MONTHS = 6; // Employees are warned this long before leave is lost
 
 const round = (value) => Math.round((Number(value) || 0) * 100) / 100;
 const sum = (items, field) => round(items.reduce((total, item) => total + item[field], 0));

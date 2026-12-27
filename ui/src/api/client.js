@@ -52,9 +52,17 @@ function checkSession(res, headers) {
   window.dispatchEvent(new CustomEvent('crmSessionExpired'));
 }
 
+// A new employee tried something outside their onboarding: the app switches to the onboarding screen
+async function checkOnboarding(res) {
+  if (res.status !== 403) return;
+  const body = await res.clone().json().catch(() => null);
+  if (body?.code === 'ONBOARDING_REQUIRED') window.dispatchEvent(new CustomEvent('crmOnboardingRequired'));
+}
+
 async function request(route, options) {
   const res = await fetch(`${BASE_URL}${route}`, options);
   checkSession(res, options.headers);
+  await checkOnboarding(res);
   return res;
 }
 

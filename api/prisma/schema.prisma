@@ -576,6 +576,95 @@ model EmployeeProfile {
 }
 
 // Departments, designations, and the onboarding / exit checklist templates
+model CompanyPolicy {
+  id        String   @id @default(uuid())
+  title     String
+  content       String // A plain-text copy of body
+  body          Json? // Rich text, see richText.js. Empty on policies saved before rich text.
+  systemKey     String?  @unique @map("system_key") // 'onboarding-terms': the policy new employees sign
+  isPlaceholder Boolean  @default(false) @map("is_placeholder") // No longer used: marked an unedited sample from an earlier version
+  updatedBy     String?  @map("updated_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @map("updated_at")
+  documents     PolicyDocument[]
+
+  @@map("company_policies")
+}
+
+// The files behind employee documents (see employeeDocuments.js)
+model EmployeeDocumentFile {
+  id        String   @id
+  mimeType  String   @map("mime_type")
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("employee_document_files")
+}
+
+// Photos of a company laptop, taken before it is handed over during onboarding
+model OnboardingPhoto {
+  id        String   @id
+  userId    String   @map("user_id")
+  fileName  String   @map("file_name")
+  mimeType  String   @map("mime_type")
+  fileSize  Int      @map("file_size")
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("onboarding_photos")
+}
+
+// An employee's signature on a policy, with a copy of the text they signed (see policies.js).
+// A new row each time they sign, so earlier signed copies are kept when a policy changes.
+model PolicySignature {
+  id              String   @id
+  userId          String   @map("user_id")
+  policyId        String   @map("policy_id")
+  policyUpdatedAt DateTime @map("policy_updated_at") // The version signed
+  signedName      String   @map("signed_name")
+  signedAt        DateTime @default(now()) @map("signed_at")
+  title           String
+  body            Json?
+  content         String
+  documents       Json? // Names of the files attached when signed
+
+  @@index([userId, policyId])
+  @@map("policy_signatures")
+}
+
+// A prospective employee's offer letter, and the copy they signed (see employees.js)
+model OfferLetter {
+  userId           String    @id @map("user_id")
+  offerName        String    @map("offer_name")
+  offerMime        String    @map("offer_mime")
+  offerSize        Int       @map("offer_size")
+  offerData        Bytes     @map("offer_data")
+  offerUploadedAt  DateTime  @default(now()) @map("offer_uploaded_at")
+  offerUploadedBy  String?   @map("offer_uploaded_by")
+  signedName       String?   @map("signed_name")
+  signedMime       String?   @map("signed_mime")
+  signedSize       Int?      @map("signed_size")
+  signedData       Bytes?    @map("signed_data")
+  signedUploadedAt DateTime? @map("signed_uploaded_at")
+
+  @@map("offer_letters")
+}
+
+model PolicyDocument {
+  id        String        @id @default(uuid())
+  policyId  String        @map("policy_id")
+  policy    CompanyPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  fileName  String        @map("file_name")
+  mimeType  String        @map("mime_type")
+  fileSize  Int           @map("file_size")
+  data      Bytes
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  @@index([policyId])
+  @@map("policy_documents")
+}
+
 model EmployeeListItem {
   id        String   @id @default(uuid())
   kind      String // department | designation | onboarding | exit
@@ -596,6 +685,8 @@ model EmployeeChecklistItem {
   doneAt    DateTime? @map("done_at")
   doneBy    String?   @map("done_by")
   createdAt DateTime  @default(now()) @map("created_at")
+  stepKey   String?   @map("step_key") // A standard onboarding step (see onboardingSteps.js); empty for ordinary items
+  details   Json? // The laptop handover details, or the policy version agreed to
 
   @@index([userId])
   @@map("employee_checklist_items")

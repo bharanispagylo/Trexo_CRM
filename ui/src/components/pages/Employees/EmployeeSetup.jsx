@@ -5,7 +5,7 @@ import { useAlert } from '../../../context/AlertContext';
 const SECTIONS = [
   { kind: 'department', title: 'Departments', hint: 'Used on the Job tab and the directory filter.' },
   { kind: 'designation', title: 'Designations', hint: 'Renaming one updates everyone who has it.' },
-  { kind: 'onboarding', title: 'Onboarding checklist', hint: 'Copied to each new employee. Changes apply to future joiners.' },
+  { kind: 'onboarding', title: 'Onboarding checklist', hint: 'Extra items added after the standard steps (offer letter, documents, job details, leave rule, policies and laptop), which every new employee gets. Changes apply to future joiners.' },
   { kind: 'exit', title: 'Exit checklist', hint: 'Copied when an exit starts. Changes apply to future exits.' }
 ];
 

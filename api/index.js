@@ -32,7 +32,7 @@ if (!process.env.VERCEL) {
 const express = require('express');
 const cors = require('cors');
 const { PrismaClient } = require('@prisma/client');
-const { sendNotificationEmail, sendOtpEmail } = require('./emailSender');
+const { sendNotificationEmail, sendOtpEmail, sendLoginEmail, sendBrandedEmail } = require('./emailSender');
 const { hashPassword, verifyPassword } = require('./cryptoUtils');
 const jwt = require('jsonwebtoken');
 const {
@@ -40,6 +40,7 @@ const {
   ensureEmployeeDocumentSchema,
   addRequiredDocumentsForEmployee,
   toVisibleDocuments,
+  computeEmployeeDocumentStatus,
   registerEmployeeDocumentRoutes
 } = require('./employeeDocuments');
 const {
@@ -49,7 +50,17 @@ const {
   registerEmployeeRoutes
 } = require('./employees');
 const { omitPassword, createUserRecord, registerUserRoutes } = require('./users');
-const { createLoginGate, registerPasswordResetRoutes } = require('./auth');
+const {
+  createLoginGate,
+  registerPasswordResetRoutes,
+  registerPasswordChangeRoute,
+  requirePasswordChange,
+  isPasswordChangeRequired,
+  createTemporaryPassword,
+  isProspective
+} = require('./auth');
+const { registerAccessRules } = require('./accessRules');
+const { registerPolicyRoutes } = require('./policies');
 const {
   ensureLeaveAssignmentSchema,
   postAutoAccruals,
@@ -72,11 +83,12 @@ if (!process.env.JWT_SECRET) {
 }
 const JWT_EXPIRES_IN = '30d';
 
-function signBrowserToken(user) {
+// A login with a temporary password may only choose a new password (see auth.js), so it is short-lived
+function signBrowserToken(user, mustChangePassword = false) {
   return jwt.sign(
-    { userId: user.id, email: user.email, role: user.role },
+    { userId: user.id, email: user.email, role: user.role, ...(mustChangePassword && { mustChangePassword: true }) },
     JWT_SECRET,
-    { expiresIn: JWT_EXPIRES_IN }
+    { expiresIn: mustChangePassword ? '1h' : JWT_EXPIRES_IN }
   );
 }
 
@@ -708,6 +720,8 @@ app.use((req, res, next) => {
 
 // Everything below needs a login, apart from the public routes listed in auth.js
 app.use(createLoginGate(prisma, JWT_SECRET));
+// Project access and task archiving limits (see accessRules.js)
+registerAccessRules(app, prisma);
 
 // GET /api/performance-report - API endpoint to generate performance report in ms format
 app.get('/api/performance-report', (req, res) => {
@@ -798,9 +812,11 @@ app.post('/api/login', async (req, res) => {
         return res.status(403).json({ error: 'Your account is pending admin approval or has been deactivated.' });
       }
 
+      const mustChangePassword = await isPasswordChangeRequired(prisma, user.id);
       return res.json({
         ...omitPassword(user),
-        token: signBrowserToken(user)
+        token: signBrowserToken(user, mustChangePassword),
+        ...(mustChangePassword && { mustChangePassword })
       });
     }
 
@@ -853,6 +869,26 @@ app.post('/api/login', async (req, res) => {
 
 // Forgot password (see auth.js)
 registerPasswordResetRoutes(app, prisma, { JWT_SECRET, hashPassword, sendOtpEmail });
+
+// First sign-in with a temporary password
+registerPasswordChangeRoute(app, prisma, { hashPassword, verifyPassword, signToken: (user) => signBrowserToken(user) });
+
+// Emails a new temporary password to the employee's personal email. Only once it is sent are the
+// password replaced and a new one required at sign-in, so a failed email leaves the old password working.
+async function issueTemporaryPassword(user, personalEmail, { prospective = false } = {}) {
+  const password = createTemporaryPassword();
+  const sent = await sendLoginEmail(personalEmail, {
+    name: user.firstName || user.fullName,
+    workEmail: user.email,
+    password,
+    loginUrl: process.env.FRONTEND_URL,
+    prospective
+  });
+  if (!sent) return false;
+  await requirePasswordChange(prisma, user.id);
+  await prisma.user.update({ where: { id: user.id }, data: { password: await hashPassword(password) } });
+  return true;
+}
 
 // 1. Employees
 app.get('/api/employees', async (req, res) => {
@@ -1903,10 +1939,19 @@ registerLeaveAssignmentRoutes(app, prisma, {
   refreshYear: refreshLeaveYear
 });
 
+// Company policies
+registerPolicyRoutes(app, prisma, { JWT_SECRET });
+
 // Employee directory, profiles, onboarding and exit
 registerEmployeeRoutes(app, prisma, {
   JWT_SECRET,
   createUser: async ({ password, ...data }) => createUserRecord(prisma, { ...data, password: await hashPassword(password) }),
+  issueTemporaryPassword,
+  documentStatus: async (user) => computeEmployeeDocumentStatus(
+    toVisibleDocuments(await prisma.employeeDocument.findMany({ where: { employeeId: user.id } }), user.role)
+  ),
+  sendEmail: sendBrandedEmail,
+  appUrl: process.env.FRONTEND_URL,
   assignDocuments: (userId, adminId) => addRequiredDocumentsForEmployee(prisma, userId, DEFAULT_REQUIRED_DOCUMENTS, adminId),
   visibleDocuments: toVisibleDocuments,
   ensureLeaveSchema,
@@ -4468,6 +4513,10 @@ app.post('/api/browser/login', async (req, res) => {
     const isMatch = user ? await verifyPassword(password, user.password) : false;
     if (!user || !isMatch) return res.status(401).json({ error: 'Invalid email or password' });
     if (user.status !== 'Active') return res.status(403).json({ error: 'Account is inactive or pending approval' });
+    if (await isPasswordChangeRequired(prisma, user.id)) {
+      return res.status(403).json({ error: 'Sign in to the CRM website first to choose your password.' });
+    }
+    if (isProspective(user)) return res.status(403).json({ error: 'The extension is available once you join.' });
 
     const token = signBrowserToken(user);
     res.json({

@@ -5,12 +5,15 @@ import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import { exportToXlsx } from '../../../utils/exportExcel';
 import EmployeeProfile from './EmployeeProfile';
 import NewEmployee from './NewEmployee';
+import { NewProspect } from './ProspectiveEmployee';
 import EmployeeSetup from './EmployeeSetup';
-import { Avatar, StatusBadge, formatDate, getStatus, isHrUser } from './employeeShared';
+import { Avatar, StatusBadge, formatDate, getStatus, isAdminUser } from './employeeShared';
 import './Employees.css';
 
 const STATUS_GROUPS = [
-  { id: 'current', label: 'Current', matches: s => !['Exited', 'Inactive'].includes(s) },
+  { id: 'current', label: 'Current', matches: s => !['Pending', 'Prospective', 'Exited', 'Inactive'].includes(s) },
+  { id: 'prospective', label: 'Prospective', matches: s => s === 'Prospective' },
+  { id: 'pending', label: 'Awaiting approval', matches: s => s === 'Pending' },
   { id: 'onboarding', label: 'Onboarding', matches: s => s === 'Onboarding' },
   { id: 'exiting', label: 'Exiting', matches: s => s === 'Exiting' },
   { id: 'left', label: 'Exited or inactive', matches: s => ['Exited', 'Inactive'].includes(s) }
@@ -27,7 +30,7 @@ function DocumentProgress({ documents }) {
 }
 
 // documents: each employee's document progress by id, or null for anyone who may not see it
-function Directory({ employees, documents, lists, isHr, onOpen, onAdd }) {
+function Directory({ employees, documents, lists, isAdmin, onOpen, onAdd, onAddProspect }) {
   const { alert } = useAlert();
   const [search, setSearch] = useState('');
   const [departmentId, setDepartmentId] = useState('');
@@ -39,14 +42,14 @@ function Directory({ employees, documents, lists, isHr, onOpen, onAdd }) {
     return employees.filter(e =>
       group.matches(getStatus(e)) &&
       (!departmentId || e.departmentId === departmentId) &&
-      (!query || [e.name, e.empId, e.email, e.designation, e.manager].some(v => (v || '').toLowerCase().includes(query))));
+      (!query || [e.name, e.empId, e.email, e.designation, e.manager, e.role].some(v => (v || '').toLowerCase().includes(query))));
   }, [employees, search, departmentId, group]);
 
   const handleExport = () => {
     if (visible.length === 0) return alert('There are no employees to export.');
-    const headers = ['Employee ID', 'Name', 'Email', 'Phone', 'Department', 'Designation', 'Reports To', 'Employment Type', 'Work Location', 'Join Date', 'Status', 'Last Working Day'];
+    const headers = ['Employee ID', 'Name', 'Email', 'Phone', 'Department', 'Designation', 'Role', 'Reports To', 'Employment Type', 'Work Location', 'Join Date', 'Status', 'Last Working Day'];
     exportToXlsx('Employees.xlsx', 'Employees', headers, visible.map(e => [
-      e.empId, e.name, e.email, e.phone, e.department, e.designation, e.manager, e.employmentType, e.workLocation,
+      e.empId, e.name, e.email, e.phone, e.department, e.designation, e.role, e.manager, e.employmentType, e.workLocation,
       formatDate(e.joinDate), getStatus(e), formatDate(e.lastWorkingDay)
     ]));
   };
@@ -54,7 +57,7 @@ function Directory({ employees, documents, lists, isHr, onOpen, onAdd }) {
   return (
     <>
       <div className="emp-toolbar">
-        {isHr && (
+        {isAdmin && (
           <div className="emp-chips" role="group" aria-label="Filter by status">
             {STATUS_GROUPS.map(g => (
               <button key={g.id} type="button" className={`emp-chip${g.id === groupId ? ' selected' : ''}`} aria-pressed={g.id === groupId} onClick={() => setGroupId(g.id)}>
@@ -65,13 +68,14 @@ function Directory({ employees, documents, lists, isHr, onOpen, onAdd }) {
         )}
         <div className="emp-toolbar-actions">
           <input type="search" className="emp-input" aria-label="Search employees" placeholder="Search employees" value={search} onChange={e => setSearch(e.target.value)} />
-          {isHr && (
+          {isAdmin && (
             <>
               <select className="emp-input" aria-label="Filter by department" value={departmentId} onChange={e => setDepartmentId(e.target.value)}>
                 <option value="">All departments</option>
                 {lists.department.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
               <button type="button" className="emp-btn" onClick={handleExport}>Export Excel</button>
+              <button type="button" className="emp-btn" onClick={onAddProspect}>+ Add Prospective Employee</button>
               <button type="button" className="emp-btn emp-btn-primary" onClick={onAdd}>+ Add Employee</button>
             </>
           )}
@@ -81,10 +85,10 @@ function Directory({ employees, documents, lists, isHr, onOpen, onAdd }) {
       <div className="emp-card emp-table-wrap">
         <table className="emp-table">
           <thead>
-            <tr><th>Employee</th><th>ID</th><th>Department</th><th>Designation</th><th>Reports to</th><th>Joined</th>{documents && <th>Documents</th>}<th>Status</th></tr>
+            <tr><th>Employee</th><th>ID</th><th>Department</th><th>Designation</th>{isAdmin && <th>Role</th>}<th>Reports to</th><th>Joined</th>{documents && <th>Documents</th>}<th>Status</th></tr>
           </thead>
           <tbody>
-            {visible.length === 0 && <tr><td colSpan={documents ? 8 : 7} className="emp-empty">No employees match.</td></tr>}
+            {visible.length === 0 && <tr><td colSpan={7 + (documents ? 1 : 0) + (isAdmin ? 1 : 0)} className="emp-empty">No employees match.</td></tr>}
             {visible.map(e => (
               <tr key={e.id} className="emp-row" onClick={() => onOpen(e.id)}>
                 <td>
@@ -96,6 +100,7 @@ function Directory({ employees, documents, lists, isHr, onOpen, onAdd }) {
                 <td>{e.empId || '—'}</td>
                 <td>{e.department || '—'}</td>
                 <td>{e.designation || '—'}</td>
+                {isAdmin && <td>{e.role || 'Employee'}</td>}
                 <td>{e.manager || '—'}</td>
                 <td className="emp-nowrap">{formatDate(e.joinDate) || '—'}</td>
                 {documents && <td className="emp-nowrap"><DocumentProgress documents={documents[e.id]} /></td>}
@@ -109,18 +114,19 @@ function Directory({ employees, documents, lists, isHr, onOpen, onAdd }) {
   );
 }
 
-// openRequest: { id, tab, seq, onBack } asks for one employee's record to be opened, e.g. from the Leave page
-export default function Employees({ user, isActive = true, openRequest = null }) {
+// openRequest: { id, tab, seq, onBack? } asks for one employee's record to be opened, e.g. from the Leave page
+// resetSignal: changes on each menu click, to go back to the first tab (the list, for Admins)
+export default function Employees({ user, isActive = true, openRequest = null, resetSignal = 0 }) {
   const { alert } = useAlert();
-  const isHr = isHrUser(user);
+  const isAdmin = isAdminUser(user);
   const [data, setData] = useState(null); // { employees, selfId, isAdmin }
   const [lists, setLists] = useState(null);
   const [documents, setDocuments] = useState(null);
   const [failed, setFailed] = useState(false);
-  const [tab, setTab] = useState(isHr ? 'directory' : 'self'); // 'directory' | 'setup' | 'self' for HR; 'self' | 'directory' for others
+  const [tab, setTab] = useState(isAdmin ? 'directory' : 'self'); // 'directory' | 'setup' for Admins; 'self' | 'directory' for others
   const [openId, setOpenId] = useState(null);
   const [activeRequest, setActiveRequest] = useState(null); // The openRequest being shown, if any
-  const [isAdding, setIsAdding] = useState(false);
+  const [isAdding, setIsAdding] = useState(false); // false, 'employee' or 'prospect'
 
   const fetchData = useCallback(async () => {
     try {
@@ -140,6 +146,13 @@ export default function Employees({ user, isActive = true, openRequest = null })
   }, [alert]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+  // Must stay above the openRequest effect, so a record requested before the first render still opens
+  useEffect(() => {
+    setIsAdding(false);
+    setOpenId(null);
+    setActiveRequest(null);
+    setTab(isAdmin ? 'directory' : 'self');
+  }, [resetSignal, isAdmin]);
   useEffect(() => {
     if (!openRequest) return;
     setIsAdding(false);
@@ -150,7 +163,7 @@ export default function Employees({ user, isActive = true, openRequest = null })
   const closeProfile = () => {
     setOpenId(null);
     setActiveRequest(null);
-    activeRequest?.onBack();
+    activeRequest?.onBack?.();
   };
 
   useAutoRefresh(fetchData, isActive, ['/hr', '/users', '/leaves', '/employee-documents']);
@@ -167,6 +180,13 @@ export default function Employees({ user, isActive = true, openRequest = null })
 
   const profileProps = { lists, people: data.employees, selfId: data.selfId, isAdmin: data.isAdmin, isActive };
 
+  if (isAdding === 'prospect') {
+    return (
+      <div className="emp-page">
+        <NewProspect onCancel={() => setIsAdding(false)} onCreated={id => { setIsAdding(false); setOpenId(id); }} />
+      </div>
+    );
+  }
   if (isAdding) {
     return (
       <div className="emp-page">
@@ -178,8 +198,8 @@ export default function Employees({ user, isActive = true, openRequest = null })
     return <div className="emp-page"><EmployeeProfile key={`${openId}-${activeRequest?.seq || ''}`} employeeId={openId} initialTab={activeRequest?.tab} onBack={closeProfile} {...profileProps} /></div>;
   }
 
-  const tabs = isHr
-    ? [['directory', 'Directory'], ['setup', 'Setup'], ...(data.isAdmin ? [] : [['self', 'My Profile']])]
+  const tabs = isAdmin
+    ? [['directory', 'Directory'], ['setup', 'Setup']]
     : [['self', 'My Profile'], ...(data.employees.length ? [['directory', `My Team (${data.employees.length})`]] : [])];
   const currentTab = tabs.some(([id]) => id === tab) ? tab : tabs[0][0];
 
@@ -193,7 +213,7 @@ export default function Employees({ user, isActive = true, openRequest = null })
         </div>
       )}
       {currentTab === 'self' && <EmployeeProfile employeeId={data.selfId} {...profileProps} />}
-      {currentTab === 'directory' && <Directory employees={data.employees} documents={documents} lists={lists} isHr={isHr} onOpen={setOpenId} onAdd={() => setIsAdding(true)} />}
+      {currentTab === 'directory' && <Directory employees={data.employees} documents={documents} lists={lists} isAdmin={isAdmin} onOpen={setOpenId} onAdd={() => setIsAdding('employee')} onAddProspect={() => setIsAdding('prospect')} />}
       {currentTab === 'setup' && <EmployeeSetup lists={lists} />}
     </div>
   );

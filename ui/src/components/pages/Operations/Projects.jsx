@@ -7,6 +7,7 @@ import './Tasks.css';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { canArchiveTask } from '../../../utils/taskOwnership';
 
 // Session cache for loaded project lists & details so opening or revisiting renders immediately
 const projectDetailCache = new Map();
@@ -445,19 +446,7 @@ export default function Projects({ user, isActive = true, resetSignal = 0, initi
     return false;
   };
 
-  const canDeleteTask = (task) => {
-    if (!task) return false;
-    if (user?.role?.toLowerCase() === 'admin') return true;
-    const level = getLevel('tasks', 'delete');
-    if (level === 'All') return true;
-    if (level === 'Self') {
-      const taskAssignees = (task.assignees || '').toLowerCase();
-      const userId = (user?.id || '').toLowerCase();
-      const userName = (user?.fullName || user?.name || '').toLowerCase();
-      return (userId && taskAssignees.includes(userId)) || (userName && taskAssignees.includes(userName));
-    }
-    return false;
-  };
+  const canDeleteTask = (task) => canArchiveTask(getLevel('tasks', 'delete'), task, user);
 
   const getFilteredUsersForProject = () => {
     const activeUsers = users.filter(u => u.status !== 'Inactive');

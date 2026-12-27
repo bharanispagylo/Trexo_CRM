@@ -4,7 +4,7 @@ import './Leaves.css';
 
 const LEAVE_NAMES = { 'Sick Leave': 'Medical Leave' }; // The balance cards call it Medical Leave
 
-// Lists leave that will be lost within the next 2 months. The API works out what to warn about.
+// Lists leave that will be lost within the next 6 months. The API works out what to warn about.
 export default function LeaveExpiryWarning({ warnings }) {
   if (!warnings?.length) return null;
   return (
