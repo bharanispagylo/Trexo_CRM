@@ -4,6 +4,7 @@ import DashboardLayout from "./DashboardLayout";
 import { api } from "../api/client";
 import { PermissionProvider, usePermissions } from "../hooks/usePermissions";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
+import { canUseHr } from "../utils/hrAccess";
 import { CandidatePortal } from './pages/Employees/ProspectiveEmployee';
 import OnboardingPortal from './pages/Employees/OnboardingPortal';
 import { getSessionUser, saveSessionUser, clearSessionUser, onSignedOutElsewhere } from "../utils/session";
@@ -875,7 +876,7 @@ function MobileHomeDashboard({ user, todayCount, overdueCount, myTasksCount, pri
           </svg>
         )
       })),
-    ...allUsers
+    ...(canUseHr(user) ? allUsers : []) // These open the Employees page, which is part of HR
       .filter(u => (u.fullName || `${u.firstName || ''} ${u.lastName || ''}`).toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q))
       .slice(0, 2)
       .map(u => ({

@@ -328,7 +328,7 @@ model Holiday {
   isWorkingDay Boolean  @default(false) @map("is_working_day")
   isOverride   Boolean  @default(false) @map("is_override")
   createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("holidays")
 }
@@ -377,7 +377,7 @@ model LeaveBalance {
   paidTotal       Float    @default(0) @map("paid_total")
   paidUsed        Float    @default(0) @map("paid_used")
   lopDays         Float    @default(0) @map("lop_days")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@unique([userId, year])
   @@map("leave_balances")
@@ -390,7 +390,7 @@ model LeaveSettings {
   accrualStartDate String?  @map("accrual_start_date")
   accrualEndDate   String?  @map("accrual_end_date")
   ledgerStartYear  Int?     @map("ledger_start_year") // First year tracked in leave_assignment_history
-  updatedAt        DateTime @updatedAt @map("updated_at")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("leave_settings")
 }
@@ -401,7 +401,7 @@ model LeaveAccrualRule {
   casualPerMonth Float                 @default(0) @map("casual_per_month")
   sickPerMonth   Float                 @default(0) @map("sick_per_month")
   createdAt      DateTime              @default(now()) @map("created_at")
-  updatedAt      DateTime              @updatedAt @map("updated_at")
+  updatedAt      DateTime              @default(now()) @updatedAt @map("updated_at")
   assignments    LeaveRuleAssignment[]
 
   @@map("leave_accrual_rules")
@@ -414,7 +414,7 @@ model LeaveRuleAssignment {
   rule             LeaveAccrualRule? @relation(fields: [ruleId], references: [id], onDelete: Restrict)
   accrualStartDate String?           @map("accrual_start_date")
   accrualEndDate   String?           @map("accrual_end_date")
-  updatedAt        DateTime          @updatedAt @map("updated_at")
+  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at")
 
   @@map("leave_rule_assignments")
 }
@@ -425,7 +425,7 @@ model LeaveCarryoverLimit {
   year      Int      @id
   maxDays   Float?   @map("max_days")
   updatedBy String?  @map("updated_by")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("leave_carryover_limits")
 }
@@ -505,7 +505,7 @@ model EmployeeDocument {
   rejectionReason String?  @map("rejection_reason") @db.Text
   createdById     String?  @map("created_by_id")
   createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
 
   versions        EmployeeDocumentVersion[]
 

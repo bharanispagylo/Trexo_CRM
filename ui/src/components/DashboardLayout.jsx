@@ -4,6 +4,7 @@ import './DashboardLayout.css';
 import DepartmentSelect from './DepartmentSelect';
 import Employees from './pages/Employees/Employees';
 import { usePermissions } from '../hooks/usePermissions';
+import { canUseHr } from '../utils/hrAccess';
 import Projects from './pages/Operations/Projects';
 import TrackTeam from './pages/Operations/TrackTeam';
 import Tasks, { getDisplayId } from './pages/Operations/Tasks';
@@ -96,10 +97,13 @@ const DEPARTMENT_OPTIONS = [
 const DEPARTMENT_STORAGE_KEY = 'crm_department';
 
 export default function DashboardLayout({ user, onLogout, renderOverview }) {
-  const [activeTab, setActiveTab] = useState(() => {
+  const showHr = canUseHr(user);
+  const [requestedTab, setActiveTab] = useState(() => {
     const parsed = parseRoutePath(window.location.pathname);
     return parsed.tab;
   });
+  // However an HR page is reached (link, Back button, search), people who can't use HR get the Dashboard
+  const activeTab = !showHr && getDepartment(requestedTab) === 'hr' ? 'overview' : requestedTab;
   // Deep-link state for projects and tasks
   const [initialProjectName, setInitialProjectName] = useState(() => {
     const parsed = parseRoutePath(window.location.pathname);
@@ -153,7 +157,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   // Admins manage everyone there; other people see their own record and their team
   const employeesLabel = isAdminUser ? 'Employees' : 'My Profile';
   const [department, setDepartment] = useState(() => (
-    localStorage.getItem(DEPARTMENT_STORAGE_KEY) === 'hr' ? 'hr' : 'operations'
+    showHr && localStorage.getItem(DEPARTMENT_STORAGE_KEY) === 'hr' ? 'hr' : 'operations'
   ));
 
   useEffect(() => {
@@ -558,7 +562,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       const id = user?.id;
       if (!id) return;
       const data = await api.get(`/notifications/${encodeURIComponent(id)}`);
-      setNotifications(data || []);
+      setNotifications((data || []).filter(n => showHr || n.title !== 'Leave expiring soon'));
     } catch (err) {
       console.error('Failed to fetch notifications:', err);
     }
@@ -579,7 +583,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
 
   useEffect(() => {
     // Adds any leave expiry warnings to the notifications first; they still load if that fails
-    if (user?.id) api.get('/leaves/expiry-warnings').catch(() => {}).then(fetchNotifications);
+    if (user?.id && showHr) api.get('/leaves/expiry-warnings').catch(() => {}).then(fetchNotifications);
+    else fetchNotifications();
     fetchPendingRequestsCount();
 
     const handleDataChanged = (e) => {
@@ -748,7 +753,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       })
     : [];
 
-  const filteredUsers = q
+  const filteredUsers = q && showHr // Results open the Employees page, which is part of HR
     ? allUsers.filter(u => {
         if (user?.role?.toLowerCase() !== 'admin') {
           if (!can('users', 'view')) return false;
@@ -1398,7 +1403,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
           <span className="mobile-nav-label">Home</span>
         </button>
-        {!isAdminUser && (
+        {!isAdminUser && showHr && (
           <button
             className={`mobile-nav-btn ${activeTab === 'attendance' && !mobileMoreOpen ? 'active' : ''}`}
             onClick={() => openAttendanceFromMobile('punch')}
@@ -1536,7 +1541,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
           )}
 
           <div className="saas-header-right">
-            <DepartmentSelect value={department} options={DEPARTMENT_OPTIONS} onChange={changeDepartment} />
+            {showHr && <DepartmentSelect value={department} options={DEPARTMENT_OPTIONS} onChange={changeDepartment} />}
             {/* Action Icons Group */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               {/* Notification Bell Icon */}
