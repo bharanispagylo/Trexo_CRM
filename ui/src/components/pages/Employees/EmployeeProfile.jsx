@@ -9,7 +9,7 @@ import MyDocuments from './MyDocuments';
 import { Checklist, ExitPanel } from './EmployeeLifecycle';
 import EmployeeAccount from './EmployeeAccount';
 import EmployeeHistory from './EmployeeHistory';
-import { OfferPanel } from './ProspectiveEmployee';
+import { OfferLetterCard, OfferPanel } from './ProspectiveEmployee';
 import { Avatar, EditableTab, FieldInputs, FieldValues, PERSONAL_SECTIONS, StatusBadge, formatDate, getJobFields, getStatus } from './employeeShared';
 
 const pickFields = (employee, names) => Object.fromEntries(names.map(n => [n, employee[n] ?? '']));
@@ -334,6 +334,8 @@ export default function EmployeeProfile({ employeeId, lists, people, selfId, isA
           onSave={async changes => setEmployee(await api.put(`${base}/history`, changes))}
         />
       )}
+      {/* Admins only: employees do not see their offer letter once they have joined */}
+      {currentTab === 'documents' && !isProspective && access === 'full' && <OfferLetterCard employeeId={employeeId} isActive={isActive} />}
       {currentTab === 'documents' && (isAdmin
         ? <EmployeeDocuments employeeId={employeeId} isActive={isActive} />
         : <MyDocuments isActive={isActive} />)}

@@ -162,6 +162,60 @@ export const computeHours = (checkInStr, checkOutStr) => {
   return { formatted, decimal };
 };
 
+// ── Punch photo ──
+// A small square photo, enough to see who punched in: 320 px, and at most about 35 KB, so punching is quick
+const SELFIE_SIZE = 320;
+const SELFIE_MAX_BYTES = 35 * 1024;
+const dataUrlBytes = dataUrl => Math.round((dataUrl.length - dataUrl.indexOf(',') - 1) * 3 / 4);
+export function compressSelfie(canvas) {
+  let quality = 0.7;
+  let dataUrl = canvas.toDataURL('image/jpeg', quality);
+  while (dataUrlBytes(dataUrl) > SELFIE_MAX_BYTES && quality > 0.35) {
+    quality -= 0.1;
+    dataUrl = canvas.toDataURL('image/jpeg', quality);
+  }
+  return dataUrl;
+}
+
+// ── Location for punching in and out ──
+// Within about 100 m is good enough, so the browser's quick network (Wi-Fi) position is used, not GPS: laptops
+// have no GPS chip, and waiting for a GPS fix made punching slow. A position a few minutes old is fine too.
+const RECENT_POSITION_MS = 5 * 60 * 1000;
+const LOCATION_OPTIONS = { enableHighAccuracy: false, timeout: 15000, maximumAge: RECENT_POSITION_MS };
+const SAME_PLACE_DEGREES = 0.0009; // About 100 m: no new address lookup for a move smaller than this
+const requestPosition = (options) => new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, options));
+export async function locateDevice() {
+  try {
+    return await requestPosition(LOCATION_OPTIONS);
+  } catch (err) {
+    if (err?.code === 1) throw err; // Blocked: asking again will not help
+    return requestPosition({ ...LOCATION_OPTIONS, timeout: 30000 }); // Once more, with longer to answer
+  }
+}
+
+const isMac = () => /Mac/i.test(navigator.platform || navigator.userAgent || '');
+const isWindows = () => /Win/i.test(navigator.platform || navigator.userAgent || '');
+
+// What went wrong, and what to do about it
+export function locationMessage(err) {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    return 'Location only works on a secure (https) address. Open the CRM with https:// and try again.';
+  }
+  if (!navigator.geolocation) return 'This browser cannot share your location. Use an up-to-date Chrome, Edge, Safari or Firefox.';
+  if (err?.code === 1) {
+    return 'Location is blocked for this site. Click the icon at the left of the address bar, set Location to Allow, then press Try again.';
+  }
+  if (err?.code === 3) return 'Finding your location took too long. Check that you are connected to Wi-Fi, then press Try again.';
+  // Usually the computer itself is not sharing its location with the browser
+  if (isMac()) {
+    return 'Your Mac is not sharing its location with this browser. Open System Settings → Privacy & Security → Location Services, turn it on and switch on your browser, then press Try again.';
+  }
+  if (isWindows()) {
+    return 'Windows is not sharing your location. Open Settings → Privacy & security → Location, turn on Location services and "Let desktop apps access your location", then press Try again.';
+  }
+  return 'Your device is not sharing its location. Turn on location (or Location Services) in your device settings, then press Try again.';
+}
+
 export default function Attendance({ user, isActive = true, navRequest }) {
   const [attendance, setAttendance] = useState([]);
   const [holidays, setHolidays] = useState([]);
@@ -257,14 +311,14 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     const cropSize = Math.min(vw, vh);
     const sx = (vw - cropSize) / 2;
     const sy = (vh - cropSize) / 2;
-    canvas.width = 480;
-    canvas.height = 480;
+    canvas.width = SELFIE_SIZE;
+    canvas.height = SELFIE_SIZE;
     const ctx = canvas.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.translate(canvas.width, 0);
     ctx.scale(-1, 1);
     ctx.drawImage(video, sx, sy, cropSize, cropSize, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const dataUrl = compressSelfie(canvas);
 
     setIsFlashing(true);
     setTimeout(() => {
@@ -286,7 +340,7 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     setIsCameraActive(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false
       });
       streamRef.current = stream;
@@ -549,10 +603,10 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     };
   }, [isCameraActive, selfiePhoto, snapSelfie]);
 
-  // Reverse-geocode live coordinates (skips redundant API call if moved < ~25m)
+  // Reverse-geocode live coordinates (skips the lookup for a move under about 100 m)
   const resolveAddressFromCoords = React.useCallback(async (latitude, longitude, force = false) => {
     const last = lastGeocodedRef.current;
-    if (!force && last && Math.abs(last.lat - latitude) < 0.00025 && Math.abs(last.lng - longitude) < 0.00025 && last.address) {
+    if (!force && last && Math.abs(last.lat - latitude) < SAME_PLACE_DEGREES && Math.abs(last.lng - longitude) < SAME_PLACE_DEGREES && last.address) {
       return last.address;
     }
     try {
@@ -570,40 +624,44 @@ export default function Attendance({ user, isActive = true, navRequest }) {
   }, []);
 
   // Fetch exact live GPS location on demand (used at Punch In & Punch Out)
-  const getLiveLocationNow = React.useCallback(() => {
-    return new Promise((resolve, reject) => {
-      if (!navigator.geolocation) {
-        reject(new Error('GPS is not supported by your browser.'));
-        return;
+  // The page follows the position while the Punch tab is open, so a punch uses that one when it is recent and
+  // does not wait for a new one
+  const getLiveLocationNow = React.useCallback(async () => {
+    const recent = coords?.at && Date.now() - coords.at < RECENT_POSITION_MS && lastGeocodedRef.current?.address;
+    if (recent) return { lat: coords.lat, lng: coords.lng, address: lastGeocodedRef.current.address };
+    if (!navigator.geolocation || window.isSecureContext === false) {
+      const msg = locationMessage(null);
+      setLocationError(msg);
+      throw new Error(msg);
+    }
+    setIsGpsLocating(true);
+    try {
+      const pos = await locateDevice();
+      const { latitude, longitude, accuracy } = pos.coords;
+      setCoords({ lat: latitude, lng: longitude, accuracy: Math.round(accuracy || 0), at: Date.now() });
+      setLocationError(null);
+      const address = await resolveAddressFromCoords(latitude, longitude);
+      setLocationAddress(address);
+      return { lat: latitude, lng: longitude, address };
+    } catch (err) {
+      // If watchPosition already resolved live coordinates recently, keep using them
+      if (coords && lastGeocodedRef.current?.address) {
+        return { lat: coords.lat, lng: coords.lng, address: lastGeocodedRef.current.address };
       }
-      setIsGpsLocating(true);
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const { latitude, longitude, accuracy } = pos.coords;
-          setCoords({ lat: latitude, lng: longitude, accuracy: Math.round(accuracy || 0) });
-          setLocationError(null);
-          const address = await resolveAddressFromCoords(latitude, longitude, true);
-          setLocationAddress(address);
-          setIsGpsLocating(false);
-          resolve({ lat: latitude, lng: longitude, address });
-        },
-        (err) => {
-          setIsGpsLocating(false);
-          // If watchPosition already resolved live coordinates recently, keep using them
-          if (coords && lastGeocodedRef.current?.address) {
-            resolve({ lat: coords.lat, lng: coords.lng, address: lastGeocodedRef.current.address });
-            return;
-          }
-          const msg = err?.code === 1
-            ? 'Location permission denied. Please enable location access in browser settings.'
-            : 'Unable to detect live GPS location. Please check location settings.';
-          setLocationError(msg);
-          reject(new Error(msg));
-        },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-      );
-    });
+      const msg = locationMessage(err);
+      setLocationError(msg);
+      throw new Error(msg);
+    } finally {
+      setIsGpsLocating(false);
+    }
   }, [coords, resolveAddressFromCoords]);
+
+  // "Try again": asking from a click also brings up the browser's own Allow / Block question when it has not
+  // been answered yet
+  const retryLocation = () => {
+    setLocationError(null);
+    getLiveLocationNow().catch(() => { /* The message is shown in the card */ });
+  };
 
   // Selected date ranges for weekly / monthly reports
   const [currentWeekOffset, setCurrentWeekOffset] = useState(0); // 0 = this week, -1 = last week, etc.
@@ -778,41 +836,64 @@ export default function Attendance({ user, isActive = true, navRequest }) {
     if (activeSubTab !== 'punch' || (todayRecord && todayRecord.checkOut)) {
       return;
     }
-    if (!navigator.geolocation) {
+    if (!navigator.geolocation || window.isSecureContext === false) {
       setIsGpsLocating(false);
-      setLocationError('GPS is not supported by your browser.');
+      setLocationError(locationMessage(null));
       return;
     }
 
     setIsGpsLocating(true);
     let isMounted = true;
-    const watchId = navigator.geolocation.watchPosition(
-      async (pos) => {
-        if (!isMounted) return;
-        const { latitude, longitude, accuracy } = pos.coords;
-        const acc = Math.round(accuracy || 0);
-        setCoords({ lat: latitude, lng: longitude, accuracy: acc });
-        setLocationError(null);
-        const addr = await resolveAddressFromCoords(latitude, longitude);
-        if (isMounted) {
-          setLocationAddress(addr);
-          setIsGpsLocating(false);
-        }
-      },
-      (err) => {
-        if (!isMounted) return;
+    let hasPosition = false;
+    let fallingBack = false;
+    const showPosition = async (pos) => {
+      if (!isMounted) return;
+      hasPosition = true;
+      const { latitude, longitude, accuracy } = pos.coords;
+      setCoords({ lat: latitude, lng: longitude, accuracy: Math.round(accuracy || 0), at: Date.now() });
+      setLocationError(null);
+      const addr = await resolveAddressFromCoords(latitude, longitude);
+      if (isMounted) {
+        setLocationAddress(addr);
         setIsGpsLocating(false);
-        const msg = err?.code === 1
-          ? 'Location permission denied. Please enable location access in browser settings.'
-          : 'Unable to detect live GPS location. Please allow location access.';
-        setLocationError(msg);
+      }
+    };
+    // When the person allows location in the browser's settings, carry on without a reload
+    let permission = null;
+    const onPermissionChange = () => {
+      if (permission?.state === 'granted' && !hasPosition) locateDevice().then(showPosition).catch(() => {});
+    };
+    navigator.permissions?.query?.({ name: 'geolocation' }).then(status => {
+      if (!isMounted) return;
+      permission = status;
+      status.addEventListener?.('change', onPermissionChange);
+    }).catch(() => {});
+
+    const watchId = navigator.geolocation.watchPosition(
+      showPosition,
+      (err) => {
+        if (!isMounted || hasPosition) return; // Keep the last position rather than show an error
+        if (err?.code !== 1 && !fallingBack) {
+          // No position yet: ask once more, with longer to answer
+          fallingBack = true;
+          locateDevice().then(showPosition).catch((fallbackErr) => {
+            if (!isMounted || hasPosition) return;
+            setIsGpsLocating(false);
+            setLocationError(locationMessage(fallbackErr));
+          });
+          return;
+        }
+        if (fallingBack && err?.code !== 1) return; // The fallback reports its own outcome
+        setIsGpsLocating(false);
+        setLocationError(locationMessage(err));
       },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      LOCATION_OPTIONS
     );
 
     return () => {
       isMounted = false;
       navigator.geolocation.clearWatch(watchId);
+      permission?.removeEventListener?.('change', onPermissionChange);
     };
   }, [activeSubTab, todayRecord, resolveAddressFromCoords]);
 
@@ -1566,6 +1647,13 @@ export default function Attendance({ user, isActive = true, navRequest }) {
       {/* Address Text Banner (Read-only Live GPS) */}
       <div className="digi-address-banner" style={locationError ? { borderColor: '#fca5a5', background: '#fef2f2', color: '#b91c1c' } : undefined}>
         {locationError || locationAddress}
+        {locationError && (
+          <div style={{ marginTop: '0.5rem' }}>
+            <button type="button" className="digi-location-retry" onClick={retryLocation} disabled={isGpsLocating}>
+              {isGpsLocating ? 'Locating...' : 'Try again'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Non-interactive Live Map Viewport */}

@@ -1,5 +1,6 @@
 require('dotenv').config();
 const AWS = require('aws-sdk');
+const { getAppUrl, PRODUCTION_URL } = require('./appUrl');
 
 function getSesClient() {
   return new AWS.SES({
@@ -124,7 +125,7 @@ async function sendNotificationEmail(to, subject, context, type = 'notification'
 
           <!-- Action Button -->
           <div style="margin-left: 48px; margin-top: 16px;">
-            <a href="${context.buttonLink || process.env.FRONTEND_URL || 'https://crm.spagylo.com'}" style="display: inline-block; background-color: #ffffff; color: #000000; text-decoration: none; font-size: 14px; font-weight: 600; padding: 10px 24px; border-radius: 4px; border: 1px solid #d1d5db;">
+            <a href="${context.buttonLink || getAppUrl()}" style="display: inline-block; background-color: #ffffff; color: #000000; text-decoration: none; font-size: 14px; font-weight: 600; padding: 10px 24px; border-radius: 4px; border: 1px solid #d1d5db;">
               ${context.buttonText || 'View Item'}
             </a>
           </div>
@@ -271,7 +272,8 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&
 
 // The application's colours (see ui/src/components/LoginWithRoles.css)
 const BRAND = { primary: '#2563eb', heading: '#0f172a', body: '#475569', muted: '#64748b', border: '#e2e8f0', page: '#f8fafc' };
-const DEFAULT_APP_URL = 'https://crm.spagylo.com';
+// Logos come from a public address: a local or protected dev address would not load in someone's inbox
+const LOGO_BASE_URL = String(process.env.FRONTEND_URL || '').trim() || PRODUCTION_URL;
 
 /**
  * An email in the application's style: logo, heading, text, a box of details and a button.
@@ -279,9 +281,9 @@ const DEFAULT_APP_URL = 'https://crm.spagylo.com';
  */
 function renderBrandedEmail({ heading, intro, rows = [], buttonText, buttonUrl, note }) {
   const c = BRAND;
-  const url = buttonUrl || DEFAULT_APP_URL;
+  const url = buttonUrl || getAppUrl();
   // Served by the web app, so it is the same logo as on the sign-in page
-  const logoUrl = new URL('/spagylo-logo.png', url).href;
+  const logoUrl = new URL('/spagylo-logo.png', LOGO_BASE_URL).href;
   const row = ([label, value], i) => {
     const line = i < rows.length - 1 ? `border-bottom:1px solid ${c.border};` : '';
     return `
@@ -314,7 +316,7 @@ function renderBrandedEmail({ heading, intro, rows = [], buttonText, buttonUrl, 
 
 const toPlainText = ({ heading, intro, rows = [], buttonText, buttonUrl, note }) =>
   [heading, '', intro, '', ...rows.map(([label, value]) => `${label}: ${value}`), '',
-    buttonText ? `${buttonText}: ${buttonUrl || DEFAULT_APP_URL}` : '', note || ''].join('\n').trim();
+    buttonText ? `${buttonText}: ${buttonUrl || getAppUrl()}` : '', note || ''].join('\n').trim();
 
 // Sends an email built with renderBrandedEmail. Returns true when sent.
 async function sendBrandedEmail(to, subject, parts) {

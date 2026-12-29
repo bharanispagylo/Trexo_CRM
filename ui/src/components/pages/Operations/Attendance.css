@@ -3048,3 +3048,16 @@
     border-radius: 999px;
   }
 }
+
+/* "Try again" under a location error */
+.digi-location-retry {
+  padding: 5px 14px;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  background: #fff;
+  color: #b91c1c;
+  font-weight: 600;
+  cursor: pointer;
+}
+.digi-location-retry:hover:not(:disabled) { background: #fee2e2; }
+.digi-location-retry:disabled { opacity: .6; cursor: default; }

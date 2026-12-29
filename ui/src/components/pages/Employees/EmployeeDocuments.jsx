@@ -1,19 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
-import { isOptionalDocument } from '../../../utils/employeeDocuments';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
 import './EmployeeDocuments.css';
 
-const PREDEFINED_DOCUMENTS = [
-  'Aadhaar Card',
-  'PAN Card',
-  'Educational Certificates',
-  'Experience / Relieving Letter',
-  'Passport Size Photo',
-  'Bank Account / Passbook',
-  'Resume / CV'
-];
 
 function formatFileSize(bytes) {
   if (!bytes || bytes <= 0) return '-';
@@ -34,6 +24,31 @@ function getStatusClass(status) {
 }
 
 // The Documents tab of an employee record, for Admins: assign, preview, verify and reject documents
+// Whether this employee must submit the document. Admins can change it for one person; the usual comes from the
+// standard list (Setup → Documents), or for documents the employee added themselves, not mandatory.
+function RequirementSelect({ doc, busy, onChange }) {
+  const changed = typeof doc.requiredByDefault === 'boolean' && doc.isRequired !== doc.requiredByDefault;
+  return (
+    <span className="doc-requirement" onClick={e => e.stopPropagation()}>
+      <select
+        className="doc-requirement-select"
+        aria-label={`Is ${doc.documentName} mandatory?`}
+        value={doc.isRequired ? 'yes' : 'no'}
+        disabled={busy}
+        onChange={e => onChange(doc, e.target.value === 'yes')}
+      >
+        <option value="yes">Mandatory</option>
+        <option value="no">Not mandatory</option>
+      </select>
+      {changed && (
+        <small title={`Usually ${doc.requiredByDefault ? 'mandatory' : 'not mandatory'}. Changed for this employee only.`}>
+          Changed · <button type="button" className="emp-link" disabled={busy} onClick={() => onChange(doc, null)}>Reset</button>
+        </small>
+      )}
+    </span>
+  );
+}
+
 export default function EmployeeDocuments({ employeeId, isActive = true }) {
   const { alert, confirm } = useAlert();
   const [loadError, setLoadError] = useState('');
@@ -45,6 +60,18 @@ export default function EmployeeDocuments({ employeeId, isActive = true }) {
 
   // Add Required Documents Modal (for existing employee)
   const [showAddReqModal, setShowAddReqModal] = useState(false);
+  // The standard document list, which Admins change in Setup
+  const [documentTypes, setDocumentTypes] = useState([]);
+  useEffect(() => {
+    api.get('/employee-documents/types', { fresh: true })
+      .then(result => setDocumentTypes(result.documentTypes || []))
+      .catch(err => console.error('Could not load the document list:', err));
+  }, [showAddReqModal]); // Again whenever the dialog opens, in case the list changed
+  const standardNames = documentTypes.map(t => t.name);
+  const isOptionalFor = (name, role) => {
+    const type = documentTypes.find(t => t.name.trim().toLowerCase() === name.trim().toLowerCase());
+    return Boolean(type?.optionalRoles.includes(String(role || '').trim().toLowerCase()));
+  };
   const [reqPredefinedSelected, setReqPredefinedSelected] = useState([]);
   const [reqRemovedIds, setReqRemovedIds] = useState([]);
   const [reqCustomInput, setReqCustomInput] = useState('');
@@ -70,6 +97,21 @@ export default function EmployeeDocuments({ employeeId, isActive = true }) {
   }, [employeeId]);
 
   useEffect(() => { fetchEmployeeDetail(); }, [fetchEmployeeDetail]);
+
+  const [changingRequirement, setChangingRequirement] = useState(false);
+  // required: true, false, or null for the usual
+  const changeRequirement = async (doc, required) => {
+    setChangingRequirement(true);
+    try {
+      await api.post(`/employee-documents/${encodeURIComponent(doc.id)}/requirement`, { required });
+      await fetchEmployeeDetail();
+    } catch (err) {
+      alert(err.message, 'error', 'Not Changed');
+    } finally {
+      setChangingRequirement(false);
+    }
+  };
+
   useAutoRefresh(fetchEmployeeDetail, isActive, ['/employee-documents', '/users']);
 
   const selectedAdminDoc = (empDetail?.documents || []).find(d => d.id === selectedDocId) || null;
@@ -164,7 +206,7 @@ export default function EmployeeDocuments({ employeeId, isActive = true }) {
       setReqCustomInput('');
       return;
     }
-    const existingPredef = PREDEFINED_DOCUMENTS.find(d => d.toLowerCase() === lower);
+    const existingPredef = standardNames.find(d => d.toLowerCase() === lower);
     if (existingPredef) {
       if (!reqPredefinedSelected.includes(existingPredef)) {
         setReqPredefinedSelected(prev => [...prev, existingPredef]);
@@ -249,8 +291,8 @@ export default function EmployeeDocuments({ employeeId, isActive = true }) {
   const docsByName = new Map(docs.map(d => [(d.documentName || '').trim().toLowerCase(), d]));
   // Standard documents, then any others the admin assigned to this employee
   const assignableNames = [
-    ...PREDEFINED_DOCUMENTS,
-    ...docs.filter(d => d.isRequired && !PREDEFINED_DOCUMENTS.some(n => n.toLowerCase() === d.documentName.trim().toLowerCase())).map(d => d.documentName)
+    ...standardNames,
+    ...docs.filter(d => (d.requiredByDefault ?? d.isRequired) && !standardNames.some(n => n.toLowerCase() === d.documentName.trim().toLowerCase())).map(d => d.documentName)
   ];
 
   const renderAdminDocRow = (doc) => {
@@ -263,9 +305,7 @@ export default function EmployeeDocuments({ employeeId, isActive = true }) {
           {doc.isCustom && <span style={{ fontSize: '11px', color: '#64748b' }}>Custom</span>}
         </td>
         <td>
-          <span className={`doc-kind-pill ${doc.isRequired ? 'required' : 'additional'}`}>
-            {doc.isRequired ? 'Required' : doc.isOptional ? 'Optional' : 'Additional'}
-          </span>
+          <RequirementSelect doc={doc} busy={changingRequirement} onChange={changeRequirement} />
         </td>
         <td>
           {isUploaded ? (
@@ -301,9 +341,7 @@ export default function EmployeeDocuments({ employeeId, isActive = true }) {
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <h2 className="emp-docs-emp-name">{activeDoc.documentName}</h2>
-                <span className={`doc-kind-pill ${activeDoc.isRequired ? 'required' : 'additional'}`}>
-                  {activeDoc.isRequired ? 'Required' : activeDoc.isOptional ? 'Optional' : 'Additional'}
-                </span>
+                <RequirementSelect doc={activeDoc} busy={changingRequirement} onChange={changeRequirement} />
                 {activeDoc.isCustom && (
                   <span className="doc-kind-pill additional">Custom</span>
                 )}
@@ -508,7 +546,7 @@ export default function EmployeeDocuments({ employeeId, isActive = true }) {
                 <thead>
                   <tr>
                     <th>Document Name</th>
-                    <th>Type</th>
+                    <th>Mandatory</th>
                     <th>Submitted File</th>
                     <th>Status</th>
                     <th>Uploaded On</th>
@@ -566,7 +604,7 @@ export default function EmployeeDocuments({ employeeId, isActive = true }) {
                               else setReqPredefinedSelected(prev => toggle(prev, name));
                             }}
                           />
-                          <span>{name}{isOptionalDocument(name, empDetail.employee?.role) ? ' (Optional)' : ''}{isLocked ? ' (Uploaded)' : ''}</span>
+                          <span>{name}{isOptionalFor(name, empDetail.employee?.role) ? ' (Optional)' : ''}{isLocked ? ' (Uploaded)' : ''}</span>
                         </label>
                       );
                     })}

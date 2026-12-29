@@ -3,7 +3,7 @@ const path = require('path');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const { PROSPECTIVE_ROLE, isProspective } = require('./auth');
-const { validateUploadedFile, toVisibleDocuments, computeEmployeeDocumentStatus } = require('./employeeDocuments');
+const { validateUploadedFile, toVisibleDocuments, computeEmployeeDocumentStatus, ensureEmployeeDocumentSchema } = require('./employeeDocuments');
 const { ONBOARDING_STEPS, ensureOnboardingStepSchema, sortChecklist } = require('./onboardingSteps');
 const STEP_TITLES = Object.fromEntries(ONBOARDING_STEPS.map(step => [step.key, step.title]));
 const { ensurePolicySchema } = require('./policies');
@@ -264,7 +264,7 @@ async function deleteEmployeeRecords(prisma, userId) {
  * @param deps.issueTemporaryPassword (user, personalEmail, { prospective }) => emails a new temporary password; true when sent
  * @param deps.documentStatus     (user) => overall status of their documents, e.g. 'Completed' when all are verified
  * @param deps.sendEmail          (to, subject, { heading, intro, rows, buttonText, buttonUrl, note }) => true when sent
- * @param deps.appUrl             the web app's address, for links in emails
+ * @param deps.appUrl             () => the web app's address in this environment, for links in emails (or the address)
  * @param deps.assignDocuments    (userId, adminId) => adds the standard document checklist
  * @param deps.visibleDocuments   (docs, role) => documents that apply to the role
  * @param deps.ensureLeaveSchema  () => makes sure the leave tables exist
@@ -275,6 +275,7 @@ async function deleteEmployeeRecords(prisma, userId) {
  */
 function registerEmployeeRoutes(app, prisma, deps) {
   const { JWT_SECRET, createUser, issueTemporaryPassword, documentStatus, sendEmail, appUrl, assignDocuments, visibleDocuments, ensureLeaveSchema, recordLeaveEntry, resyncLeave, getLeaveRecord, assignLeaveRule } = deps;
+  const linkToApp = () => (typeof appUrl === 'function' ? appUrl() : appUrl); // A fixed address works too
 
   const requireUser = async (req) => {
     const header = req.headers.authorization || '';
@@ -486,6 +487,7 @@ function registerEmployeeRoutes(app, prisma, deps) {
 
   // How far along their documents are: the overall status, and how many required ones are verified
   const documentProgress = async (user) => {
+    await ensureEmployeeDocumentSchema(prisma); // Also reloads the standard document list
     const docs = toVisibleDocuments(await prisma.employeeDocument.findMany({ where: { employeeId: user.id } }), user.role);
     const required = docs.filter(d => d.isRequired);
     return { status: computeEmployeeDocumentStatus(docs), required: required.length, verified: required.filter(d => d.status === 'Verified').length };
@@ -883,10 +885,16 @@ function registerEmployeeRoutes(app, prisma, deps) {
     };
   };
 
-  // For the candidate and Admins
+  // Only prospects see their own offer letter; once they join, only Admins do
+  const mayOpenOffer = (access, profile) => access === 'full' || (access === 'self' && profile.lifecycle === LIFECYCLES.PROSPECTIVE);
+
+  // For the candidate and Admins. After joining, the employee still gets their lifecycle (the candidate page
+  // uses it to see that they joined), but not the letter.
   route('get', '/employees/:id/offer-letter', ANYONE, async ({ actor, params }) => {
     const employee = await findEmployee(params.id);
-    if (accessTo(actor, employee) === 'team') throw new RequestError(403, 'You do not have access to this information.');
+    const access = accessTo(actor, employee);
+    if (access === 'team') throw new RequestError(403, 'You do not have access to this information.');
+    if (!mayOpenOffer(access, employee.profile)) return { lifecycle: employee.profile.lifecycle, offer: null, signed: null };
     return offerState(employee.user, employee.profile);
   });
 
@@ -906,7 +914,7 @@ function registerEmployeeRoutes(app, prisma, deps) {
     await sendEmail(user.email, 'Your offer letter is ready - Spagylo', {
       heading: `Your offer letter is ready, ${user.firstName || displayName(user)}`,
       intro: 'Sign in to download your offer letter. Sign it, then upload the signed copy on the same page.',
-      buttonText: 'Sign in', buttonUrl: appUrl
+      buttonText: 'Sign in', buttonUrl: linkToApp()
     }).catch(error => console.error('Could not send the offer letter email:', error));
     return offerState(user, profile);
   });
@@ -927,14 +935,16 @@ function registerEmployeeRoutes(app, prisma, deps) {
     return offerState(user, profile);
   });
 
-  // A browser tab cannot send the login, so it opens a link that works for 5 minutes
+  // A browser tab cannot send the login, so it opens a link that works for 5 minutes.
+  // ?download=1: the link saves the file instead of showing it.
   route('get', '/employees/:id/offer-letter/:which/link', ANYONE, async (req) => {
     const employee = await findEmployee(req.params.id);
-    if (accessTo(req.actor, employee) === 'team') throw new RequestError(403, 'You do not have access to this information.');
+    if (!mayOpenOffer(accessTo(req.actor, employee), employee.profile)) throw new RequestError(403, 'Ask an Admin for a copy of your offer letter.');
     const which = req.params.which === 'signed' ? 'signed' : 'offer';
     const letter = await prisma.offerLetter.findUnique({ where: { userId: employee.user.id }, select: { offerName: true, signedName: true } });
     if (!letter?.[`${which}Name`]) throw new RequestError(404, 'This file has not been uploaded.');
-    const token = jwt.sign({ purpose: OFFER_LINK_PURPOSE, userId: employee.user.id, which }, JWT_SECRET, { expiresIn: 300 });
+    const download = ['1', 'true'].includes(text(req.query.download));
+    const token = jwt.sign({ purpose: OFFER_LINK_PURPOSE, userId: employee.user.id, which, download }, JWT_SECRET, { expiresIn: 300 });
     const protocol = text(req.headers['x-forwarded-proto']).split(',')[0] || req.protocol;
     return { url: `${protocol}://${req.get('host')}/api/hr/offer-letter-file?token=${encodeURIComponent(token)}` };
   });
@@ -953,7 +963,7 @@ function registerEmployeeRoutes(app, prisma, deps) {
       const name = encodeURIComponent(letter[`${prefix}Name`]).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`);
       res.set({
         'Content-Type': letter[`${prefix}Mime`],
-        'Content-Disposition': `inline; filename*=UTF-8''${name}`,
+        'Content-Disposition': `${link.download ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`,
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff'
       });
@@ -1005,7 +1015,7 @@ function registerEmployeeRoutes(app, prisma, deps) {
       heading: `Welcome aboard, ${user.firstName || displayName(user)}`,
       intro: 'Your account is now an employee account. From now on, sign in with your work email and the password you chose.',
       rows: [['Work email', email]],
-      buttonText: 'Sign in', buttonUrl: appUrl,
+      buttonText: 'Sign in', buttonUrl: linkToApp(),
       note: 'Your personal email no longer works for signing in. If you have forgotten your password, use "Forgot password?" on the sign-in page.'
     }).catch(() => false);
     return { ...await buildDetail(actor, user.id), emailSent };

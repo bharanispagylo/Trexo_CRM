@@ -33,10 +33,10 @@ const express = require('express');
 const cors = require('cors');
 const { PrismaClient } = require('@prisma/client');
 const { sendNotificationEmail, sendOtpEmail, sendLoginEmail, sendBrandedEmail } = require('./emailSender');
+const { getAppUrl } = require('./appUrl');
 const { hashPassword, verifyPassword } = require('./cryptoUtils');
 const jwt = require('jsonwebtoken');
 const {
-  DEFAULT_REQUIRED_DOCUMENTS,
   ensureEmployeeDocumentSchema,
   addRequiredDocumentsForEmployee,
   toVisibleDocuments,
@@ -607,7 +607,7 @@ const notifyEmailsByNames = async (userIds, subject, message, type) => {
     });
 
     console.log(`[notifyEmailsByNames] Looking up recipient users for: [${names.join(', ')}]`);
-    const frontendUrl = process.env.FRONTEND_URL || 'https://crm.spagylo.com';
+    const frontendUrl = getAppUrl(); // This environment's address (see appUrl.js)
 
     if (users.length === 0) {
       console.warn(`[notifyEmailsByNames] No matching users found in DB for identifiers: [${names.join(', ')}]`);
@@ -853,7 +853,7 @@ registerUserRoutes(app, prisma, {
   hashPassword,
   // `documents` is undefined when the caller did not choose any, which means the standard list
   assignDocuments: (userId, documents, adminId) =>
-    addRequiredDocumentsForEmployee(prisma, userId, documents === undefined ? DEFAULT_REQUIRED_DOCUMENTS : documents, adminId),
+    addRequiredDocumentsForEmployee(prisma, userId, documents === undefined ? null : documents, adminId),
   assignLeaveRule: assignLeaveRuleToNewEmployee,
   deleteEmployeeRecords: (userId) => deleteEmployeeRecords(prisma, userId),
   syncWishlistFromTask
@@ -961,7 +961,7 @@ async function issueTemporaryPassword(user, personalEmail, { prospective = false
     name: user.firstName || user.fullName,
     workEmail: user.email,
     password,
-    loginUrl: process.env.FRONTEND_URL,
+    loginUrl: getAppUrl(),
     prospective
   });
   if (!sent) return false;
@@ -2027,12 +2027,15 @@ registerEmployeeRoutes(app, prisma, {
   JWT_SECRET,
   createUser: async ({ password, ...data }) => createUserRecord(prisma, { ...data, password: await hashPassword(password) }),
   issueTemporaryPassword,
-  documentStatus: async (user) => computeEmployeeDocumentStatus(
-    toVisibleDocuments(await prisma.employeeDocument.findMany({ where: { employeeId: user.id } }), user.role)
-  ),
+  documentStatus: async (user) => {
+    await ensureEmployeeDocumentSchema(prisma); // Also reloads the standard document list
+    return computeEmployeeDocumentStatus(
+      toVisibleDocuments(await prisma.employeeDocument.findMany({ where: { employeeId: user.id } }), user.role)
+    );
+  },
   sendEmail: sendBrandedEmail,
-  appUrl: process.env.FRONTEND_URL,
-  assignDocuments: (userId, adminId) => addRequiredDocumentsForEmployee(prisma, userId, DEFAULT_REQUIRED_DOCUMENTS, adminId),
+  appUrl: getAppUrl,
+  assignDocuments: (userId, adminId) => addRequiredDocumentsForEmployee(prisma, userId, null, adminId), // The standard list
   visibleDocuments: toVisibleDocuments,
   ensureLeaveSchema,
   recordLeaveEntry: (entry) => recordManualEntry(prisma, entry),
@@ -3528,7 +3531,7 @@ app.put('/api/tasks/:id', async (req, res) => {
           }
 
           if (creatorEmail) {
-            const frontendUrl = process.env.FRONTEND_URL || 'https://crm.spagylo.com';
+            const frontendUrl = getAppUrl(); // This environment's address (see appUrl.js)
             const route = task.id ? `/tasks/${task.id}` : '/tasks';
             
             // Resolve updater's name

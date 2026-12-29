@@ -68,6 +68,7 @@ export default function NewEmployee({ lists, people, isAdmin, onCancel, onCreate
       <section className="emp-card emp-section">
         <h3>Job</h3>
         <FieldInputs fields={jobFields} values={values} onChange={change} idPrefix="new" />
+        {leaveRules.length > 0 && <p className="emp-hint">Leave starts accruing on the 1st of the month after the join date. Add leave for the joining month in Leave Assignment.</p>}
       </section>
       <div className="emp-form-actions">
         <button type="button" className="emp-btn" onClick={onCancel} disabled={saving}>Cancel</button>

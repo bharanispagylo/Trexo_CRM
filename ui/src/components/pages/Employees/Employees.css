@@ -439,3 +439,16 @@ select.emp-input::-ms-expand { display: none; }
 }
 .emp-profile-nav .emp-nav-arrow:disabled { opacity: 0.4; cursor: default; }
 .emp-profile-nav .emp-nav-count { color: #64748b; white-space: nowrap; padding: 0 4px; }
+
+/* Setup → Documents */
+.emp-doc-setup { grid-column: 1 / -1; }
+.emp-doc-setup .emp-list li > span:first-child { display: flex; flex-direction: column; gap: 2px; }
+.emp-doc-optional { color: #64748b; font-size: 12px !important; }
+.emp-doc-edit, .emp-doc-add { display: flex; flex-direction: column; gap: .6rem; }
+.emp-doc-edit .emp-input { max-width: 520px; }
+.emp-doc-edit .emp-form-actions { margin-top: 0; }
+.emp-doc-roles { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin: 0; padding: 0; border: 0; }
+.emp-doc-roles legend { float: left; margin-right: .25rem; color: #64748b; }
+.emp-doc-role { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; }
+.emp-doc-role input { width: 15px; height: 15px; accent-color: #2563eb; }
+.emp-offer-file .emp-offer-download { margin-left: auto; padding: 4px 12px; }

@@ -29,6 +29,22 @@ async function openOfferFile(employeeId, which, alert) {
   }
 }
 
+// Saves an offer letter to the computer. The server marks the file as a download, because the browser ignores
+// the download attribute for a link to another address (the API).
+async function downloadOfferFile(employeeId, which, alert) {
+  try {
+    const { url } = await api.get(`/hr/employees/${employeeId}/offer-letter/${which}/link?download=1`, { fresh: true });
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (error) {
+    alert(error.message, 'error', 'Not Downloaded');
+  }
+}
+
 // Uploads the chosen file, after checking its type and size. Returns the server's reply, or null.
 async function uploadOfferFile(event, route, alert) {
   const file = event.target.files[0];
@@ -64,13 +80,32 @@ function useOfferState(employeeId, isActive) {
   return { state, setState, error, load };
 }
 
-function FileLine({ file, label, onOpen }) {
+// One file: its name opens it in a new tab, Download saves it
+function FileLine({ file, label, employeeId, which }) {
+  const { alert } = useAlert();
   return (
     <div className="emp-offer-file">
       <span className="emp-hint">{label}</span>
-      <button type="button" className="emp-link emp-policy-file" onClick={onOpen}>{file.fileName}</button>
+      <button type="button" className="emp-link emp-policy-file" title="Open in a new tab" onClick={() => openOfferFile(employeeId, which, alert)}>{file.fileName}</button>
       <span className="emp-hint">{formatDate(file.uploadedAt)}{file.uploadedBy && ` by ${file.uploadedBy}`}</span>
+      <button type="button" className="emp-btn emp-offer-download" aria-label={`Download ${file.fileName}`} onClick={() => downloadOfferFile(employeeId, which, alert)}>Download</button>
     </div>
+  );
+}
+
+// ── After joining: the offer letter and signed copy, on the employee's Documents tab, for Admins only ──
+// Shows nothing for someone added directly as an employee, who signed their letter outside the CRM.
+export function OfferLetterCard({ employeeId, isActive = true }) {
+  const { state } = useOfferState(employeeId, isActive);
+  if (!state?.offer) return null;
+  return (
+    <section className="emp-card emp-section">
+      <h3>Offer letter</h3>
+      <FileLine label="Offer letter" file={state.offer} employeeId={employeeId} which="offer" />
+      {state.signed
+        ? <FileLine label="Signed copy" file={state.signed} employeeId={employeeId} which="signed" />
+        : <p className="emp-hint">No signed copy was uploaded.</p>}
+    </section>
   );
 }
 
@@ -180,6 +215,7 @@ function ConvertForm({ employee, lists, people, onConverted }) {
       <section className="emp-card emp-section">
         <h3>Job</h3>
         <FieldInputs fields={jobFields} values={values} onChange={change} idPrefix="convert" />
+        {leaveRules.length > 0 && <p className="emp-hint">Leave starts accruing on the 1st of the month after the join date. Add leave for the joining month in Leave Assignment.</p>}
       </section>
       <div className="emp-form-actions">
         <button type="submit" className="emp-btn emp-btn-primary" disabled={saving}>{saving ? 'Converting...' : 'Convert to Employee'}</button>
@@ -233,9 +269,9 @@ export function OfferPanel({ employee, lists, people, isActive, onConverted }) {
 
       <section className="emp-card emp-section">
         <h3>Offer letter</h3>
-        {state.offer && <FileLine label="Offer letter" file={state.offer} onOpen={() => openOfferFile(employee.id, 'offer', alert)} />}
+        {state.offer && <FileLine label="Offer letter" file={state.offer} employeeId={employee.id} which="offer" />}
         {state.signed
-          ? <FileLine label="Signed copy" file={state.signed} onOpen={() => openOfferFile(employee.id, 'signed', alert)} />
+          ? <FileLine label="Signed copy" file={state.signed} employeeId={employee.id} which="signed" />
           : state.offer && <p className="emp-hint">Waiting for {employee.name} to upload the signed copy.</p>}
         <label className="emp-hint" htmlFor="offer-file">
           {documentsDone
@@ -330,8 +366,8 @@ export function CandidatePortal({ user, onLogout }) {
           {!state.offer && <p className="emp-hint">Your offer letter will appear here once all of your documents are verified.</p>}
           {state.offer && (
             <>
-              <FileLine label="Your offer letter" file={{ ...state.offer, uploadedBy: '' }} onOpen={() => openOfferFile(user.id, 'offer', alert)} />
-              {state.signed && <FileLine label="Signed copy you uploaded" file={state.signed} onOpen={() => openOfferFile(user.id, 'signed', alert)} />}
+              <FileLine label="Your offer letter" file={{ ...state.offer, uploadedBy: '' }} employeeId={user.id} which="offer" />
+              {state.signed && <FileLine label="Signed copy you uploaded" file={state.signed} employeeId={user.id} which="signed" />}
               <label className="emp-hint" htmlFor="signed-file">
                 {state.signed ? 'Uploaded the wrong file? Upload it again:' : `Upload the signed offer letter: a PDF, JPG or PNG file of up to ${MAX_OFFER_MB} MB.`}
               </label>

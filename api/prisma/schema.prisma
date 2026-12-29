@@ -471,6 +471,17 @@ model LeaveAssignmentHistory {
   @@map("leave_assignment_history")
 }
 
+// The standard documents every employee is asked for. Admins change them in Employees → Setup.
+model EmployeeDocumentType {
+  id            String   @id
+  name          String // Unique, case ignored
+  optionalRoles Json     @default("[]") @map("optional_roles") // Roles (lower case) that may skip it
+  position      Int      @default(0)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("employee_document_types")
+}
+
 model EmployeeDocument {
   id              String   @id @default(uuid())
   employeeId      String   @map("employee_id")
@@ -478,6 +489,7 @@ model EmployeeDocument {
   documentName    String   @map("document_name")
   isRequired      Boolean  @default(true) @map("is_required")
   isCustom        Boolean  @default(false) @map("is_custom")
+  requiredOverride Boolean? @map("required_override") // An Admin made it mandatory (true) or not (false) for this employee; null: the usual
   status          String   @default("Not Uploaded") // Not Uploaded | Pending Verification | Verified | Rejected
   currentVersion  Int      @default(0) @map("current_version")
   fileName        String?  @map("file_name")

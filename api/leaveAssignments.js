@@ -28,6 +28,12 @@ const todayKey = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
 }).format(new Date());
 
+// The first day of the month after a date (YYYY-MM-DD)
+const nextMonthStart = (dateKey) => {
+  const [year, month] = dateKey.slice(0, 7).split('-').map(Number);
+  return month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+};
+
 const displayName = (user) =>
   user.fullName || `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email || 'Employee';
 
@@ -345,8 +351,9 @@ async function getDefaultRule(prisma) {
 
 /**
  * Gives a new employee an accrual rule. Does nothing if an Admin has already set one up for them.
+ * Leave accrues from the first day of the month after they join; an Admin adds the joining month's leave by hand.
  * @param ruleId     the rule an Admin chose, or empty for the default rule
- * @param startDate  when leave starts accruing, YYYY-MM-DD (today if empty)
+ * @param startDate  their join date, YYYY-MM-DD (today if empty)
  * @param actor      who added or approved the employee
  * @returns whether a rule was assigned
  */
@@ -355,7 +362,8 @@ async function assignInitialRule(prisma, { user, ruleId, startDate, actor }) {
     ? await prisma.leaveAccrualRule.findUnique({ where: { id: ruleId } })
     : await getDefaultRule(prisma);
   if (!rule) return false;
-  const accrualStartDate = startDate || todayKey();
+  const joinDate = isValidDateKey(startDate || '') ? startDate : todayKey();
+  const accrualStartDate = nextMonthStart(joinDate);
   const { count } = await prisma.leaveRuleAssignment.createMany({
     data: [{ userId: user.id, ruleId: rule.id, accrualStartDate }],
     skipDuplicates: true
@@ -369,7 +377,7 @@ async function assignInitialRule(prisma, { user, ruleId, startDate, actor }) {
     ruleId: rule.id,
     ruleName: rule.name,
     effectiveDate: accrualStartDate,
-    remarks: `${ruleId ? 'Assigned' : 'Assigned by default:'} rule "${rule.name}" for a new employee, from ${accrualStartDate}`
+    remarks: `${ruleId ? 'Assigned' : 'Assigned by default:'} rule "${rule.name}" for a new employee who joined on ${joinDate}, accruing from ${accrualStartDate}. Leave for the joining month is added by hand.`
   });
   return true;
 }
@@ -768,6 +776,7 @@ function registerLeaveAssignmentRoutes(app, prisma, { requireUser, requireAdmin,
 }
 
 module.exports = {
+  nextMonthStart,
   getCarryoverLimits,
   withCompOff,
   getLeaveRecord,

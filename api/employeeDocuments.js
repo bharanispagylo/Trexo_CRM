@@ -5,6 +5,8 @@ const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const { loadMayEditOwnDetails, SELF_EDIT_OFF_MESSAGE } = require('./selfEdit');
 
+// The standard documents a new installation starts with. After that the list is in employee_document_types,
+// where Admins change it (Employees → Setup → Documents).
 const DEFAULT_REQUIRED_DOCUMENTS = [
   'Aadhaar Card',
   'PAN Card',
@@ -17,11 +19,39 @@ const DEFAULT_REQUIRED_DOCUMENTS = [
 
 const PREDEFINED_DOCUMENTS = [...DEFAULT_REQUIRED_DOCUMENTS];
 
-// Documents people in a role may skip (lower case); they are required for every other role.
-// Keep in step with ui/src/utils/employeeDocuments.js
-const OPTIONAL_DOCUMENTS_BY_ROLE = {
-  intern: new Set(['experience / relieving letter'])
-};
+// Roles (lower case) that may skip a starting document; it is required for every other role
+const DEFAULT_OPTIONAL_ROLES = { 'experience / relieving letter': ['intern'] };
+const DEFAULT_TYPES = DEFAULT_REQUIRED_DOCUMENTS.map((name, position) => ({
+  id: null, name, position, optionalRoles: DEFAULT_OPTIONAL_ROLES[name.toLowerCase()] || []
+}));
+const TYPE_NAME_MAX = 100;
+const ROLE_NAME_MAX = 50;
+
+// ── Standard document list ──
+// Kept in memory because toVisibleDocuments is synchronous and called for every list. Each document request
+// reloads it when it is older than TYPES_TTL_MS, so a change made on another server instance shows up soon.
+const TYPES_TTL_MS = 30 * 1000;
+let documentTypes = DEFAULT_TYPES; // Until the table has been read
+let typesLoadedAt = 0;
+
+const typeKey = name => String(name || '').trim().toLowerCase();
+const toType = row => ({
+  id: row.id,
+  name: row.name,
+  position: row.position || 0,
+  optionalRoles: Array.isArray(row.optionalRoles) ? row.optionalRoles.map(typeKey).filter(Boolean) : []
+});
+
+async function refreshDocumentTypes(prisma, { force = false } = {}) {
+  if (!force && Date.now() - typesLoadedAt < TYPES_TTL_MS) return documentTypes;
+  const rows = await prisma.employeeDocumentType.findMany({ orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] });
+  documentTypes = rows.map(toType);
+  typesLoadedAt = Date.now();
+  return documentTypes;
+}
+
+const getDocumentTypes = () => documentTypes;
+const findType = name => documentTypes.find(t => typeKey(t.name) === typeKey(name));
 
 // No longer asked for. Slots assigned earlier are hidden, unless a file was uploaded.
 const RETIRED_DOCUMENTS = new Set(['passport']);
@@ -108,16 +138,29 @@ function validateUploadedFile(file) {
 
 // Applies the optional / retired rules to stored rows. Rows keep is_required in the database,
 // because that also marks an assigned slot that must survive when its file is deleted.
+// A standard document the Admin later took off the standard list stays only if it has a file, as an additional one.
 function toVisibleDocuments(docs = [], role = '') {
-  const optionalForRole = OPTIONAL_DOCUMENTS_BY_ROLE[String(role || '').trim().toLowerCase()];
+  const roleKey = typeKey(role);
+  const isRetired = name => RETIRED_DOCUMENTS.has(name) && !findType(name);
   return docs
     .filter(d => d.status !== REMOVED_STATUS)
-    .filter(d => d.isCustom || d.status !== 'Not Uploaded' || !RETIRED_DOCUMENTS.has(d.documentName.trim().toLowerCase()))
+    .filter(d => d.isCustom || d.status !== 'Not Uploaded' || (!isRetired(typeKey(d.documentName)) && findType(d.documentName)))
     .map(d => {
-      const name = d.documentName.trim().toLowerCase();
-      const isOptional = !d.isCustom && (Boolean(optionalForRole?.has(name)) || RETIRED_DOCUMENTS.has(name));
-      return isOptional ? { ...d, isRequired: false, isOptional: true } : d;
+      const usual = usualRequirement(d, roleKey, isRetired);
+      // requiredOverride: an Admin made this one mandatory (true) or not mandatory (false) for this employee
+      const required = typeof d.requiredOverride === 'boolean' ? d.requiredOverride : usual.isRequired;
+      return { ...d, ...usual, isRequired: required, isOptional: !required && (usual.isOptional || d.requiredOverride === false), requiredByDefault: usual.isRequired };
     });
+}
+
+// Whether a document is required without any per-employee choice
+function usualRequirement(d, roleKey, isRetired) {
+  if (d.isCustom) return { isRequired: Boolean(d.isRequired), isOptional: false };
+  const name = typeKey(d.documentName);
+  const type = findType(name);
+  if (isRetired(name) || type?.optionalRoles.includes(roleKey)) return { isRequired: false, isOptional: true };
+  if (!type) return { isRequired: false, isOptional: false };
+  return { isRequired: Boolean(d.isRequired), isOptional: false };
 }
 
 // Overall status of one employee's documents, most urgent first
@@ -175,8 +218,12 @@ function getSafeLocalPath(relativeStoragePath) {
 
 let employeeDocSchemaEnsured = false;
 async function ensureEmployeeDocumentSchema(prisma) {
-  if (employeeDocSchemaEnsured) return;
+  if (employeeDocSchemaEnsured) {
+    await refreshDocumentTypes(prisma).catch(err => console.error('[EmployeeDocs] Could not reload the document list:', err.message));
+    return;
+  }
   try {
+    await ensureDocumentTypeSchema(prisma);
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS public.employee_documents (
         id TEXT PRIMARY KEY,
@@ -232,6 +279,7 @@ async function ensureEmployeeDocumentSchema(prisma) {
     `);
     // Only this server may read the files, not Supabase's public API
     await prisma.$executeRawUnsafe('ALTER TABLE public.employee_document_files ENABLE ROW LEVEL SECURITY');
+    await prisma.$executeRawUnsafe('ALTER TABLE public.employee_documents ADD COLUMN IF NOT EXISTS required_override BOOLEAN');
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS idx_employee_documents_employee_id ON public.employee_documents (employee_id)`);
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS idx_employee_doc_versions_document_id ON public.employee_document_versions (document_id)`);
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS idx_employee_doc_versions_employee_id ON public.employee_document_versions (employee_id)`);
@@ -243,26 +291,54 @@ async function ensureEmployeeDocumentSchema(prisma) {
   }
 }
 
+// The standard list's table. Filled with the starting documents only when it is first made, so an Admin who
+// empties it keeps it empty.
+async function ensureDocumentTypeSchema(prisma) {
+  const [{ found } = {}] = await prisma.$queryRawUnsafe(
+    `SELECT to_regclass('public.employee_document_types') IS NOT NULL AS found`
+  );
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS public.employee_document_types (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      optional_roles JSONB NOT NULL DEFAULT '[]',
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+    )`);
+  await prisma.$executeRawUnsafe(
+    'CREATE UNIQUE INDEX IF NOT EXISTS employee_document_types_name_ci ON public.employee_document_types (LOWER(name))'
+  );
+  await prisma.$executeRawUnsafe('ALTER TABLE public.employee_document_types ENABLE ROW LEVEL SECURITY');
+  if (!found) {
+    for (const type of DEFAULT_TYPES) {
+      // ON CONFLICT: another server instance may be doing the same at the same moment
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO public.employee_document_types (id, name, optional_roles, position) VALUES ($1, $2, $3::jsonb, $4) ON CONFLICT DO NOTHING`,
+        crypto.randomUUID(), type.name, JSON.stringify(type.optionalRoles), type.position
+      );
+    }
+  }
+  await refreshDocumentTypes(prisma, { force: true });
+}
+
+// Gives the standard documents to anyone who has no documents at all (accounts made before documents existed).
+// Others are left alone: an Admin may have taken a document off someone's list on purpose.
 async function ensureDefaultRequiredDocumentsForAllEmployees(prisma) {
-  const docsList = DEFAULT_REQUIRED_DOCUMENTS;
+  const docsList = getDocumentTypes().map(t => t.name);
   if (!docsList.length) return 0;
 
-  // Bulk insert any missing default required documents for all existing users in one round-trip
   const users = await prisma.user.findMany({ select: { id: true } });
   if (!users.length) return 0;
 
   const existingDocs = await prisma.employeeDocument.findMany({
-    select: { employeeId: true, documentName: true }
+    select: { employeeId: true }
   });
-  const existingMap = new Map();
-  for (const row of existingDocs) {
-    if (!existingMap.has(row.employeeId)) existingMap.set(row.employeeId, new Set());
-    existingMap.get(row.employeeId).add(String(row.documentName || '').trim().toLowerCase());
-  }
+  const hasDocuments = new Set(existingDocs.map(row => row.employeeId));
 
   const rowsToCreate = [];
   for (const u of users) {
-    const empSet = existingMap.get(u.id) || new Set();
+    if (hasDocuments.has(u.id)) continue;
+    const empSet = new Set();
     for (const docName of docsList) {
       if (!empSet.has(docName.toLowerCase())) {
         rowsToCreate.push({
@@ -289,7 +365,7 @@ function normalizeRequiredDocsPayload(rawList) {
   if (!Array.isArray(rawList)) return [];
   const seen = new Set();
   const normalized = [];
-  const predefinedLower = new Set(PREDEFINED_DOCUMENTS.map(n => n.toLowerCase()));
+  const predefinedLower = new Set(getDocumentTypes().map(t => typeKey(t.name)));
 
   for (const item of rawList) {
     const rawName = typeof item === 'string' ? item : item?.documentName || item?.name;
@@ -308,9 +384,10 @@ function normalizeRequiredDocsPayload(rawList) {
   return normalized;
 }
 
+// rawList: names or { documentName, isCustom }; null or undefined means the standard list
 async function addRequiredDocumentsForEmployee(prisma, employeeId, rawList, createdById = null) {
   await ensureEmployeeDocumentSchema(prisma);
-  const items = normalizeRequiredDocsPayload(rawList);
+  const items = normalizeRequiredDocsPayload(rawList == null ? getDocumentTypes().map(t => t.name) : rawList);
   if (items.length === 0) return [];
 
   const existing = await prisma.employeeDocument.findMany({
@@ -326,9 +403,11 @@ async function addRequiredDocumentsForEmployee(prisma, employeeId, rawList, crea
   for (const item of items) {
     if (existingNames.has(item.documentName.toLowerCase())) continue;
     existingNames.add(item.documentName.toLowerCase());
+    // Anything not on the standard list is this person's own, so it shows even after the list changes
+    const isCustom = Boolean(item.isCustom) || !findType(item.documentName);
     const removedId = removedIds.get(item.documentName.toLowerCase());
     if (removedId) {
-      created.push(await prisma.employeeDocument.update({ where: { id: removedId }, data: { status: 'Not Uploaded' } }));
+      created.push(await prisma.employeeDocument.update({ where: { id: removedId }, data: { status: 'Not Uploaded', isCustom } }));
       continue;
     }
     const doc = await prisma.employeeDocument.create({
@@ -336,7 +415,7 @@ async function addRequiredDocumentsForEmployee(prisma, employeeId, rawList, crea
         employeeId,
         documentName: item.documentName,
         isRequired: true,
-        isCustom: item.isCustom,
+        isCustom,
         status: 'Not Uploaded',
         currentVersion: 0,
         createdById
@@ -418,11 +497,145 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
 
   // 1. Predefined catalog + limits
   app.get('/api/employee-documents/catalog', requireAuth, async (req, res) => {
+    await ensureEmployeeDocumentSchema(prisma);
     res.json({
-      predefinedDocuments: PREDEFINED_DOCUMENTS,
+      predefinedDocuments: getDocumentTypes().map(t => t.name),
+      documentTypes: getDocumentTypes(),
       allowedExtensions: Object.keys(ALLOWED_FILE_TYPES),
       maxFileSizeBytes: MAX_FILE_SIZE_BYTES
     });
+  });
+
+  // ── Admin: the standard document list ──
+  const typeError = (res, status, error) => res.status(status).json({ error });
+  const parseTypeName = (value) => {
+    const name = String(value ?? '').trim().replace(/\s+/g, ' ');
+    if (!name) return { error: 'Enter the document name.' };
+    if (name.length > TYPE_NAME_MAX) return { error: `The name can be ${TYPE_NAME_MAX} characters at most.` };
+    return { name };
+  };
+  const parseRoles = (value) => {
+    if (value === undefined) return { roles: undefined };
+    if (!Array.isArray(value)) return { error: 'Optional roles must be a list.' };
+    const roles = [...new Set(value.map(typeKey).filter(Boolean))];
+    if (roles.some(r => r.length > ROLE_NAME_MAX)) return { error: 'One of the role names is too long.' };
+    if (roles.includes('admin')) return { error: 'Admins do not submit documents.' };
+    return { roles };
+  };
+  const nameTaken = (name, exceptId) => getDocumentTypes().some(t => t.id !== exceptId && typeKey(t.name) === typeKey(name));
+  const isDuplicate = err => err?.code === 'P2002' || /unique|duplicate/i.test(err?.message || '');
+  const sendTypes = async (res, status = 200, extra = {}) => res.status(status).json({ documentTypes: await refreshDocumentTypes(prisma, { force: true }), ...extra });
+
+  // People who should be asked for a document added to the standard list now: not Admins, not people who left
+  const currentEmployeeIds = async () => {
+    const [users, gone] = await Promise.all([
+      prisma.user.findMany({ select: { id: true, role: true } }),
+      prisma.employeeProfile.findMany({ where: { lifecycle: 'Exited' }, select: { userId: true } }).catch(() => [])
+    ]);
+    const goneIds = new Set(gone.map(p => p.userId));
+    return users.filter(u => !isAdminUser(u) && !goneIds.has(u.id)).map(u => u.id);
+  };
+
+  app.get('/api/employee-documents/types', requireAuth, async (req, res) => {
+    await ensureEmployeeDocumentSchema(prisma);
+    res.json({ documentTypes: getDocumentTypes() });
+  });
+
+  // applyToCurrent: also ask everyone working here now, not only people added from now on
+  app.post('/api/employee-documents/types', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      await ensureEmployeeDocumentSchema(prisma);
+      await refreshDocumentTypes(prisma, { force: true });
+      const { name, error } = parseTypeName(req.body?.name);
+      if (error) return typeError(res, 400, error);
+      const parsedRoles = parseRoles(req.body?.optionalRoles ?? []);
+      if (parsedRoles.error) return typeError(res, 400, parsedRoles.error);
+      if (nameTaken(name)) return typeError(res, 409, `"${name}" is already on the list.`);
+      const position = getDocumentTypes().reduce((max, t) => Math.max(max, t.position + 1), 0);
+      try {
+        await prisma.employeeDocumentType.create({ data: { id: crypto.randomUUID(), name, optionalRoles: parsedRoles.roles, position } });
+      } catch (err) {
+        if (isDuplicate(err)) return typeError(res, 409, `"${name}" is already on the list.`);
+        throw err;
+      }
+      await refreshDocumentTypes(prisma, { force: true });
+      let assignedCount = 0;
+      if (req.body?.applyToCurrent) {
+        for (const employeeId of await currentEmployeeIds()) {
+          assignedCount += (await addRequiredDocumentsForEmployee(prisma, employeeId, [{ documentName: name, isCustom: false }], req.authUser.id)).length;
+        }
+      }
+      return sendTypes(res, 201, { assignedCount });
+    } catch (error) {
+      console.error('POST /api/employee-documents/types error:', error);
+      res.status(500).json({ error: 'Failed to add the document.', details: error.message });
+    }
+  });
+
+  // Renaming also renames the document for everyone who has it. Changing optionalRoles applies at once.
+  app.put('/api/employee-documents/types/:typeId', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      await ensureEmployeeDocumentSchema(prisma);
+      await refreshDocumentTypes(prisma, { force: true });
+      const type = getDocumentTypes().find(t => t.id === req.params.typeId);
+      if (!type) return typeError(res, 404, 'That document is no longer on the list.');
+      const data = {};
+      if (req.body?.name !== undefined) {
+        const { name, error } = parseTypeName(req.body.name);
+        if (error) return typeError(res, 400, error);
+        if (nameTaken(name, type.id)) return typeError(res, 409, `"${name}" is already on the list.`);
+        data.name = name;
+      }
+      const parsedRoles = parseRoles(req.body?.optionalRoles);
+      if (parsedRoles.error) return typeError(res, 400, parsedRoles.error);
+      if (parsedRoles.roles) data.optionalRoles = parsedRoles.roles;
+      if (!Object.keys(data).length) return typeError(res, 400, 'Nothing to change.');
+
+      try {
+        await prisma.employeeDocumentType.update({ where: { id: type.id }, data });
+      } catch (err) {
+        if (isDuplicate(err)) return typeError(res, 409, `"${data.name}" is already on the list.`);
+        throw err;
+      }
+      if (data.name && data.name !== type.name) {
+        // Not for anyone who already has a document of the new name (one they added themselves, say)
+        const clashes = await prisma.employeeDocument.findMany({
+          where: { documentName: { equals: data.name, mode: 'insensitive' }, status: { not: REMOVED_STATUS } },
+          select: { employeeId: true }
+        });
+        await prisma.employeeDocument.updateMany({
+          where: {
+            isCustom: false,
+            documentName: { equals: type.name, mode: 'insensitive' },
+            ...(clashes.length && { employeeId: { notIn: [...new Set(clashes.map(c => c.employeeId))] } })
+          },
+          data: { documentName: data.name }
+        });
+      }
+      return sendTypes(res);
+    } catch (error) {
+      console.error('PUT /api/employee-documents/types error:', error);
+      res.status(500).json({ error: 'Failed to change the document.', details: error.message });
+    }
+  });
+
+  // Stops asking for it: slots still waiting for a file are taken off everyone's list. Uploaded files are kept.
+  app.delete('/api/employee-documents/types/:typeId', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      await ensureEmployeeDocumentSchema(prisma);
+      await refreshDocumentTypes(prisma, { force: true });
+      const type = getDocumentTypes().find(t => t.id === req.params.typeId);
+      if (!type) return typeError(res, 404, 'That document is no longer on the list.');
+      await prisma.employeeDocumentType.delete({ where: { id: type.id } });
+      const { count } = await prisma.employeeDocument.updateMany({
+        where: { isCustom: false, status: 'Not Uploaded', documentName: { equals: type.name, mode: 'insensitive' } },
+        data: { status: REMOVED_STATUS }
+      });
+      return sendTypes(res, 200, { removedCount: count });
+    } catch (error) {
+      console.error('DELETE /api/employee-documents/types error:', error);
+      res.status(500).json({ error: 'Failed to delete the document.', details: error.message });
+    }
   });
 
   // 2. Employee: Get My Documents
@@ -882,7 +1095,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
           }
         }
 
-        if (doc.isRequired) {
+        if (doc.isRequired || doc.requiredOverride === true) {
           // Required requirement slot remains assigned, reset to Not Uploaded while keeping history
           updatedDoc = await tx.employeeDocument.update({
             where: { id: doc.id },
@@ -910,7 +1123,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
       const allDocs = await prisma.employeeDocument.findMany({ where: { employeeId: doc.employeeId } });
       res.json({
         success: true,
-        removed: !doc.isRequired,
+        removed: !(doc.isRequired || doc.requiredOverride === true),
         document: updatedDoc ? sanitizeDocumentForClient(updatedDoc) : null,
         ...buildCountsSummary(allDocs, req.authUser.role)
       });
@@ -921,6 +1134,30 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
   });
 
   // 9. Admin: Verify a document
+  // Admin: make one employee's document mandatory (required: true), not mandatory (false), or back to the usual (null)
+  app.post('/api/employee-documents/:docId/requirement', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      await ensureEmployeeDocumentSchema(prisma);
+      const { required } = req.body || {};
+      if (required !== null && typeof required !== 'boolean') {
+        return res.status(400).json({ error: 'Say whether the document is mandatory.' });
+      }
+      const doc = await prisma.employeeDocument.findUnique({ where: { id: req.params.docId } });
+      if (!doc || doc.status === REMOVED_STATUS) return res.status(404).json({ error: 'Document not found.' });
+      const owner = await prisma.user.findUnique({ where: { id: doc.employeeId }, select: { role: true } });
+      // Store no choice when it matches the usual, so a later change to the standard list still applies
+      const [usual] = toVisibleDocuments([{ ...doc, requiredOverride: null }], owner?.role);
+      const requiredOverride = required === null || required === usual?.requiredByDefault ? null : required;
+      const updated = await prisma.employeeDocument.update({ where: { id: doc.id }, data: { requiredOverride } });
+      const allDocs = await prisma.employeeDocument.findMany({ where: { employeeId: doc.employeeId } });
+      const [visible] = toVisibleDocuments([updated], owner?.role);
+      res.json({ document: sanitizeDocumentForClient(visible), ...buildCountsSummary(allDocs, owner?.role) });
+    } catch (error) {
+      console.error('POST /api/employee-documents/:docId/requirement error:', error);
+      res.status(500).json({ error: 'Failed to change the document.', details: error.message });
+    }
+  });
+
   app.post('/api/employee-documents/:docId/verify', requireAuth, requireAdmin, async (req, res) => {
     try {
       await ensureEmployeeDocumentSchema(prisma);
@@ -1213,6 +1450,7 @@ function registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET }) {
 module.exports = {
   DEFAULT_REQUIRED_DOCUMENTS,
   PREDEFINED_DOCUMENTS,
+  getDocumentTypes,
   ensureEmployeeDocumentSchema,
   ensureDefaultRequiredDocumentsForAllEmployees,
   addRequiredDocumentsForEmployee,

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api } from '../../../api/client';
 import { useAlert } from '../../../context/AlertContext';
+import DocumentTypeSetup from './DocumentTypeSetup';
 
 const SECTIONS = [
   { kind: 'department', title: 'Departments', hint: 'Used on the Job tab and the directory filter.' },
@@ -64,6 +65,7 @@ export default function EmployeeSetup({ lists }) {
   return (
     <div className="emp-setup">
       {SECTIONS.map(section => <EditableList key={section.kind} {...section} items={lists[section.kind]} />)}
+      <DocumentTypeSetup />
     </div>
   );
 }
