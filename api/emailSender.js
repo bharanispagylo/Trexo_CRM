@@ -1,5 +1,6 @@
 require('dotenv').config();
 const AWS = require('aws-sdk');
+const { getAppUrl, PRODUCTION_URL } = require('./appUrl');
 
 function getSesClient() {
   return new AWS.SES({
@@ -124,7 +125,7 @@ async function sendNotificationEmail(to, subject, context, type = 'notification'
 
           <!-- Action Button -->
           <div style="margin-left: 48px; margin-top: 16px;">
-            <a href="${context.buttonLink || process.env.FRONTEND_URL || 'https://crm.spagylo.com'}" style="display: inline-block; background-color: #ffffff; color: #000000; text-decoration: none; font-size: 14px; font-weight: 600; padding: 10px 24px; border-radius: 4px; border: 1px solid #d1d5db;">
+            <a href="${context.buttonLink || getAppUrl()}" style="display: inline-block; background-color: #ffffff; color: #000000; text-decoration: none; font-size: 14px; font-weight: 600; padding: 10px 24px; border-radius: 4px; border: 1px solid #d1d5db;">
               ${context.buttonText || 'View Item'}
             </a>
           </div>
@@ -267,8 +268,107 @@ async function sendOtpEmail(to, otp) {
   }
 }
 
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// The application's colours (see ui/src/components/LoginWithRoles.css)
+const BRAND = { primary: '#2563eb', heading: '#0f172a', body: '#475569', muted: '#64748b', border: '#e2e8f0', page: '#f8fafc' };
+// Logos come from a public address: a local or protected dev address would not load in someone's inbox
+const LOGO_BASE_URL = String(process.env.FRONTEND_URL || '').trim() || PRODUCTION_URL;
+
+/**
+ * An email in the application's style: logo, heading, text, a box of details and a button.
+ * Values are escaped here; `intro` and `note` are plain text.
+ */
+function renderBrandedEmail({ heading, intro, rows = [], buttonText, buttonUrl, note }) {
+  const c = BRAND;
+  const url = buttonUrl || getAppUrl();
+  // Served by the web app, so it is the same logo as on the sign-in page
+  const logoUrl = new URL('/spagylo-logo.png', LOGO_BASE_URL).href;
+  const row = ([label, value], i) => {
+    const line = i < rows.length - 1 ? `border-bottom:1px solid ${c.border};` : '';
+    return `
+    <tr>
+      <td style="padding:12px 16px;color:${c.muted};font-size:13px;width:150px;${line}">${escapeHtml(label)}</td>
+      <td style="padding:12px 16px;color:${c.heading};font-weight:600;font-family:Consolas,Menlo,monospace;font-size:15px;${line}">${escapeHtml(value)}</td>
+    </tr>`;
+  };
+  return `
+    <div style="background:${c.page};padding:32px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+      <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid ${c.border};border-radius:12px;overflow:hidden;">
+        <div style="height:4px;background:${c.primary};"></div>
+        <div style="padding:24px 32px;border-bottom:1px solid ${c.border};">
+          <table cellpadding="0" cellspacing="0" border="0"><tr>
+            <td valign="middle" style="padding-right:10px;"><img src="${escapeHtml(logoUrl)}" alt="Spagylo" width="36" height="34" style="display:block;border:0;" /></td>
+            <td valign="middle" style="color:${c.heading};font-size:18px;font-weight:900;letter-spacing:-0.02em;">Spagylo CRM</td>
+          </tr></table>
+        </div>
+        <div style="padding:32px;">
+          <h1 style="margin:0 0 8px;color:${c.heading};font-size:22px;font-weight:800;letter-spacing:-0.02em;">${escapeHtml(heading)}</h1>
+          <p style="margin:0 0 24px;color:${c.body};font-size:15px;line-height:1.6;">${escapeHtml(intro)}</p>
+          ${rows.length ? `<table cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 28px;border:1px solid ${c.border};border-radius:8px;background:${c.page};border-collapse:separate;">${rows.map(row).join('')}</table>` : ''}
+          ${buttonText ? `<a href="${escapeHtml(url)}" style="display:inline-block;background:${c.primary};color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:12px;font-weight:600;font-size:15px;">${escapeHtml(buttonText)}</a>` : ''}
+          ${note ? `<p style="margin:28px 0 0;color:${c.muted};font-size:13px;line-height:1.6;">${escapeHtml(note)}</p>` : ''}
+        </div>
+      </div>
+      <p style="max-width:560px;margin:16px auto 0;text-align:center;color:${c.muted};font-size:12px;">© ${new Date().getFullYear()} Spagylo CRM</p>
+    </div>`;
+}
+
+const toPlainText = ({ heading, intro, rows = [], buttonText, buttonUrl, note }) =>
+  [heading, '', intro, '', ...rows.map(([label, value]) => `${label}: ${value}`), '',
+    buttonText ? `${buttonText}: ${buttonUrl || getAppUrl()}` : '', note || ''].join('\n').trim();
+
+// Sends an email built with renderBrandedEmail. Returns true when sent.
+async function sendBrandedEmail(to, subject, parts) {
+  if (!to) return false;
+  if (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY) {
+    console.warn(`[Mailer Warning] AWS credentials missing, so "${subject}" was not sent.`);
+    return false;
+  }
+  let recipients = [to];
+  if ((process.env.NODE_ENV === 'DEV' || process.env.NODE_ENV === 'development') && process.env.SEND_REAL_EMAILS !== 'true') {
+    const devEmails = getDevEmails();
+    if (devEmails.length > 0) recipients = devEmails;
+  }
+  try {
+    const data = await getSesClient().sendEmail({
+      Destination: { ToAddresses: recipients },
+      Message: {
+        Body: { Html: { Charset: 'UTF-8', Data: renderBrandedEmail(parts) }, Text: { Charset: 'UTF-8', Data: toPlainText(parts) } },
+        Subject: { Charset: 'UTF-8', Data: subject }
+      },
+      Source: process.env.EMAIL_FROM || '"Admin" <admin@spagylo.com>'
+    }).promise();
+    console.log(`[Mailer] "${subject}" sent. Message ID: ${data.MessageId}`);
+    return true;
+  } catch (mailErr) {
+    console.warn(`[Mailer Warning] Failed to send "${subject}" via SES: ${mailErr.message}`);
+    return false;
+  }
+}
+
+/**
+ * Sends someone the email they sign in with and a temporary password. Returns true when sent.
+ * @param {string} to - their personal email
+ * @param {boolean} [prospective] - a prospective employee, who signs in to submit their documents
+ */
+async function sendLoginEmail(to, { name, workEmail, password, loginUrl, prospective = false }) {
+  return sendBrandedEmail(to, prospective ? 'Complete your joining formalities - Spagylo' : 'Your Spagylo CRM login details', {
+    heading: `Welcome, ${name || 'there'}`,
+    intro: prospective
+      ? 'Your candidate account is ready. Sign in to upload the documents we need.'
+      : 'Your CRM account is ready. Sign in with these details:',
+    rows: [[prospective ? 'Sign-in email' : 'Work email', workEmail], ['Temporary password', password]],
+    buttonText: 'Sign in',
+    buttonUrl: loginUrl,
+    note: 'You will be asked to choose a new password when you first sign in. Do not share this email with anyone.'
+  });
+}
+
 module.exports = {
   sendNotificationEmail,
-  sendOtpEmail
+  sendOtpEmail,
+  sendLoginEmail,
+  sendBrandedEmail
 };
 

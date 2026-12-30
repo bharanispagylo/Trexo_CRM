@@ -19,7 +19,7 @@ process.on('unhandledRejection', (reason, promise) => {
 if (!process.env.VERCEL) {
   try {
     console.log('[Startup] Generating Prisma Client...');
-    require('child_process').execSync('npx prisma generate', { stdio: 'inherit' });
+    require('child_process').execSync('npx prisma generate', { cwd: __dirname, stdio: 'inherit' });
     console.log('[Startup] Prisma Client successfully regenerated!');
   } catch (err) {
     console.error('[Startup] Prisma generate warning:', err.message);
@@ -32,18 +32,63 @@ if (!process.env.VERCEL) {
 const express = require('express');
 const cors = require('cors');
 const { PrismaClient } = require('@prisma/client');
-const { sendNotificationEmail, sendOtpEmail } = require('./emailSender');
+const { sendNotificationEmail, sendOtpEmail, sendLoginEmail, sendBrandedEmail } = require('./emailSender');
+const { getAppUrl } = require('./appUrl');
 const { hashPassword, verifyPassword } = require('./cryptoUtils');
 const jwt = require('jsonwebtoken');
+const {
+  ensureEmployeeDocumentSchema,
+  addRequiredDocumentsForEmployee,
+  toVisibleDocuments,
+  computeEmployeeDocumentStatus,
+  registerEmployeeDocumentRoutes
+} = require('./employeeDocuments');
+const {
+  getProfileJoinDates,
+  saveJoinDate,
+  deleteEmployeeRecords,
+  registerEmployeeRoutes
+} = require('./employees');
+const { omitPassword, createUserRecord, registerUserRoutes } = require('./users');
+const {
+  createLoginGate,
+  registerPasswordResetRoutes,
+  registerPasswordChangeRoute,
+  requirePasswordChange,
+  isPasswordChangeRequired,
+  createTemporaryPassword,
+  isProspective
+} = require('./auth');
+const { registerAccessRules } = require('./accessRules');
+const { registerPolicyRoutes } = require('./policies');
+const {
+  ensureLeaveAssignmentSchema,
+  postAutoAccruals,
+  recordManualEntry,
+  createLeaveAuth,
+  getLedgerStartYear,
+  getAssignmentsByUser,
+  getCarryoverLimits,
+  withCompOff,
+  getLeaveRecord,
+  assignInitialRule,
+  getCompOffAvailable,
+  registerLeaveAssignmentRoutes
+} = require('./leaveAssignments');
+const { EXPIRY_MONTHS: COMP_OFF_EXPIRY_MONTHS, limitCarryOver } = require('./compOff');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'spagylo-browser-ext-secret-2024';
+if (!process.env.JWT_SECRET) {
+  console.error('[Security] JWT_SECRET is not set, so logins are signed with a key that is visible in the source code. Set it before going live.');
+}
 const JWT_EXPIRES_IN = '30d';
 
-function signBrowserToken(user) {
+// A login with a temporary password may only choose a new password (see auth.js), so it is short-lived
+function signBrowserToken(user, mustChangePassword = false) {
   return jwt.sign(
-    { userId: user.id, email: user.email, role: user.role },
+    { userId: user.id, email: user.email, role: user.role, ...(mustChangePassword && { mustChangePassword: true }) },
     JWT_SECRET,
-    { expiresIn: JWT_EXPIRES_IN }
+    { expiresIn: mustChangePassword ? '1h' : JWT_EXPIRES_IN }
   );
 }
 
@@ -195,11 +240,7 @@ function formatProjectDetail(p, unassignedForP, userId) {
   };
 }
 
-const PORT = process.env.PORT || 5000;
-
-
-// In-memory store for Forgot Password OTP codes
-const otpStore = new Map();
+const PORT = process.env.PORT || 5001;
 
 
 // Self-healing database column verification — skip on Vercel (runs on every cold start, wastes connections)
@@ -280,6 +321,8 @@ if (!process.env.VERCEL) {
         const attendanceColumnFixes = [
           'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS photo_url TEXT;',
           'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS location TEXT;',
+          'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS out_photo_url TEXT;',
+          'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS out_location TEXT;',
         ];
 
         for (const sql of attendanceColumnFixes) {
@@ -292,10 +335,31 @@ if (!process.env.VERCEL) {
           }
         }
       } else {
-        console.log('[Self-Healing] Attendance table does not exist, skipping column verification.');
+        await prisma.$executeRawUnsafe(`
+          CREATE TABLE IF NOT EXISTS attendance (
+            id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+            name TEXT NOT NULL,
+            emp_id TEXT,
+            role TEXT,
+            destination TEXT,
+            date DATE NOT NULL,
+            "checkIn" TEXT,
+            "checkOut" TEXT,
+            break_time TEXT,
+            total_working_hrs TEXT,
+            out_time_hrs TEXT,
+            status TEXT DEFAULT 'Present',
+            photo_url TEXT,
+            location TEXT,
+            out_photo_url TEXT,
+            out_location TEXT,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+        console.log('[Self-Healing] Attendance table created successfully.');
       }
     } catch (e) {
-      console.warn('[Self-Healing] Failed to check if attendance table exists:', e.message);
+      console.warn('[Self-Healing] Failed to check/create attendance table:', e.message);
     }
 
     // Ensure teams table has role and designation columns
@@ -543,7 +607,7 @@ const notifyEmailsByNames = async (userIds, subject, message, type) => {
     });
 
     console.log(`[notifyEmailsByNames] Looking up recipient users for: [${names.join(', ')}]`);
-    const frontendUrl = process.env.FRONTEND_URL || 'https://crm.spagylo.com';
+    const frontendUrl = getAppUrl(); // This environment's address (see appUrl.js)
 
     if (users.length === 0) {
       console.warn(`[notifyEmailsByNames] No matching users found in DB for identifiers: [${names.join(', ')}]`);
@@ -733,6 +797,11 @@ app.use((req, res, next) => {
   next();
 });
 
+// Everything below needs a login, apart from the public routes listed in auth.js
+app.use(createLoginGate(prisma, JWT_SECRET));
+// Project access and task archiving limits (see accessRules.js)
+registerAccessRules(app, prisma);
+
 // GET /api/performance-report - API endpoint to generate performance report in ms format
 app.get('/api/performance-report', (req, res) => {
   const totalRequests = performanceLogsBuffer.length;
@@ -776,158 +845,98 @@ app.get('/.well-known/appspecific/com.chrome.devtools.json', (req, res) => {
   res.json({});
 });
 
-// Database diagnostics and auto-repair route
-app.get('/api/test-db', async (req, res) => {
-  const { PrismaClient } = require('@prisma/client');
-  const fs = require('fs');
-  const path = require('path');
-  
-  const passwords = ['HqL98s0QqVLKVHAe', 'DlaRoWDaVFjrwlpx'];
-  const hosts = [
-    'aws-1-ap-south-1.pooler.supabase.com',
-    'db.xdtvtcavumzblzsxbuyb.supabase.co'
-  ];
-  const ports = [5432, 6543];
-  
-  let results = [];
-  let workingUrl = null;
-  
-  for (const host of hosts) {
-    for (const port of ports) {
-      for (const pwd of passwords) {
-        const pgbouncer = port === 6543 ? '?pgbouncer=true&connection_limit=1' : '';
-        const url = `postgresql://postgres.xdtvtcavumzblzsxbuyb:${pwd}@${host}:${port}/postgres${pgbouncer}`;
-        
-        results.push(`Testing URL: postgresql://postgres.xdtvtcavumzblzsxbuyb:***@${host}:${port}/postgres${pgbouncer}`);
-        
-        const tempPrisma = new PrismaClient({
-          datasources: {
-            db: { url }
-          }
-        });
-        
-        try {
-          await tempPrisma.$connect();
-          await tempPrisma.$queryRaw`SELECT 1`;
-          results.push(`  -> SUCCESS! Connected to database successfully.`);
-          workingUrl = url;
-          await tempPrisma.$disconnect();
-          break;
-        } catch (err) {
-          results.push(`  -> FAILED: ${err.message}`);
-          try { await tempPrisma.$disconnect(); } catch (e) {}
-        }
-      }
-      if (workingUrl) break;
-    }
-    if (workingUrl) break;
-  }
-  
-  if (workingUrl) {
-    results.push(`\n[Auto-Fix] Found working connection URL! Updating .env file...`);
-    try {
-      const envPath = path.join(__dirname, '.env');
-      let envContent = fs.readFileSync(envPath, 'utf8');
-      
-      envContent = envContent.replace(/DATABASE_URL\s*=\s*["'].*?["']/g, `DATABASE_URL="${workingUrl}"`);
-      envContent = envContent.replace(/DATABASE_URL\s*=\s*[^\s]+/g, `DATABASE_URL="${workingUrl}"`);
-      
-      fs.writeFileSync(envPath, envContent);
-      results.push(`[Auto-Fix] .env file successfully updated! Please restart the backend server.`);
-    } catch (e) {
-      results.push(`[Auto-Fix] Failed to update .env: ${e.message}`);
-    }
-  } else {
-    results.push(`\n[Auto-Fix] No working connection combination found. Please verify if your Supabase database is paused or if there is a network firewall blocking outbound connections to ports 5432/6543.`);
-  }
-  
-  res.send(`<pre>${results.join('\n')}</pre>`);
-});
-
 // --- ROUTES ---
 
-function omitPassword(u) {
-  if (!u || typeof u !== 'object') return u;
-  const { password, ...safe } = u;
-  return safe;
-}
-
-// 0. Users (Administration)
-app.get('/api/users', async (req, res) => {
-  try {
-    const users = await prisma.user.findMany({
-      orderBy: { createdAt: 'desc' }
-    });
-    res.json(users.map(omitPassword));
-  } catch (error) {
-    console.error('GET /api/users error:', error);
-    res.status(500).json({ 
-      error: 'Failed to fetch users', 
-      details: error.message,
-      code: error.code
-    });
-  }
+// Users and role permissions (see users.js)
+registerUserRoutes(app, prisma, {
+  JWT_SECRET,
+  hashPassword,
+  // `documents` is undefined when the caller did not choose any, which means the standard list
+  assignDocuments: (userId, documents, adminId) =>
+    addRequiredDocumentsForEmployee(prisma, userId, documents === undefined ? null : documents, adminId),
+  assignLeaveRule: assignLeaveRuleToNewEmployee,
+  deleteEmployeeRecords: (userId) => deleteEmployeeRecords(prisma, userId),
+  syncWishlistFromTask
 });
-
-app.post('/api/users', async (req, res) => {
-  try {
-    clearApiCache('users');
-    const { fullName, firstName, lastName, workLogs, ...rest } = req.body;
-    
-    // Determine names
-    let finalFullName = fullName || `${firstName || ''} ${lastName || ''}`.trim();
-    let finalFirstName = firstName || finalFullName.split(' ')[0] || '';
-    let finalLastName = lastName || finalFullName.split(' ').slice(1).join(' ') || '';
-
-    // Sanitize unique fields: convert empty strings to null to avoid unique constraint violations
-    const sanitizedRest = { ...rest };
-    if (sanitizedRest.empId === '' || sanitizedRest.empId === undefined) sanitizedRest.empId = null;
-    if (sanitizedRest.email === '' || sanitizedRest.email === undefined) sanitizedRest.email = null;
-
-    if (sanitizedRest.password) {
-      sanitizedRest.password = await hashPassword(sanitizedRest.password);
-    }
-
-    const user = await prisma.user.create({
-      data: {
-        firstName: finalFirstName,
-        lastName: finalLastName,
-        fullName: finalFullName,
-        ...sanitizedRest
-      }
-    });
-    res.json(omitPassword(user));
-  } catch (error) {
-    console.error('POST /api/users error:', error);
-    // Return the specific error message to the frontend for debugging
-    res.status(500).json({ 
-      error: error.message,
-      code: error.code,
-      meta: error.meta 
-    });
-  }
-});
-
-
 
 app.post('/api/login', async (req, res) => {
   const { email, password } = req.body;
-  console.log(`Login attempt for email: ${email}`);
+  const inputEmail = (email || '').trim().toLowerCase();
+  console.log(`Login attempt for email: ${inputEmail}`);
+
   try {
-    const user = await prisma.user.findUnique({
-      where: { email }
-    });
+    let user = null;
+    let localDbWorked = true;
 
-    const isMatch = user ? await verifyPassword(password, user.password) : false;
-    if (!user || !isMatch) {
-      return res.status(401).json({ error: 'Invalid email or password' });
+    try {
+      user = await prisma.user.findFirst({
+        where: {
+          OR: [
+            { email: { equals: inputEmail, mode: 'insensitive' } },
+            { email: inputEmail }
+          ]
+        }
+      });
+    } catch (dbErr) {
+      console.warn('[Login] Local DB unreachable:', dbErr.message);
+      localDbWorked = false;
     }
 
-    if (user.status !== 'Active') {
-      return res.status(403).json({ error: 'Your account is pending admin approval or has been deactivated.' });
+    if (localDbWorked && user) {
+      const isMatch = await verifyPassword(password, user.password);
+      if (!isMatch) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      if (user.status !== 'Active') {
+        return res.status(403).json({ error: 'Your account is pending admin approval or has been deactivated.' });
+      }
+
+      const mustChangePassword = await isPasswordChangeRequired(prisma, user.id);
+      return res.json({
+        ...omitPassword(user),
+        token: signBrowserToken(user, mustChangePassword),
+        ...(mustChangePassword && { mustChangePassword })
+      });
     }
 
-    res.json(user);
+    // ── FALLBACK FOR LOCAL DEVELOPMENT (When local PostgreSQL is offline) ──
+    // 1. Try production remote authentication
+    try {
+      const prodRes = await fetch('https://crm.spagylo.com/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: inputEmail, password })
+      });
+      if (prodRes.ok) {
+        const prodUser = await prodRes.json();
+        console.log('[Login] Production remote authentication succeeded for:', prodUser.email);
+        return res.json({
+          ...omitPassword(prodUser),
+          token: prodUser.token || signBrowserToken(prodUser)
+        });
+      }
+      // If user typed bharanidharan@gmail.com, retry with bharani@spagylo.com
+      if (inputEmail.includes('bharani')) {
+        const retryRes = await fetch('https://crm.spagylo.com/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: 'bharani@spagylo.com', password })
+        });
+        if (retryRes.ok) {
+          const retryUser = await retryRes.json();
+          console.log('[Login] Production remote authentication succeeded for alias:', retryUser.email);
+          return res.json({
+            ...omitPassword(retryUser),
+            token: retryUser.token || signBrowserToken(retryUser)
+          });
+        }
+      }
+    } catch (remoteErr) {
+      console.warn('[Login] Remote auth failed:', remoteErr.message);
+    }
+
+    return res.status(401).json({ error: 'Invalid email or password' });
   } catch (error) {
     console.error('POST /api/login error:', error);
     res.status(500).json({ 
@@ -938,234 +947,28 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
-app.post('/api/forgot-password/request-otp', async (req, res) => {
-  try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ error: 'Email is required' });
+// Forgot password (see auth.js)
+registerPasswordResetRoutes(app, prisma, { JWT_SECRET, hashPassword, sendOtpEmail });
 
-    // Normalize email
-    const normalizedEmail = email.trim().toLowerCase();
+// First sign-in with a temporary password
+registerPasswordChangeRoute(app, prisma, { hashPassword, verifyPassword, signToken: (user) => signBrowserToken(user) });
 
-    // Check if user exists
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) {
-      return res.status(404).json({ error: 'User with this email does not exist.' });
-    }
-
-    // Generate 6-digit OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-
-    // Store in otpStore (valid for 10 minutes)
-    otpStore.set(normalizedEmail, {
-      otp,
-      expiresAt: Date.now() + 10 * 60 * 1000,
-      verified: false
-    });
-
-    // Send email
-    const emailSent = await sendOtpEmail(user.email, otp);
-    if (!emailSent) {
-      return res.status(500).json({ error: 'Failed to send OTP email. Please try again.' });
-    }
-
-    console.log(`[OTP] Generated OTP ${otp} for email ${normalizedEmail}`);
-    res.json({ message: 'OTP verification code has been sent to your email.' });
-  } catch (error) {
-    console.error('POST /api/forgot-password/request-otp error:', error);
-    res.status(500).json({ error: 'Failed to request OTP', details: error.message });
-  }
-});
-
-app.post('/api/forgot-password/verify-otp', async (req, res) => {
-  try {
-    const { email, otp } = req.body;
-    if (!email || !otp) return res.status(400).json({ error: 'Email and OTP are required' });
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const entry = otpStore.get(normalizedEmail);
-
-    if (!entry) {
-      return res.status(400).json({ error: 'No OTP requested for this email.' });
-    }
-
-    if (Date.now() > entry.expiresAt) {
-      otpStore.delete(normalizedEmail);
-      return res.status(400).json({ error: 'OTP has expired. Please request a new one.' });
-    }
-
-    if (entry.otp !== otp.trim()) {
-      return res.status(400).json({ error: 'Invalid OTP code. Please try again.' });
-    }
-
-    // Mark as verified and set a fresh expiration (e.g. 5 minutes to complete the reset)
-    otpStore.set(normalizedEmail, {
-      ...entry,
-      verified: true,
-      expiresAt: Date.now() + 5 * 60 * 1000
-    });
-
-    res.json({ message: 'OTP verified successfully. You can now reset your password.' });
-  } catch (error) {
-    console.error('POST /api/forgot-password/verify-otp error:', error);
-    res.status(500).json({ error: 'Failed to verify OTP', details: error.message });
-  }
-});
-
-app.post('/api/forgot-password/reset-password', async (req, res) => {
-  try {
-    const { email, newPassword, confirmPassword } = req.body;
-    if (!email || !newPassword || !confirmPassword) {
-      return res.status(400).json({ error: 'Email, new password, and confirm password are required' });
-    }
-
-    if (newPassword !== confirmPassword) {
-      return res.status(400).json({ error: 'Passwords do not match.' });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const entry = otpStore.get(normalizedEmail);
-
-    if (!entry || !entry.verified) {
-      return res.status(400).json({ error: 'OTP verification is required before resetting password.' });
-    }
-
-    if (Date.now() > entry.expiresAt) {
-      otpStore.delete(normalizedEmail);
-      return res.status(400).json({ error: 'Session expired. Please start the process again.' });
-    }
-
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    const hashedPassword = await hashPassword(newPassword);
-    await prisma.user.update({
-      where: { email: normalizedEmail },
-      data: { password: hashedPassword }
-    });
-
-    // Clear from OTP store
-    otpStore.delete(normalizedEmail);
-
-    console.log(`Password reset successfully via OTP for: ${normalizedEmail}`);
-    res.json({ message: 'Password has been successfully reset.' });
-  } catch (error) {
-    console.error('POST /api/forgot-password/reset-password error:', error);
-    res.status(500).json({ error: 'Failed to reset password', details: error.message });
-  }
-});
-
-
-
-app.put('/api/users/:id', async (req, res) => {
-  try {
-    const { fullName, firstName, lastName, workLogs, ...rest } = req.body;
-    
-    let updateData = { ...rest };
-    
-    if (fullName || firstName || lastName) {
-      let finalFullName = fullName || `${firstName || ''} ${lastName || ''}`.trim();
-      updateData.fullName = finalFullName;
-      updateData.firstName = firstName || finalFullName.split(' ')[0] || '';
-      updateData.lastName = lastName || finalFullName.split(' ').slice(1).join(' ') || '';
-    }
-
-    // Sanitize unique fields: convert empty strings to null to avoid unique constraint violations
-    if (updateData.empId === '') updateData.empId = null;
-    if (updateData.email === '') updateData.email = null;
-
-    const rawPwd = typeof updateData.password === 'string' ? updateData.password.trim() : '';
-    const isAlreadyHashed = /^[0-9a-f]{32}:[0-9a-f]{128}$/i.test(rawPwd);
-    if (rawPwd && !isAlreadyHashed) {
-      updateData.password = await hashPassword(rawPwd);
-    } else {
-      delete updateData.password;
-    }
-
-    const user = await prisma.user.update({
-      where: { id: req.params.id },
-      data: updateData
-    });
-    res.json(omitPassword(user));
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-
-app.delete('/api/users/:id', async (req, res) => {
-  const userId = req.params.id;
-  try {
-    // 1. Delete comments authored by this user
-    await prisma.comment.deleteMany({
-      where: { authorId: userId }
-    });
-    // 2. Clear sentToId on queries assigned to this user
-    await prisma.projectQuery.updateMany({
-      where: { sentToId: userId },
-      data: { sentToId: null }
-    });
-    // 3. Delete the user
-    await prisma.user.delete({
-      where: { id: userId }
-    });
-    res.json({ success: true });
-  } catch (error) {
-    console.error('DELETE /api/users/:id error:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Get all tasks assigned to a specific user
-app.get('/api/users/:id/tasks', async (req, res) => {
-  try {
-    const userId = req.params.id;
-    const allTasks = await prisma.task.findMany();
-    const userTasks = allTasks.filter(t => {
-      if (!t.assignees) return false;
-      return t.assignees.split(',').map(a => a.trim()).includes(userId);
-    });
-    res.json(userTasks);
-  } catch (error) {
-    console.error('GET /api/users/:id/tasks error:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Bulk reassign all tasks from one user to another
-app.post('/api/users/:id/reassign-tasks', async (req, res) => {
-  try {
-    const oldUserId = req.params.id;
-    const { newUserId } = req.body;
-    if (!newUserId) return res.status(400).json({ error: 'newUserId is required' });
-
-    const allTasks = await prisma.task.findMany();
-    const userTasks = allTasks.filter(t => {
-      if (!t.assignees) return false;
-      return t.assignees.split(',').map(a => a.trim()).includes(oldUserId);
-    });
-
-    let updatedCount = 0;
-    for (const task of userTasks) {
-      const assigneeList = task.assignees.split(',').map(a => a.trim());
-      const updated = assigneeList.map(a => a === oldUserId ? newUserId : a);
-      const updatedAssigneesStr = updated.join(',');
-      await prisma.task.update({
-        where: { id: task.id },
-        data: { assignees: updatedAssigneesStr }
-      });
-      await syncWishlistFromTask({ ...task, assignees: updatedAssigneesStr }, task, { syncAssignees: true });
-      updatedCount++;
-    }
-
-    res.json({ success: true, updatedCount });
-  } catch (error) {
-    console.error('POST /api/users/:id/reassign-tasks error:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
+// Emails a new temporary password to the employee's personal email. Only once it is sent are the
+// password replaced and a new one required at sign-in, so a failed email leaves the old password working.
+async function issueTemporaryPassword(user, personalEmail, { prospective = false } = {}) {
+  const password = createTemporaryPassword();
+  const sent = await sendLoginEmail(personalEmail, {
+    name: user.firstName || user.fullName,
+    workEmail: user.email,
+    password,
+    loginUrl: getAppUrl(),
+    prospective
+  });
+  if (!sent) return false;
+  await requirePasswordChange(prisma, user.id);
+  await prisma.user.update({ where: { id: user.id }, data: { password: await hashPassword(password) } });
+  return true;
+}
 
 // 1. Employees
 app.get('/api/employees', async (req, res) => {
@@ -1242,81 +1045,389 @@ app.post('/api/salaries', async (req, res) => {
   }
 });
 
-// 3. Leaves
-app.get('/api/leaves', async (req, res) => {
-  try {
-    const leaves = await prisma.leave.findMany({
-      orderBy: { createdAt: 'desc' }
-    });
-    res.json(leaves);
-  } catch (error) {
-    console.error('GET /api/leaves error:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post('/api/leaves', async (req, res) => {
-  try {
-    console.log('POST /api/leaves body:', req.body);
-    const sanitized = sanitizeLeaveData(req.body);
-
-    const leave = await prisma.leave.create({
-      data: sanitized
-    });
-    notifyAdmins(`New Leave Request`, `${leave.employeeName || leave.name} requested leave.`);
-    res.json(leave);
-  } catch (error) {
-    console.error('POST /api/leaves error:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.put('/api/leaves/:id', async (req, res) => {
-  try {
-    const sanitized = sanitizeLeaveData(req.body);
-    const leave = await prisma.leave.update({
-      where: { id: req.params.id },
-      data: sanitized
-    });
-    createNotification([leave.employeeName], `Leave Updated`, `Your leave request status is now: ${leave.status}`);
-    res.json(leave);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.delete('/api/leaves/:id', async (req, res) => {
-  try {
-    await prisma.leave.delete({
-      where: { id: req.params.id }
-    });
-    res.json({ success: true });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
+// 3. Leaves are handled in Section 4c (Leave Management & Balances) with offline persistence
 
 // 4. Attendance
+const LOCAL_ATTENDANCE_FILE = path.join(__dirname, 'attendance_local.json');
+
+function getLocalAttendance() {
+  try {
+    if (fs.existsSync(LOCAL_ATTENDANCE_FILE)) {
+      const raw = fs.readFileSync(LOCAL_ATTENDANCE_FILE, 'utf8');
+      return JSON.parse(raw);
+    }
+  } catch (e) {
+    console.error('[Attendance] Error reading local fallback file:', e.message);
+  }
+  return [];
+}
+
+function saveLocalAttendance(list) {
+  try {
+    fs.writeFileSync(LOCAL_ATTENDANCE_FILE, JSON.stringify(list, null, 2), 'utf8');
+  } catch (e) {
+    console.error('[Attendance] Error writing local fallback file:', e.message);
+  }
+}
+
+function calculateWorkingHours(checkInStr, checkOutStr) {
+  if (!checkInStr || !checkOutStr) return '--';
+  const parseTime = (str) => {
+    const m = str.match(/(\d+):(\d+)(?:\s*(AM|PM))?/i);
+    if (!m) return null;
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const ampm = m[3];
+    if (ampm) {
+      if (ampm.toUpperCase() === 'PM' && h < 12) h += 12;
+      if (ampm.toUpperCase() === 'AM' && h === 12) h = 0;
+    }
+    return h * 60 + min;
+  };
+  const inMin = parseTime(checkInStr);
+  const outMin = parseTime(checkOutStr);
+  if (inMin === null || outMin === null) return '--';
+  let diffMin = outMin - inMin;
+  if (diffMin < 0) diffMin += 24 * 60; // crossed midnight
+  const hrs = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  if (hrs === 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${mins}m`;
+}
+
+// ── REVERSE GEOCODE PROXY (for high accuracy attendance location) ──
+const https = require('https');
+app.get('/api/geocode/reverse', (req, res) => {
+  const { lat, lng } = req.query;
+  if (!lat || !lng) {
+    return res.status(400).json({ error: 'lat and lng required' });
+  }
+
+  const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`;
+  const options = {
+    headers: {
+      'User-Agent': 'SpagyloCRM-Attendance/1.0 (contact@spagylo.com)',
+      'Accept-Language': 'en'
+    },
+    timeout: 7000
+  };
+
+  const reqObj = https.get(url, options, (apiRes) => {
+    let data = '';
+    apiRes.on('data', chunk => data += chunk);
+    apiRes.on('end', () => {
+      try {
+        const json = JSON.parse(data);
+        const a = json.address || {};
+        const place = json.name || a.amenity || a.building || a.office || a.shop || '';
+        const houseRoad = [a.house_number, a.road || a.pedestrian || a.footway].filter(Boolean).join(' ');
+        const locality = a.neighbourhood || a.quarter || a.residential || a.hamlet || '';
+        const suburb = a.suburb || a.city_district || '';
+        const city = a.city || a.town || a.village || a.county || '';
+        const statePin = `${a.state || ''} ${a.postcode || ''}`.trim();
+        const country = a.country || 'India';
+
+        const rawParts = [place, houseRoad, locality, suburb, city, statePin, country].filter(Boolean);
+        const deduped = [];
+        const seen = new Set();
+        for (const p of rawParts) {
+          const norm = p.trim().toLowerCase();
+          if (norm && !seen.has(norm)) {
+            seen.add(norm);
+            deduped.push(p.trim());
+          }
+        }
+        const formatted = deduped.length > 1 ? deduped.join(', ') : (json.display_name || '');
+
+        return res.json({
+          displayName: formatted || json.display_name || '',
+          rawDisplayName: json.display_name || '',
+          address: a,
+          lat: parseFloat(lat),
+          lng: parseFloat(lng)
+        });
+      } catch (err) {
+        return res.status(500).json({ error: 'Failed to parse geocode data' });
+      }
+    });
+  });
+
+  reqObj.on('error', (err) => {
+    console.warn('[Geocode Proxy Error]:', err.message);
+    res.status(502).json({ error: err.message });
+  });
+
+  reqObj.on('timeout', () => {
+    reqObj.destroy();
+    res.status(504).json({ error: 'Geocode request timed out' });
+  });
+});
+
+app.get('/api/geocode/search', (req, res) => {
+  const { q } = req.query;
+  if (!q) return res.json([]);
+  const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&addressdetails=1&limit=5`;
+  const options = {
+    headers: {
+      'User-Agent': 'SpagyloCRM-Attendance/1.0 (contact@spagylo.com)',
+      'Accept-Language': 'en'
+    },
+    timeout: 6000
+  };
+  const r = https.get(url, options, (apiRes) => {
+    let data = '';
+    apiRes.on('data', chunk => data += chunk);
+    apiRes.on('end', () => {
+      try {
+        const list = JSON.parse(data);
+        res.json(list.map(item => ({
+          displayName: item.display_name,
+          lat: parseFloat(item.lat),
+          lng: parseFloat(item.lon)
+        })));
+      } catch (err) {
+        res.status(500).json({ error: 'Parse failed' });
+      }
+    });
+  });
+  r.on('error', err => res.status(502).json({ error: err.message }));
+});
+
+const ATTENDANCE_PHOTO_RETENTION_DAYS = 7;
+let lastAttendancePhotoCleanupAt = 0;
+
+function getAttendancePhotoCutoffDate() {
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - ATTENDANCE_PHOTO_RETENTION_DAYS);
+  cutoff.setHours(0, 0, 0, 0);
+  return cutoff;
+}
+
+function isAttendancePhotoExpired(dateValue) {
+  if (!dateValue) return false;
+  const parsed = new Date(dateValue);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return parsed < getAttendancePhotoCutoffDate();
+}
+
+async function cleanupExpiredAttendancePhotos(force = false) {
+  const now = Date.now();
+  if (!force && now - lastAttendancePhotoCleanupAt < 15 * 60 * 1000) {
+    return;
+  }
+  lastAttendancePhotoCleanupAt = now;
+  const cutoff = getAttendancePhotoCutoffDate();
+  const cutoffKey = cutoff.toISOString().slice(0, 10);
+
+  try {
+    if (prisma.attendance) {
+      await prisma.attendance.updateMany({
+        where: {
+          date: { lt: cutoff },
+          OR: [{ photoUrl: { not: null } }, { outPhotoUrl: { not: null } }]
+        },
+        data: { photoUrl: null, outPhotoUrl: null }
+      });
+    }
+  } catch (err) {
+    console.warn('[Attendance] Photo retention cleanup failed in DB:', err.message);
+  }
+
+  try {
+    const list = getLocalAttendance();
+    if (list.length > 0) {
+      let changed = false;
+      const updated = list.map(rec => {
+        const recKey = String(rec.date || '').slice(0, 10);
+        if ((rec.photoUrl || rec.outPhotoUrl) && recKey && recKey < cutoffKey) {
+          changed = true;
+          return { ...rec, photoUrl: null, outPhotoUrl: null };
+        }
+        return rec;
+      });
+      if (changed) saveLocalAttendance(updated);
+    }
+  } catch (err) {
+    console.warn('[Attendance] Photo retention cleanup failed in local storage:', err.message);
+  }
+}
+
 app.get('/api/attendance', async (req, res) => {
   try {
-    const attendance = await prisma.attendance.findMany({
-      orderBy: { createdAt: 'desc' }
-    });
-    res.json(attendance);
+    await cleanupExpiredAttendancePhotos();
+    const { empId, startDate, endDate, month, year, compact } = req.query;
+    const isCompact = compact === 'true';
+    let whereClause = {};
+
+    if (empId) {
+      whereClause.empId = empId;
+    }
+
+    if (startDate && endDate) {
+      const start = new Date(startDate);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(endDate);
+      end.setHours(23, 59, 59, 999);
+      whereClause.date = { gte: start, lte: end };
+    } else if (month && year) {
+      const start = new Date(parseInt(year), parseInt(month) - 1, 1);
+      const end = new Date(parseInt(year), parseInt(month), 0, 23, 59, 59, 999);
+      whereClause.date = { gte: start, lte: end };
+    }
+
+    try {
+      if (prisma.attendance) {
+        const attendance = await prisma.attendance.findMany({
+          where: Object.keys(whereClause).length > 0 ? whereClause : undefined,
+          ...(isCompact ? {
+            select: {
+              id: true,
+              name: true,
+              empId: true,
+              role: true,
+              destination: true,
+              date: true,
+              checkIn: true,
+              checkOut: true,
+              breakTime: true,
+              totalWorkingHrs: true,
+              outTimeHrs: true,
+              status: true,
+              location: true,
+              outLocation: true,
+              createdAt: true
+            }
+          } : {}),
+          orderBy: { date: 'desc' }
+        });
+        return res.json(attendance);
+      }
+    } catch (dbErr) {
+      console.warn('[Attendance] DB query failed, falling back to local file storage:', dbErr.message);
+    }
+
+    // Local file fallback
+    let list = getLocalAttendance();
+    if (empId) {
+      list = list.filter(a => a.empId === empId);
+    }
+    if (startDate && endDate) {
+      const s = new Date(startDate).getTime();
+      const e = new Date(endDate).getTime();
+      list = list.filter(a => {
+        const t = new Date(a.date).getTime();
+        return t >= s && t <= e;
+      });
+    }
+    list.sort((a, b) => new Date(b.date) - new Date(a.date));
+    res.json(list);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
+
+app.get('/api/attendance/:id/photo', async (req, res) => {
+  try {
+    const id = req.params.id;
+    if (prisma.attendance) {
+      const rec = await prisma.attendance.findUnique({
+        where: { id },
+        select: { id: true, date: true, photoUrl: true, outPhotoUrl: true }
+      });
+      if (rec) {
+        if (isAttendancePhotoExpired(rec.date)) {
+          if (rec.photoUrl || rec.outPhotoUrl) {
+            await prisma.attendance.update({
+              where: { id },
+              data: { photoUrl: null, outPhotoUrl: null }
+            }).catch(() => {});
+          }
+          return res.json({ id: rec.id, photoUrl: null, outPhotoUrl: null, expired: true });
+        }
+        return res.json({ id: rec.id, photoUrl: rec.photoUrl || null, outPhotoUrl: rec.outPhotoUrl || null, expired: false });
+      }
+    }
+    const list = getLocalAttendance();
+    const foundIndex = list.findIndex(a => a.id === id);
+    if (foundIndex === -1) return res.status(404).json({ error: 'Attendance record not found' });
+    const found = list[foundIndex];
+    if (isAttendancePhotoExpired(found.date)) {
+      if (found.photoUrl || found.outPhotoUrl) {
+        list[foundIndex] = { ...found, photoUrl: null, outPhotoUrl: null };
+        saveLocalAttendance(list);
+      }
+      return res.json({ id: found.id, photoUrl: null, outPhotoUrl: null, expired: true });
+    }
+    res.json({ id: found.id, photoUrl: found.photoUrl || null, outPhotoUrl: found.outPhotoUrl || null, expired: false });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+const ATTENDANCE_DB_FIELDS = [
+  'name', 'empId', 'role', 'destination', 'date',
+  'checkIn', 'checkOut', 'breakTime', 'totalWorkingHrs',
+  'outTimeHrs', 'status', 'photoUrl', 'location',
+  'outPhotoUrl', 'outLocation'
+];
+
+function pickAttendanceDbData(raw) {
+  const clean = {};
+  for (const key of ATTENDANCE_DB_FIELDS) {
+    if (raw[key] !== undefined) {
+      clean[key] = raw[key];
+    }
+  }
+  return clean;
+}
 
 app.post('/api/attendance', async (req, res) => {
   try {
-    const attendance = await prisma.attendance.create({
-      data: {
-        ...req.body,
-        date: new Date(req.body.date)
+    const data = { ...req.body };
+    if (data.checkIn && data.checkOut && !data.totalWorkingHrs) {
+      data.totalWorkingHrs = calculateWorkingHours(data.checkIn, data.checkOut);
+    }
+
+    try {
+      if (prisma.attendance) {
+        const dbData = pickAttendanceDbData(data);
+        dbData.date = new Date(data.date || new Date());
+        const record = await prisma.attendance.create({
+          data: dbData
+        });
+        clearApiCache('attendance');
+        return res.json(record);
       }
-    });
-    res.json(attendance);
+    } catch (dbErr) {
+      console.warn('[Attendance] DB create failed, saving to local file storage:', dbErr.message);
+    }
+
+    // Local fallback
+    const list = getLocalAttendance();
+    const newRecord = {
+      id: 'att_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+      name: data.name || 'Employee',
+      empId: data.empId || '',
+      role: data.role || 'Employee',
+      destination: data.destination || '',
+      date: new Date(data.date || new Date()).toISOString().split('T')[0],
+      checkIn: data.checkIn || null,
+      checkOut: data.checkOut || null,
+      breakTime: data.breakTime || '',
+      totalWorkingHrs: data.totalWorkingHrs || '',
+      outTimeHrs: data.outTimeHrs || '',
+      status: data.status || 'Present',
+      photoUrl: data.photoUrl || null,
+      location: data.location || null,
+      outPhotoUrl: data.outPhotoUrl || null,
+      outLocation: data.outLocation || null,
+      createdAt: new Date().toISOString()
+    };
+    list.unshift(newRecord);
+    saveLocalAttendance(list);
+    clearApiCache('attendance');
+    res.json(newRecord);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1324,16 +1435,911 @@ app.post('/api/attendance', async (req, res) => {
 
 app.put('/api/attendance/:id', async (req, res) => {
   try {
-    // Optional: parse date string if it exists in the update payload
+    const id = req.params.id;
     let updateData = { ...req.body };
     if (updateData.date) {
       updateData.date = new Date(updateData.date);
     }
-    const attendance = await prisma.attendance.update({
-      where: { id: req.params.id },
+
+    try {
+      if (prisma.attendance) {
+        const dbUpdateData = pickAttendanceDbData(updateData);
+        // Auto-calculate working hours if checkOut is set and totalWorkingHrs is missing
+        if (dbUpdateData.checkOut && !dbUpdateData.totalWorkingHrs) {
+          const existing = await prisma.attendance.findUnique({ where: { id } }).catch(() => null);
+          if (existing && existing.checkIn) {
+            dbUpdateData.totalWorkingHrs = calculateWorkingHours(existing.checkIn, dbUpdateData.checkOut);
+          }
+        }
+
+        const attendance = await prisma.attendance.update({
+          where: { id },
+          data: dbUpdateData
+        });
+        clearApiCache('attendance');
+        return res.json(attendance);
+      }
+    } catch (dbErr) {
+      console.warn('[Attendance] DB update failed, saving to local file storage:', dbErr.message);
+    }
+
+    // Local fallback
+    const list = getLocalAttendance();
+    const index = list.findIndex(a => a.id === id);
+    if (index === -1) {
+      return res.status(404).json({ error: 'Attendance record not found' });
+    }
+
+    const existing = list[index];
+    if (updateData.checkOut && !updateData.totalWorkingHrs && existing.checkIn) {
+      updateData.totalWorkingHrs = calculateWorkingHours(existing.checkIn, updateData.checkOut);
+    }
+
+    list[index] = {
+      ...existing,
+      ...updateData,
+      date: updateData.date ? new Date(updateData.date).toISOString().split('T')[0] : existing.date
+    };
+    saveLocalAttendance(list);
+    clearApiCache('attendance');
+    res.json(list[index]);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/attendance/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    try {
+      if (prisma.attendance) {
+        await prisma.attendance.delete({ where: { id } });
+        clearApiCache('attendance');
+        return res.json({ success: true });
+      }
+    } catch (dbErr) {
+      console.warn('[Attendance] DB delete failed, removing from local file storage:', dbErr.message);
+    }
+
+    const list = getLocalAttendance();
+    const filtered = list.filter(a => a.id !== id);
+    saveLocalAttendance(filtered);
+    clearApiCache('attendance');
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 4b. Company Calendar & Custom Holidays (Supabase PostgreSQL via Prisma)
+app.get('/api/holidays', async (req, res) => {
+  try {
+    const list = await prisma.holiday.findMany({
+      orderBy: { date: 'asc' }
+    });
+    res.json(list);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Holiday calendars are maintained for two years at most: the current year and the next.
+// Other years are view-only; their holidays are kept because attendance history reads them.
+const isManagedHolidayDate = (date) => {
+  const thisYear = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(new Date()));
+  const match = /^(\d{4})-\d{2}-\d{2}$/.exec(String(date));
+  return !!match && [thisYear, thisYear + 1].includes(Number(match[1]));
+};
+const HOLIDAY_YEAR_ERROR = 'Holidays can only be changed for the current year and the next year.';
+
+app.post('/api/holidays', async (req, res) => {
+  try {
+    const data = req.body;
+    if (!data.date || !data.name) {
+      return res.status(400).json({ error: 'Date and Name are required.' });
+    }
+    if (!isManagedHolidayDate(data.date)) {
+      return res.status(400).json({ error: HOLIDAY_YEAR_ERROR });
+    }
+    await prisma.holiday.deleteMany({
+      where: {
+        date: String(data.date),
+        isWorkingDay: true
+      }
+    });
+    const newHoliday = await prisma.holiday.create({
+      data: {
+        id: 'hol_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+        date: String(data.date),
+        name: String(data.name),
+        category: data.category || 'Company Holiday',
+        icon: data.icon || '🏢',
+        description: data.description || '',
+        isLeave: data.isLeave !== false,
+        isWorkingDay: !!data.isWorkingDay,
+        isOverride: !!data.isOverride
+      }
+    });
+    res.json(newHoliday);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/holidays/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const data = req.body;
+    const existing = await prisma.holiday.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Holiday not found.' });
+    }
+    if (!isManagedHolidayDate(existing.date) || !isManagedHolidayDate(data.date || existing.date)) {
+      return res.status(400).json({ error: HOLIDAY_YEAR_ERROR });
+    }
+    const updated = await prisma.holiday.update({
+      where: { id },
+      data: {
+        date: data.date || existing.date,
+        name: data.name !== undefined ? data.name : existing.name,
+        category: data.category || existing.category,
+        icon: data.icon || existing.icon,
+        description: data.description !== undefined ? data.description : existing.description,
+        isLeave: data.isLeave !== undefined ? !!data.isLeave : existing.isLeave
+      }
+    });
+    res.json(updated);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete a whole year's calendar: every holiday and working-day entry in it (Admin only)
+app.delete('/api/holidays/year/:year', verifyBrowserToken, async (req, res) => {
+  try {
+    if (!(req.browserUser.role || '').toLowerCase().includes('admin')) {
+      return res.status(403).json({ error: 'Only Admins can delete a calendar.' });
+    }
+    const { year } = req.params;
+    if (!isManagedHolidayDate(`${year}-01-01`)) {
+      return res.status(400).json({ error: HOLIDAY_YEAR_ERROR });
+    }
+    const { count } = await prisma.holiday.deleteMany({ where: { date: { startsWith: `${year}-` } } });
+    res.json({ success: true, count });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/holidays/:id', async (req, res) => {
+  try {
+    const existing = await prisma.holiday.findUnique({ where: { id: req.params.id } });
+    if (existing && !isManagedHolidayDate(existing.date)) {
+      return res.status(400).json({ error: HOLIDAY_YEAR_ERROR });
+    }
+    await prisma.holiday.deleteMany({ where: { id: req.params.id } });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Admin Holiday Override: Mark a public holiday as an office working day or vice versa
+app.post('/api/holidays/override', async (req, res) => {
+  try {
+    const { date, name, category, isWorkingDay } = req.body;
+    if (!date) return res.status(400).json({ error: 'Date is required.' });
+    if (!isManagedHolidayDate(date)) return res.status(400).json({ error: HOLIDAY_YEAR_ERROR });
+    const existing = await prisma.holiday.findFirst({ where: { date: String(date) } });
+
+    if (existing) {
+      const updated = await prisma.holiday.update({
+        where: { id: existing.id },
+        data: {
+          name: name || existing.name,
+          category: category || existing.category,
+          isWorkingDay: !!isWorkingDay,
+          isLeave: !isWorkingDay,
+          isOverride: true
+        }
+      });
+      return res.json(updated);
+    }
+
+    const newOverride = await prisma.holiday.create({
+      data: {
+        id: 'hol_ovr_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+        date: String(date),
+        name: name || 'Public Holiday',
+        category: category || 'Public Holiday',
+        icon: isWorkingDay ? '🏢' : '🎉',
+        isWorkingDay: !!isWorkingDay,
+        isLeave: !isWorkingDay,
+        isOverride: true,
+        description: isWorkingDay ? 'Marked as Company Working Day by Admin' : 'Company Holiday'
+      }
+    });
+    return res.json(newOverride);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 4c. Leave Management & Employee Leave Balances (Supabase PostgreSQL via Prisma)
+const roundLeaveDays = (val) => Math.round((Number(val) || 0) * 100) / 100;
+
+let leaveSchemaEnsured = false;
+async function ensureLeaveSchema() {
+  if (leaveSchemaEnsured) return;
+  try {
+    await prisma.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS public.leave_settings (
+        id TEXT PRIMARY KEY,
+        casual_per_month DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+        sick_per_month DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+        accrual_start_date TEXT,
+        accrual_end_date TEXT,
+        updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+      )`
+    );
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE public.leave_settings
+       ADD COLUMN IF NOT EXISTS accrual_start_date TEXT,
+       ADD COLUMN IF NOT EXISTS accrual_end_date TEXT`
+    );
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO public.leave_settings (id, casual_per_month, sick_per_month, updated_at)
+       VALUES ('default', 0.5, 0.5, NOW()) ON CONFLICT (id) DO NOTHING`
+    );
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE public.leave_balances
+       ADD COLUMN IF NOT EXISTS join_date TEXT,
+       ADD COLUMN IF NOT EXISTS casual_bf DOUBLE PRECISION NOT NULL DEFAULT 0,
+       ADD COLUMN IF NOT EXISTS casual_earn DOUBLE PRECISION NOT NULL DEFAULT 0,
+       ADD COLUMN IF NOT EXISTS casual_bf_manual BOOLEAN NOT NULL DEFAULT false,
+       ADD COLUMN IF NOT EXISTS medical_bf DOUBLE PRECISION NOT NULL DEFAULT 0,
+       ADD COLUMN IF NOT EXISTS medical_earn DOUBLE PRECISION NOT NULL DEFAULT 0,
+       ADD COLUMN IF NOT EXISTS medical_bf_manual BOOLEAN NOT NULL DEFAULT false`
+    );
+    await ensureLeaveAssignmentSchema(prisma);
+    leaveSchemaEnsured = true;
+  } catch (err) {
+    console.error('[Leave Schema Ensure Warning]:', err.message);
+  }
+}
+
+function toDateKeyStr(d) {
+  if (!d) return '';
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)) {
+    return d.slice(0, 10);
+  }
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// `assignment` is the employee's accrual rule and dates; without a rule nothing accrues.
+// Comp-off is added by withCompOff, because it expires day by day.
+function formatLeaveBalanceRow(row, assignment = null, empIdMap = null) {
+  const casualRate = assignment?.casualPerMonth ?? 0;
+  const sickRate = assignment?.sickPerMonth ?? 0;
+
+  const casualEntitlement = roundLeaveDays(casualRate * 12);
+  const casualBf = roundLeaveDays(row.casualBf ?? 0);
+  const casualEarn = roundLeaveDays(row.casualEarn ?? 0);
+  const casualUsed = roundLeaveDays(row.casualUsed ?? 0);
+  const casualTotal = roundLeaveDays(casualBf + casualEarn);
+  const casualBalance = roundLeaveDays(Math.max(0, casualTotal - casualUsed));
+
+  const medicalEntitlement = roundLeaveDays(sickRate * 12);
+  const medicalBf = roundLeaveDays(row.medicalBf ?? 0);
+  const medicalEarn = roundLeaveDays(row.medicalEarn ?? 0);
+  const medicalUsed = roundLeaveDays(row.medicalUsed ?? 0);
+  const medicalTotal = roundLeaveDays(medicalBf + medicalEarn);
+  const medicalBalance = roundLeaveDays(Math.max(0, medicalTotal - medicalUsed));
+
+  const paidTotal = roundLeaveDays(row.paidTotal ?? 0);
+  const paidUsed = roundLeaveDays(row.paidUsed ?? 0);
+
+  return {
+    userId: row.userId,
+    empId: empIdMap?.get(row.userId) || row.empId || '',
+    userName: row.userName,
+    userEmail: row.userEmail || '',
+    role: row.role || 'Employee',
+    designation: row.designation || '',
+    joinDate: row.joinDate || '',
+    year: row.year,
+    accrual: {
+      ruleId: assignment?.ruleId || '',
+      ruleName: assignment?.ruleName || '',
+      startDate: assignment?.accrualStartDate || '',
+      endDate: assignment?.accrualEndDate || ''
+    },
+    casualLeave: {
+      ratePerMonth: casualRate,
+      entitlement: casualEntitlement,
+      bf: casualBf,
+      bfManual: !!row.casualBfManual,
+      earn: casualEarn,
+      taken: casualUsed,
+      total: casualTotal,
+      used: casualUsed,
+      balance: casualBalance
+    },
+    medicalLeave: {
+      ratePerMonth: sickRate,
+      entitlement: medicalEntitlement,
+      bf: medicalBf,
+      bfManual: !!row.medicalBfManual,
+      earn: medicalEarn,
+      taken: medicalUsed,
+      total: medicalTotal,
+      used: medicalUsed,
+      balance: medicalBalance
+    },
+    paidLeave: { total: paidTotal, used: paidUsed, balance: roundLeaveDays(Math.max(0, paidTotal - paidUsed)) },
+    lossOfPay: { totalDays: roundLeaveDays(row.lopDays ?? 0) },
+    updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : new Date().toISOString()
+  };
+}
+
+const currentMonthKey = (now = new Date()) => `${now.getFullYear()}-${now.getMonth() + 1}`;
+// Month in which this process last posted the current year's accruals (a sync that changes nothing
+// leaves the rows' updatedAt alone, so updatedAt by itself cannot tell us)
+let leaveAccrualsPostedMonth = '';
+
+// Recalculate all employee leave balances directly from real DB users, the leave assignment history, BF, and Approved leaves
+async function syncLeaveBalancesWithUsersAndLeaves(targetYear = new Date().getFullYear()) {
+  await ensureLeaveSchema();
+  const now = new Date();
+  let users = [];
+  try {
+    users = await prisma.user.findMany({ orderBy: { createdAt: 'desc' } });
+  } catch (_) {
+    users = [];
+  }
+  const empIdMap = new Map(users.map(u => [u.id, u.empId || '']));
+  const accruals = await postAutoAccruals(prisma, users, targetYear, now);
+
+  const carryoverLimit = (await getCarryoverLimits(prisma))(targetYear);
+  const [existingRows, prevYearRows, leaves, profileJoinDates] = await Promise.all([
+    prisma.leaveBalance.findMany({ where: { year: targetYear } }),
+    prisma.leaveBalance.findMany({ where: { year: targetYear - 1 } }),
+    prisma.leaveRequest.findMany(),
+    getProfileJoinDates(prisma)
+  ]);
+
+  let draftRows = [];
+  if (users && users.length > 0) {
+    for (const u of users) {
+      const uEmail = (u.email || '').toLowerCase();
+      const prev = existingRows.find(
+        b => b.userId === u.id || (uEmail && (b.userEmail || '').toLowerCase() === uEmail)
+      );
+      const prevYearRow = prevYearRows.find(
+        b => b.userId === u.id || (uEmail && (b.userEmail || '').toLowerCase() === uEmail)
+      );
+
+      const joinDate = profileJoinDates.get(u.id) || prev?.joinDate || prevYearRow?.joinDate || toDateKeyStr(u.createdAt) || `${targetYear}-01-01`;
+      const earned = accruals.earnedByUser.get(u.id);
+      const casualEarn = accruals.frozen ? (prev?.casualEarn ?? 0) : (earned?.casual ?? 0);
+      const medicalEarn = accruals.frozen ? (prev?.medicalEarn ?? 0) : (earned?.sick ?? 0);
+
+      const casualBfManual = !!prev?.casualBfManual;
+      const medicalBfManual = !!prev?.medicalBfManual;
+      const { casualBf, sickBf: medicalBf } = limitCarryOver({
+        casual: {
+          manual: casualBfManual,
+          days: casualBfManual
+            ? prev.casualBf
+            : (prevYearRow?.casualBf ?? 0) + (prevYearRow?.casualEarn ?? 0) - (prevYearRow?.casualUsed ?? 0)
+        },
+        sick: {
+          manual: medicalBfManual,
+          days: medicalBfManual
+            ? prev.medicalBf
+            : (prevYearRow?.medicalBf ?? 0) + (prevYearRow?.medicalEarn ?? 0) - (prevYearRow?.medicalUsed ?? 0)
+        },
+        limit: carryoverLimit
+      });
+
+      draftRows.push({
+        id: prev?.id || `lb_${u.id}_${targetYear}`,
+        userId: u.id,
+        empId: u.empId || '',
+        userName: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || 'Employee',
+        userEmail: u.email || '',
+        role: u.role || 'Employee',
+        designation: u.designation || '',
+        joinDate,
+        year: targetYear,
+        casualTotal: roundLeaveDays(casualBf + casualEarn),
+        casualBf,
+        casualEarn,
+        casualBfManual,
+        casualUsed: 0,
+        medicalTotal: roundLeaveDays(medicalBf + medicalEarn),
+        medicalBf,
+        medicalEarn,
+        medicalBfManual,
+        medicalUsed: 0,
+        paidTotal: prev?.paidTotal ?? 0,
+        paidUsed: 0,
+        lopDays: 0,
+        updatedAt: prev?.updatedAt || new Date(),
+        _prev: prev
+      });
+    }
+  } else {
+    draftRows = existingRows.map(b => ({
+      ...b,
+      casualUsed: 0,
+      medicalUsed: 0,
+      paidUsed: 0,
+      lopDays: 0,
+      _prev: b
+    }));
+  }
+
+  // Sum all Approved leaves per employee for targetYear
+  for (const lv of leaves) {
+    if ((lv.status || '').toLowerCase() !== 'approved') continue;
+    const lvYearStr = (lv.startDate || '').slice(0, 4);
+    if (lvYearStr && parseInt(lvYearStr, 10) !== targetYear) continue;
+
+    const lvEmail = (lv.userEmail || '').toLowerCase();
+    const target = draftRows.find(
+      b => b.userId === lv.userId || (lvEmail && (b.userEmail || '').toLowerCase() === lvEmail)
+    );
+    if (!target) continue;
+
+    const days = parseFloat(lv.totalDays) || 0;
+    const typeLower = (lv.leaveType || '').toLowerCase();
+    if (typeLower.includes('casual')) {
+      target.casualUsed = roundLeaveDays(target.casualUsed + days);
+    } else if (typeLower.includes('medical') || typeLower.includes('sick')) {
+      target.medicalUsed = roundLeaveDays(target.medicalUsed + days);
+    } else if (typeLower.includes('paid') || typeLower.includes('privilege')) {
+      target.paidUsed = roundLeaveDays(target.paidUsed + days);
+    } else if (typeLower.includes('loss of pay') || typeLower.includes('unpaid') || typeLower.includes('lop')) {
+      target.lopDays = roundLeaveDays(target.lopDays + days);
+    }
+  }
+
+  // Persist only missing or changed rows to keep reads fast on serverless
+  const pendingWrites = [];
+  for (const row of draftRows) {
+    const prev = row._prev;
+    const changed = !prev ||
+      prev.userName !== row.userName ||
+      (prev.userEmail || '') !== row.userEmail ||
+      (prev.role || 'Employee') !== row.role ||
+      (prev.designation || '') !== row.designation ||
+      (prev.joinDate || '') !== (row.joinDate || '') ||
+      (prev.casualBf ?? 0) !== row.casualBf ||
+      (prev.casualEarn ?? 0) !== row.casualEarn ||
+      (prev.casualTotal ?? 0) !== row.casualTotal ||
+      (prev.casualUsed ?? 0) !== row.casualUsed ||
+      (prev.medicalBf ?? 0) !== row.medicalBf ||
+      (prev.medicalEarn ?? 0) !== row.medicalEarn ||
+      (prev.medicalTotal ?? 0) !== row.medicalTotal ||
+      (prev.medicalUsed ?? 0) !== row.medicalUsed ||
+      (prev.paidUsed ?? 0) !== row.paidUsed ||
+      (prev.lopDays ?? 0) !== row.lopDays;
+
+    if (changed) {
+      const payload = {
+        userName: row.userName,
+        userEmail: row.userEmail,
+        role: row.role,
+        designation: row.designation,
+        joinDate: row.joinDate,
+        casualTotal: row.casualTotal,
+        casualBf: row.casualBf,
+        casualEarn: row.casualEarn,
+        casualBfManual: row.casualBfManual,
+        casualUsed: row.casualUsed,
+        medicalTotal: row.medicalTotal,
+        medicalBf: row.medicalBf,
+        medicalEarn: row.medicalEarn,
+        medicalBfManual: row.medicalBfManual,
+        medicalUsed: row.medicalUsed,
+        paidTotal: row.paidTotal,
+        paidUsed: row.paidUsed,
+        lopDays: row.lopDays
+      };
+      pendingWrites.push(
+        prisma.leaveBalance.upsert({
+          where: { userId_year: { userId: row.userId, year: row.year } },
+          create: { id: row.id, userId: row.userId, year: row.year, ...payload },
+          update: payload
+        })
+      );
+    }
+  }
+
+  const saved = await Promise.all(pendingWrites);
+  const savedByUser = new Map(saved.map(s => [s.userId, s]));
+  const balances = draftRows.map(r => formatLeaveBalanceRow(savedByUser.get(r.userId) || r, accruals.assignmentsByUser.get(r.userId), empIdMap));
+  return withCompOff(prisma, balances, targetYear);
+}
+
+// Recalculate from fromYear up to the current year, in order, because each year's unused leave
+// becomes the next year's BF. Years before the assignment history began are left untouched.
+// Returns the current year's balances.
+async function resyncLeaveBalancesFromYear(fromYear) {
+  await ensureLeaveSchema();
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const firstYear = Math.min(currentYear, Math.max(fromYear, await getLedgerStartYear(prisma)));
+  let balances = [];
+  for (let year = firstYear; year <= currentYear; year += 1) {
+    balances = await syncLeaveBalancesWithUsersAndLeaves(year);
+  }
+  leaveAccrualsPostedMonth = currentMonthKey(now);
+  return balances;
+}
+
+// Recalculate one year after a change to it, then the later years whose BF depends on it
+async function refreshLeaveYear(year) {
+  await syncLeaveBalancesWithUsersAndLeaves(year);
+  if (year < new Date().getFullYear()) await resyncLeaveBalancesFromYear(year);
+}
+
+// Post this month's accruals unless this process already has. Starts from the previous year so a
+// December nobody looked at is still credited and carried forward.
+async function refreshCurrentLeaveBalances() {
+  if (leaveAccrualsPostedMonth === currentMonthKey()) return;
+  await resyncLeaveBalancesFromYear(new Date().getFullYear() - 1);
+}
+
+// The employee exists by now, so a problem here is logged rather than failing the request. They then
+// show as "Not assigned" in Leave Assignment.
+async function assignLeaveRuleToNewEmployee(user, actor, { ruleId, startDate } = {}) {
+  try {
+    await ensureLeaveSchema();
+    if (await assignInitialRule(prisma, { user, ruleId, startDate, actor })) {
+      await resyncLeaveBalancesFromYear(await getLedgerStartYear(prisma));
+    }
+  } catch (error) {
+    console.error('[Leave Rule Assignment Error]', error.message);
+  }
+}
+
+const leaveAuth = createLeaveAuth(prisma, JWT_SECRET);
+registerLeaveAssignmentRoutes(app, prisma, {
+  ...leaveAuth,
+  ensureSchema: ensureLeaveSchema,
+  refreshBalances: refreshCurrentLeaveBalances,
+  resyncFromYear: resyncLeaveBalancesFromYear,
+  refreshYear: refreshLeaveYear
+});
+
+// Company policies
+registerPolicyRoutes(app, prisma, { JWT_SECRET });
+
+// Employee directory, profiles, onboarding and exit
+registerEmployeeRoutes(app, prisma, {
+  JWT_SECRET,
+  createUser: async ({ password, ...data }) => createUserRecord(prisma, { ...data, password: await hashPassword(password) }),
+  issueTemporaryPassword,
+  documentStatus: async (user) => {
+    await ensureEmployeeDocumentSchema(prisma); // Also reloads the standard document list
+    return computeEmployeeDocumentStatus(
+      toVisibleDocuments(await prisma.employeeDocument.findMany({ where: { employeeId: user.id } }), user.role)
+    );
+  },
+  sendEmail: sendBrandedEmail,
+  appUrl: getAppUrl,
+  assignDocuments: (userId, adminId) => addRequiredDocumentsForEmployee(prisma, userId, null, adminId), // The standard list
+  visibleDocuments: toVisibleDocuments,
+  ensureLeaveSchema,
+  recordLeaveEntry: (entry) => recordManualEntry(prisma, entry),
+  assignLeaveRule: assignLeaveRuleToNewEmployee,
+  getLeaveRecord: async (userId) => {
+    await ensureLeaveSchema();
+    await refreshCurrentLeaveBalances();
+    return getLeaveRecord(prisma, userId);
+  },
+  resyncLeave: async () => resyncLeaveBalancesFromYear(await getLedgerStartYear(prisma))
+});
+
+// GET /api/leaves/balances (supports ?year=2026 & ?sync=true)
+app.get('/api/leaves/balances', async (req, res) => {
+  try {
+    await ensureLeaveSchema();
+    const { userId, email, sync, year } = req.query;
+    const now = new Date();
+    const targetYear = parseInt(year, 10) || now.getFullYear();
+
+    let balances;
+    if (sync === 'true') {
+      balances = await syncLeaveBalancesWithUsersAndLeaves(targetYear);
+    } else {
+      const [existingRows, dbUsers, assignmentsByUser] = await Promise.all([
+        prisma.leaveBalance.findMany({ where: { year: targetYear }, orderBy: { userName: 'asc' } }),
+        prisma.user.findMany({ select: { id: true, empId: true } }),
+        getAssignmentsByUser(prisma)
+      ]);
+      const empIdMap = new Map(dbUsers.map(u => [u.id, u.empId || '']));
+      const needsAccrualRefresh =
+        existingRows.length === 0 ||
+        existingRows.length !== dbUsers.length ||
+        existingRows.some(r => {
+          if (!r.joinDate) return true;
+          if (targetYear === now.getFullYear() && leaveAccrualsPostedMonth !== currentMonthKey(now)) {
+            const uDate = new Date(r.updatedAt);
+            return uDate.getFullYear() !== now.getFullYear() || uDate.getMonth() !== now.getMonth();
+          }
+          return false;
+        });
+
+      if (needsAccrualRefresh) {
+        balances = targetYear === now.getFullYear()
+          ? await resyncLeaveBalancesFromYear(targetYear - 1)
+          : await syncLeaveBalancesWithUsersAndLeaves(targetYear);
+      } else {
+        balances = await withCompOff(
+          prisma,
+          existingRows.map(r => formatLeaveBalanceRow(r, assignmentsByUser.get(r.userId), empIdMap)),
+          targetYear
+        );
+      }
+    }
+
+    if (userId || email) {
+      const emailLower = (email || '').toLowerCase();
+      let match = balances.find(
+        b => (userId && b.userId === userId) || (emailLower && (b.userEmail || '').toLowerCase() === emailLower)
+      );
+      if (!match && sync !== 'true') {
+        const synced = await syncLeaveBalancesWithUsersAndLeaves(targetYear);
+        match = synced.find(
+          b => (userId && b.userId === userId) || (emailLower && (b.userEmail || '').toLowerCase() === emailLower)
+        );
+      }
+      return res.json(match || null);
+    }
+    res.json(balances);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// PUT /api/leaves/balances/:userId (Admin adjustment for Join Date & Bring Forward BF)
+app.put('/api/leaves/balances/:userId', leaveAuth.requireAdmin, async (req, res) => {
+  try {
+    await ensureLeaveSchema();
+    const { userId } = req.params;
+    const body = req.body;
+    const targetYear = parseInt(body.year || req.query.year, 10) || new Date().getFullYear();
+
+    await syncLeaveBalancesWithUsersAndLeaves(targetYear);
+
+    const existing = await prisma.leaveBalance.findUnique({
+      where: { userId_year: { userId, year: targetYear } }
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Employee balance record not found' });
+    }
+
+    const updateData = {};
+    if (body.joinDate !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.joinDate))) {
+      updateData.joinDate = String(body.joinDate);
+    }
+    if (body.casualLeave?.bf !== undefined) {
+      updateData.casualBf = Math.max(0, roundLeaveDays(body.casualLeave.bf));
+      updateData.casualBfManual = body.casualLeave?.bfManual !== false;
+    }
+    if (body.medicalLeave?.bf !== undefined) {
+      updateData.medicalBf = Math.max(0, roundLeaveDays(body.medicalLeave.bf));
+      updateData.medicalBfManual = body.medicalLeave?.bfManual !== false;
+    }
+
+    await prisma.leaveBalance.update({
+      where: { userId_year: { userId, year: targetYear } },
       data: updateData
     });
-    res.json(attendance);
+    if (updateData.joinDate) await saveJoinDate(prisma, userId, updateData.joinDate);
+
+    // Bring-forward edits are manual leave assignments too, so record what changed
+    const bfChanges = [
+      ['Casual Leave', updateData.casualBf, existing.casualBf],
+      ['Sick Leave', updateData.medicalBf, existing.medicalBf]
+    ];
+    for (const [leaveType, next, previous] of bfChanges) {
+      const days = next === undefined ? 0 : roundLeaveDays(next - (previous ?? 0));
+      if (days === 0) continue;
+      await recordManualEntry(prisma, {
+        user: { id: userId, fullName: existing.userName },
+        admin: req.leaveUser,
+        entryType: 'Bring Forward',
+        leaveType,
+        days,
+        year: targetYear,
+        effectiveDate: `${targetYear}-01-01`,
+        remarks: `Brought forward changed from ${roundLeaveDays(previous)} to ${next}`
+      });
+    }
+
+    const synced = await syncLeaveBalancesWithUsersAndLeaves(targetYear);
+    const updatedRow = synced.find(b => b.userId === userId);
+    res.json(updatedRow || null);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/leaves
+app.get('/api/leaves', async (req, res) => {
+  try {
+    const { userId, status, year } = req.query;
+    let list = await prisma.leaveRequest.findMany({
+      where: {
+        ...(userId && { userId: String(userId) }),
+        ...(year && { startDate: { startsWith: String(year) } })
+      }
+    });
+
+    if (status && status !== 'ALL') {
+      list = list.filter(l => (l.status || '').toLowerCase() === status.toLowerCase());
+    }
+
+    list.sort((a, b) => new Date(b.appliedOn || b.startDate) - new Date(a.appliedOn || a.startDate));
+    res.json(list);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/leaves (Apply for leave — validates the available balance for Casual, Sick & Comp-Off leave)
+app.post('/api/leaves', async (req, res) => {
+  try {
+    const data = req.body;
+    if (!data.userId || !data.startDate || !data.endDate || !data.leaveType) {
+      return res.status(400).json({ error: 'User, Start Date, End Date, and Leave Type are required.' });
+    }
+
+    const totalDays = roundLeaveDays(parseFloat(data.totalDays) || 0);
+    if (totalDays <= 0) {
+      return res.status(400).json({ error: 'Leave duration must be greater than 0 days.' });
+    }
+
+    const typeLower = String(data.leaveType).toLowerCase();
+    const isCasual = typeLower.includes('casual');
+    const isSick = typeLower.includes('medical') || typeLower.includes('sick');
+    const isCompOff = typeLower.includes('comp');
+    const leaveYear = parseInt(String(data.startDate).slice(0, 4), 10) || new Date().getFullYear();
+
+    if (isCompOff) {
+      await syncLeaveBalancesWithUsersAndLeaves(leaveYear); // The carry-over limit depends on that year's BF
+      const available = await getCompOffAvailable(prisma, String(data.userId), {
+        start: String(data.startDate), end: String(data.endDate), days: totalDays
+      });
+      if (totalDays > available) {
+        return res.status(400).json({
+          error: `Only ${available} Comp-Off day(s) can be used on these dates, and ${totalDays} were requested. A comp-off expires ${COMP_OFF_EXPIRY_MONTHS} months after the day worked.`
+        });
+      }
+    } else if (isCasual || isSick) {
+      const synced = await syncLeaveBalancesWithUsersAndLeaves(leaveYear);
+      const userEmailLower = (data.userEmail || '').toLowerCase();
+      const userBal = synced.find(
+        b => b.userId === String(data.userId) || (userEmailLower && (b.userEmail || '').toLowerCase() === userEmailLower)
+      );
+
+      const pendingRequests = await prisma.leaveRequest.findMany({
+        where: {
+          userId: String(data.userId),
+          status: 'Pending',
+          startDate: { startsWith: String(leaveYear) }
+        }
+      });
+
+      const pendingSameType = pendingRequests.reduce((sum, r) => {
+        const rtl = (r.leaveType || '').toLowerCase();
+        if (isCasual && rtl.includes('casual')) return sum + (parseFloat(r.totalDays) || 0);
+        if (isSick && (rtl.includes('medical') || rtl.includes('sick'))) return sum + (parseFloat(r.totalDays) || 0);
+        return sum;
+      }, 0);
+
+      const rawBal = isCasual
+        ? (userBal?.casualLeave?.balance ?? 0)
+        : (userBal?.medicalLeave?.balance ?? 0);
+      const available = Math.max(0, roundLeaveDays(rawBal - pendingSameType));
+
+      if (totalDays > available) {
+        return res.status(400).json({
+          error: `Insufficient ${data.leaveType} balance. Available: ${available} day(s), Requested: ${totalDays} day(s). Please apply within your available balance or choose Loss of Pay.`
+        });
+      }
+    }
+
+    const isApproved = data.status === 'Approved';
+
+    const newLeave = await prisma.leaveRequest.create({
+      data: {
+        id: 'LV-' + Date.now(),
+        userId: String(data.userId),
+        userName: data.userName || 'Employee',
+        userEmail: data.userEmail || '',
+        leaveType: String(data.leaveType),
+        startDate: String(data.startDate),
+        endDate: String(data.endDate),
+        dayType: data.dayType || 'Full Day',
+        totalDays,
+        reason: data.reason || '',
+        status: data.status || 'Pending',
+        appliedOn: new Date(),
+        actionBy: isApproved ? (data.actionBy || 'Admin') : null,
+        actionDate: isApproved ? new Date() : null,
+        rejectionReason: null
+      }
+    });
+
+    if (newLeave.status === 'Approved') {
+      await refreshLeaveYear(leaveYear);
+    }
+
+    res.json(newLeave);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// PUT /api/leaves/:id/status (Approve or Reject leave)
+app.put('/api/leaves/:id/status', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, rejectionReason, actionBy } = req.body;
+
+    const existing = await prisma.leaveRequest.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Leave request not found' });
+    }
+
+    const updated = await prisma.leaveRequest.update({
+      where: { id },
+      data: {
+        status,
+        rejectionReason: rejectionReason || null,
+        actionBy: actionBy || 'Admin',
+        actionDate: new Date()
+      }
+    });
+
+    if (existing.status !== status && (existing.status === 'Approved' || status === 'Approved')) {
+      const leaveYear = parseInt(String(existing.startDate || '').slice(0, 4), 10) || new Date().getFullYear();
+      await refreshLeaveYear(leaveYear);
+    }
+
+    res.json(updated);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// DELETE /api/leaves/:id (Cancel leave request)
+app.delete('/api/leaves/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = await prisma.leaveRequest.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Leave request not found' });
+    }
+
+    await prisma.leaveRequest.delete({ where: { id } });
+
+    if (existing.status === 'Approved') {
+      const leaveYear = parseInt(String(existing.startDate || '').slice(0, 4), 10) || new Date().getFullYear();
+      await refreshLeaveYear(leaveYear);
+    }
+
+    res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1998,6 +3004,31 @@ app.get('/api/tasks', async (req, res) => {
       return res.json(tasks);
     }
 
+    if (scope === 'calendar') {
+      where.dueDate = { not: null };
+      where.OR = [
+        { status: null },
+        { status: { notIn: ['Archived', 'Archive'] } }
+      ];
+      const tasks = await prisma.task.findMany({
+        where,
+        orderBy: { dueDate: 'asc' },
+        select: {
+          id: true,
+          taskNo: true,
+          title: true,
+          status: true,
+          priority: true,
+          dueDate: true,
+          projectRef: { select: { name: true } }
+        }
+      });
+      return res.json(tasks.map(({ projectRef, ...t }) => ({
+        ...t,
+        projectName: projectRef?.name || ''
+      })));
+    }
+
     if (status === 'Archived') {
       where.status = { in: ['Archived', 'Archive'] };
     } else if (excludeArchived === 'true') {
@@ -2500,7 +3531,7 @@ app.put('/api/tasks/:id', async (req, res) => {
           }
 
           if (creatorEmail) {
-            const frontendUrl = process.env.FRONTEND_URL || 'https://crm.spagylo.com';
+            const frontendUrl = getAppUrl(); // This environment's address (see appUrl.js)
             const route = task.id ? `/tasks/${task.id}` : '/tasks';
             
             // Resolve updater's name
@@ -4227,45 +5258,6 @@ app.get('/api/reports/status-based', async (req, res) => {
   }
 });
 
-// 13. Role Permissions (always live DB data across local & Vercel instances)
-app.get('/api/roles/permissions', async (req, res) => {
-  try {
-    const perms = await prisma.rolePermission.findMany();
-    res.json(perms);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post('/api/roles/permissions', async (req, res) => {
-  const { role, data } = req.body;
-  try {
-    const perm = await prisma.rolePermission.upsert({
-      where: { role },
-      update: { data },
-      create: { role, data }
-    });
-    res.json(perm);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.delete('/api/roles/permissions/:role', async (req, res) => {
-  const { role } = req.params;
-  console.log(`Deleting role: ${role}`);
-  try {
-    await prisma.rolePermission.deleteMany({
-      where: { role }
-    });
-    res.json({ message: `Role ${role} deleted` });
-  } catch (error) {
-    console.error('Delete error:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-
 // 13. Project Attachments
 app.get('/api/projects/:projectId/attachments', async (req, res) => {
   try {
@@ -4359,6 +5351,10 @@ app.post('/api/browser/login', async (req, res) => {
     const isMatch = user ? await verifyPassword(password, user.password) : false;
     if (!user || !isMatch) return res.status(401).json({ error: 'Invalid email or password' });
     if (user.status !== 'Active') return res.status(403).json({ error: 'Account is inactive or pending approval' });
+    if (await isPasswordChangeRequired(prisma, user.id)) {
+      return res.status(403).json({ error: 'Sign in to the CRM website first to choose your password.' });
+    }
+    if (isProspective(user)) return res.status(403).json({ error: 'The extension is available once you join.' });
 
     const token = signBrowserToken(user);
     res.json({
@@ -5043,6 +6039,8 @@ async function fixDuplicateTaskNumbers() {
   }
 }
 
+registerEmployeeDocumentRoutes(app, prisma, { JWT_SECRET });
+
 app.post('/api/admin/fix-duplicate-task-nos', async (req, res) => {
   const fixed = await fixDuplicateTaskNumbers();
   res.json({ success: true, fixedCount: fixed });
@@ -5051,10 +6049,15 @@ app.post('/api/admin/fix-duplicate-task-nos', async (req, res) => {
 app.listen(PORT, () => {
   console.log(`Server is running on http://localhost:${PORT}`);
   selfHealingPromise.finally(async () => {
+    await ensureLeaveSchema();
+    await ensureEmployeeDocumentSchema(prisma);
+    await refreshCurrentLeaveBalances().catch(err => console.error('[Leave Accrual] Startup refresh failed:', err.message));
+    await cleanupExpiredAttendancePhotos(true);
     await fixDuplicateTaskNumbers();
     await checkAndGenerateRecurringTasks();
   });
   setInterval(checkAndGenerateRecurringTasks, 300000); // Check every 5 minutes without hammering DB
+  setInterval(() => cleanupExpiredAttendancePhotos(true), 3600000); // Clean up attendance selfies older than 7 days hourly
 });
 
 module.exports = app;

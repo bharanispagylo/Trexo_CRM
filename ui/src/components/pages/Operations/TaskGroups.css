@@ -575,7 +575,11 @@
 /* ── Mobile Responsive Layout Overrides for Task Groups ── */
 @media (max-width: 768px) {
   .tg-page-container {
-    padding: 1rem 0.75rem;
+    padding: 0.85rem 0.75rem 5.5rem 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
   }
 
   .tg-header-row {
@@ -585,25 +589,28 @@
   .tg-actions-area {
     width: 100%;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 0.75rem;
+    align-items: stretch;
+    gap: 0.65rem;
   }
 
   .tg-search-wrapper {
-    width: auto;
+    width: 100%;
+    box-sizing: border-box;
   }
 
   .tg-search-input {
-    width: 240px !important;
+    width: 100% !important;
     min-width: unset !important;
+    box-sizing: border-box;
   }
 
   .tg-search-input:focus {
-    width: 240px !important;
+    width: 100% !important;
   }
 
   .tg-btn-primary {
-    width: auto;
+    width: 100%;
+    justify-content: center;
   }
 
   .tg-tabs-nav {

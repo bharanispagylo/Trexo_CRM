@@ -1,0 +1,370 @@
+[
+  {
+    "role": "Admin",
+    "data": {
+      "dashboard": {
+        "view": "All"
+      },
+      "tasks": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "taskGroups": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "projects": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "teams": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "attendance": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "calendar": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "leaves": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "onboarding": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "estimations": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "reports": {
+        "tasks-report": "All",
+        "reports-status-based": "All",
+        "timesheet-overall": "All",
+        "daily-load-all": "All",
+        "daily-load-individual": "All"
+      },
+      "clients": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "users": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "roles": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "All"
+      },
+      "archive": {
+        "view": "All",
+        "restore": "All",
+        "delete": "All"
+      }
+    }
+  },
+  {
+    "role": "Team Lead",
+    "data": {
+      "dashboard": {
+        "view": "All"
+      },
+      "tasks": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "Self"
+      },
+      "taskGroups": {
+        "create": "All",
+        "view": "All",
+        "edit": "All",
+        "delete": "None"
+      },
+      "projects": {
+        "create": "Self",
+        "view": "All",
+        "edit": "Self",
+        "delete": "None"
+      },
+      "teams": {
+        "create": "None",
+        "view": "All",
+        "edit": "None",
+        "delete": "None"
+      },
+      "attendance": {
+        "create": "Self",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "calendar": {
+        "create": "None",
+        "view": "All",
+        "edit": "None",
+        "delete": "None"
+      },
+      "leaves": {
+        "create": "Self",
+        "view": "All",
+        "edit": "None",
+        "delete": "None"
+      },
+      "onboarding": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "estimations": {
+        "create": "Self",
+        "view": "All",
+        "edit": "Self",
+        "delete": "None"
+      },
+      "reports": {
+        "tasks-report": "All",
+        "reports-status-based": "All",
+        "timesheet-overall": "All",
+        "daily-load-all": "All",
+        "daily-load-individual": "All"
+      },
+      "clients": {
+        "create": "None",
+        "view": "All",
+        "edit": "None",
+        "delete": "None"
+      },
+      "users": {
+        "create": "None",
+        "view": "All",
+        "edit": "None",
+        "delete": "None"
+      },
+      "roles": {
+        "create": "None",
+        "view": "None",
+        "edit": "None",
+        "delete": "None"
+      },
+      "archive": {
+        "view": "Self",
+        "restore": "None",
+        "delete": "None"
+      }
+    }
+  },
+  {
+    "role": "Employee",
+    "data": {
+      "dashboard": {
+        "view": "Self"
+      },
+      "tasks": {
+        "create": "Self",
+        "view": "Self",
+        "edit": "Self",
+        "delete": "None"
+      },
+      "taskGroups": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "projects": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "teams": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "attendance": {
+        "create": "Self",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "calendar": {
+        "create": "None",
+        "view": "All",
+        "edit": "None",
+        "delete": "None"
+      },
+      "leaves": {
+        "create": "Self",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "onboarding": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "estimations": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "reports": {
+        "tasks-report": "Self",
+        "reports-status-based": "Self",
+        "timesheet-overall": "Self",
+        "daily-load-all": "None",
+        "daily-load-individual": "Self"
+      },
+      "clients": {
+        "create": "None",
+        "view": "None",
+        "edit": "None",
+        "delete": "None"
+      },
+      "users": {
+        "create": "None",
+        "view": "None",
+        "edit": "None",
+        "delete": "None"
+      },
+      "roles": {
+        "create": "None",
+        "view": "None",
+        "edit": "None",
+        "delete": "None"
+      },
+      "archive": {
+        "view": "None",
+        "restore": "None",
+        "delete": "None"
+      }
+    }
+  },
+  {
+    "role": "Intern",
+    "data": {
+      "dashboard": {
+        "view": "Self"
+      },
+      "tasks": {
+        "create": "Self",
+        "view": "Self",
+        "edit": "Self",
+        "delete": "None"
+      },
+      "taskGroups": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "projects": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "teams": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "attendance": {
+        "create": "Self",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "calendar": {
+        "create": "None",
+        "view": "All",
+        "edit": "None",
+        "delete": "None"
+      },
+      "leaves": {
+        "create": "Self",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "onboarding": {
+        "create": "None",
+        "view": "Self",
+        "edit": "None",
+        "delete": "None"
+      },
+      "estimations": {
+        "create": "None",
+        "view": "None",
+        "edit": "None",
+        "delete": "None"
+      },
+      "reports": {
+        "tasks-report": "Self",
+        "reports-status-based": "Self",
+        "timesheet-overall": "None",
+        "daily-load-all": "None",
+        "daily-load-individual": "Self"
+      },
+      "clients": {
+        "create": "None",
+        "view": "None",
+        "edit": "None",
+        "delete": "None"
+      },
+      "users": {
+        "create": "None",
+        "view": "None",
+        "edit": "None",
+        "delete": "None"
+      },
+      "roles": {
+        "create": "None",
+        "view": "None",
+        "edit": "None",
+        "delete": "None"
+      },
+      "archive": {
+        "view": "None",
+        "restore": "None",
+        "delete": "None"
+      }
+    }
+  }
+]

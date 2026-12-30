@@ -58,6 +58,7 @@ export function PermissionProvider({ children, userRole }) {
 
     const modPerms = permissions[module];
     if (!modPerms) {
+      if (module === 'attendance' || module === 'calendar' || module === 'leaves') return true; // Default access for all logged-in users
       if (module === 'wishlist') {
         return ['create', 'view', 'edit', 'delete'].includes(action);
       }
@@ -89,6 +90,7 @@ export function PermissionProvider({ children, userRole }) {
 
   const getLevel = (module, action) => {
     if (userRole?.toLowerCase() === 'admin') return 'All';
+    if ((module === 'attendance' || module === 'calendar') && !permissions?.[module]) return 'All';
     if (module === 'wishlist' && permissions && !permissions.wishlist) return 'All';
     return permissions?.[module]?.[action] || 'None';
   };

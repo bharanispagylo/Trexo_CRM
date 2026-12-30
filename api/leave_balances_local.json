@@ -1,0 +1,418 @@
+[
+  {
+    "userId": "11b5ecd8-7793-4308-878a-2bc5b1cddb2e",
+    "userName": "Bharanidharan N",
+    "userEmail": "bharani@spagylo.com",
+    "role": "Admin",
+    "designation": "Technical Lead / Admin",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 3,
+      "balance": 9
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 1,
+      "balance": 11
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "8a0432a1-c62e-4019-b3c4-a5aba0b98b07",
+    "userName": "Poorani Appuswamy",
+    "userEmail": "poorani.appuswamy@spagylo.com",
+    "role": "Admin",
+    "designation": "HR & Finance Head",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 2,
+      "balance": 10
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 0,
+      "balance": 12
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 1,
+      "balance": 5
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "cfb3762f-5aab-412e-8d0b-d07996babb4a",
+    "userName": "Gomathi P",
+    "userEmail": "gomathi.p@spagylo.com",
+    "role": "Admin",
+    "designation": "Technical Lead",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 4,
+      "balance": 8
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 2,
+      "balance": 10
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "391ad0d1-05ac-440c-b513-754d90b68e06",
+    "userName": "Amudha Jayaprakash",
+    "userEmail": "amudha@spagylo.com",
+    "role": "Admin",
+    "designation": "QA Manager",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 1,
+      "balance": 11
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 1,
+      "balance": 11
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "b5632eeb-0262-4034-838e-3ff02393b232",
+    "userName": "Pradeep R",
+    "userEmail": "pradeep@spagylo.com",
+    "role": "Employee",
+    "designation": "Software Engineer",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 4,
+      "balance": 8
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 2,
+      "balance": 10
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 1,
+      "balance": 5
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "1e28e2fc-a9cf-4d1f-9b3e-e734ce9fe8a1",
+    "userName": "Adharsha B",
+    "userEmail": "adharsha@spagylo.com",
+    "role": "Employee",
+    "designation": "Software Engineer",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 2,
+      "balance": 10
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 1,
+      "balance": 11
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "a231573b-34c3-44c8-9984-51dd2badfbbb",
+    "userName": "Manikandan R",
+    "userEmail": "manikandan@spagylo.com",
+    "role": "Admin",
+    "designation": "Architect",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 3,
+      "balance": 9
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 0,
+      "balance": 12
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "e518f50c-bf54-4b52-b772-3d20a83bfb13",
+    "userName": "Sobhana V",
+    "userEmail": "sobhana@spagylo.com",
+    "role": "Employee",
+    "designation": "UI/UX Designer",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 2,
+      "balance": 10
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 1,
+      "balance": 11
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "9171dbc9-027b-434a-95e0-6766c836e7f5",
+    "userName": "Pranesh S",
+    "userEmail": "pranesh@spagylo.com",
+    "role": "Employee",
+    "designation": "Software Engineer",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 3,
+      "balance": 9
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 1,
+      "balance": 11
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.974Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "29457298-a3eb-4b08-9040-298dc0389801",
+    "userName": "Praveen D",
+    "userEmail": "praveen@spagylo.com",
+    "role": "Employee",
+    "designation": "Software Engineer",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 4,
+      "balance": 8
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 2,
+      "balance": 10
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.975Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "7d3427b4-f854-4ed1-96b4-3b8cd57adaa9",
+    "userName": "DhanushKumar R",
+    "userEmail": "dhanush@spagylo.com",
+    "role": "Employee",
+    "designation": "Software Engineer",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 2,
+      "balance": 10
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 0,
+      "balance": 12
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.975Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "0c100b3d-dda8-4a15-8adb-d9fe272d1af8",
+    "userName": "Mano Sebastin P",
+    "userEmail": "manosebastin7@gmail.com",
+    "role": "Employee",
+    "designation": "Software Engineer",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 3,
+      "balance": 9
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 2,
+      "balance": 10
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.975Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  },
+  {
+    "userId": "b0706b86-668e-42a8-a62a-b69537c289de",
+    "userName": "Revathi P",
+    "userEmail": "revathi.palanisamy@spagylo.com",
+    "role": "Employee",
+    "designation": "QA Engineer",
+    "year": 2026,
+    "casualLeave": {
+      "total": 12,
+      "used": 1,
+      "balance": 11
+    },
+    "medicalLeave": {
+      "total": 12,
+      "used": 1,
+      "balance": 11
+    },
+    "paidLeave": {
+      "total": 6,
+      "used": 0,
+      "balance": 6
+    },
+    "lossOfPay": {
+      "totalDays": 0
+    },
+    "updatedAt": "2026-11-20T05:17:06.975Z",
+    "compOff": {
+      "total": 2,
+      "used": 0,
+      "balance": 2
+    }
+  }
+]

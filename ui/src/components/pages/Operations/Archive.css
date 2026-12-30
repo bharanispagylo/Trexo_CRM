@@ -92,6 +92,11 @@
 
 /* Mobile responsive card layouts */
 @media (max-width: 768px) {
+  .archive-search-input {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+
   .archive-table-container {
     overflow-x: visible;
     background: transparent;
@@ -159,8 +164,8 @@
     text-transform: none;
     letter-spacing: 0.05em;
     flex-shrink: 0;
-    min-width: 130px;
-    margin-right: 1rem;
+    min-width: 95px;
+    margin-right: 0.75rem;
   }
 
   /* Task title cell: constrain content so it doesn't overflow the card */

@@ -3,6 +3,7 @@ import { api } from '../../../api/client';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { isOwnTask } from '../../../utils/taskOwnership';
 import { PriorityFlag, TaskTitleTooltip, getDisplayId } from './Tasks';
 import './Tasks.css';
 import './TaskGroups.css';
@@ -21,15 +22,8 @@ export default function Archive({ user, isActive = true }) {
   const restoreLevel = getLevel('archive', 'restore');
   const deleteLevel  = getLevel('archive', 'delete');
 
-  // Helper: is current user the assignee of a task?
-  const isAssignedToMe = useCallback((task) => {
-    if (!user) return false;
-    const userId = user.id || '';
-    const userName = (user.fullName || user.firstName || '').trim().toLowerCase();
-    const assignees = (task.assignees || '').split(',').map(a => a.trim()).filter(Boolean);
-    // Match by ID (preferred) or by name
-    return assignees.some(a => a === userId || a.toLowerCase() === userName);
-  }, [user]);
+  // 'Self' covers tasks the user created or is assigned to
+  const isMine = (task) => isOwnTask(task, user);
 
   const fetchArchivedTasks = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -67,7 +61,7 @@ export default function Archive({ user, isActive = true }) {
           fetchArchivedTasks();
         } catch (err) {
           console.error('Restore error:', err);
-          alert('Failed to restore task', 'error');
+          alert(`Failed to restore task: ${err.message}`, 'error');
         }
       },
       'Restore Task'
@@ -94,7 +88,7 @@ export default function Archive({ user, isActive = true }) {
   // Scope tasks based on Self/All permission level
   const visibleTasks = tasks.filter(t => {
     if (viewLevel === 'All') return true;
-    if (viewLevel === 'Self') return isAssignedToMe(t);
+    if (viewLevel === 'Self') return isMine(t);
     return false; // 'None'
   });
 
@@ -214,7 +208,7 @@ export default function Archive({ user, isActive = true }) {
                         >
                           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                         </button>
-                        {canRestore && (restoreLevel === 'All' || (restoreLevel === 'Self' && isAssignedToMe(t))) && (
+                        {canRestore && (restoreLevel === 'All' || (restoreLevel === 'Self' && isMine(t))) && (
                           <button
                             onClick={() => handleRestore(t)}
                             style={{ width: '28px', height: '28px', border: 'none', background: 'transparent', color: '#2563eb', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
@@ -223,7 +217,7 @@ export default function Archive({ user, isActive = true }) {
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
                           </button>
                         )}
-                        {canDelete && (deleteLevel === 'All' || (deleteLevel === 'Self' && isAssignedToMe(t))) && (
+                        {canDelete && (deleteLevel === 'All' || (deleteLevel === 'Self' && isMine(t))) && (
                           <button
                             onClick={() => handleDelete(t)}
                             style={{ width: '28px', height: '28px', border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}

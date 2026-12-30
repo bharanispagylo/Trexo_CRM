@@ -32,7 +32,7 @@ Run both the backend and frontend simultaneously from the root directory:
 npm run dev
 ```
 * **Frontend UI**: http://localhost:3000
-* **Backend API**: http://localhost:5000
+* **Backend API**: http://localhost:5001
 
 ---
 

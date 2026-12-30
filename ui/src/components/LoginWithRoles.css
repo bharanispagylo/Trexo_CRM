@@ -208,6 +208,14 @@
 }
 .pwd-toggle-btn:hover { color: #0f172a; }
 
+/* First sign-in: choose a new password */
+.first-login-intro { color: #475569; font-size: 1rem; line-height: 1.5; margin: 0 0 2rem; }
+.first-login-intro strong { color: #0f172a; overflow-wrap: anywhere; }
+.first-login-hint { margin-top: 0.35rem; color: #64748b; font-size: 0.8rem; }
+.first-login-switch { margin: 1.5rem 0 0; text-align: center; color: #64748b; font-size: 0.875rem; }
+.first-login-link { padding: 0; border: 0; background: none; color: #2563eb; font: inherit; font-weight: 600; cursor: pointer; }
+.first-login-link:hover { text-decoration: underline; }
+
 .btn-primary {
   width: 100%;
   background-color: #2563eb;

@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client';
 import './DashboardLayout.css';
+import DepartmentSelect from './DepartmentSelect';
+import Employees from './pages/Employees/Employees';
 import { usePermissions } from '../hooks/usePermissions';
+import { canUseHr } from '../utils/hrAccess';
 import Projects from './pages/Operations/Projects';
 import TrackTeam from './pages/Operations/TrackTeam';
 import Tasks, { getDisplayId } from './pages/Operations/Tasks';
@@ -10,16 +13,17 @@ import Archive from './pages/Operations/Archive';
 import Estimations from './pages/Operations/Estimations';
 import Wishlist from './pages/Operations/Wishlist';
 import Clients from './pages/Operations/Clients';
-import Users from './pages/Administration/Users';
-import Roles from './pages/Administration/Roles';
-import AddUser from './pages/Administration/AddUser';
-import EditUser from './pages/Administration/EditUser';
+import './pages/Administration/Users.css'; // Form styles that other pages also rely on
 import Reports from './pages/Administration/Reports';
 import ReportsStatusBased from './pages/Administration/ReportsStatusBased';
 import TimesheetOverall from './pages/Administration/TimesheetOverall';
 import DailyLoadIndividual from './pages/Administration/DailyLoadIndividual';
 import DailyLoadAll from './pages/Administration/DailyLoadAll';
 import BugCapture from './pages/Operations/BugCapture';
+import Attendance from './pages/Operations/Attendance';
+import Calendar from './pages/Operations/Calendar';
+import Leaves from './pages/Operations/Leaves';
+import Policies from './pages/Operations/Policies';
 import PendingApproval from './pages/Administration/PendingApproval';
 
 
@@ -27,6 +31,24 @@ import PendingApproval from './pages/Administration/PendingApproval';
 const parseRoutePath = (pathname) => {
   const path = pathname.startsWith('/') ? pathname.substring(1) : pathname;
   const segments = path.split('/');
+  if (path === 'employee-documents' || path === 'my-documents') { // Old links: documents are now a tab on each employee record
+    return { tab: 'employees', projectName: null, taskId: null };
+  }
+  if (['users', 'add-user', 'edit-user'].includes(path)) { // Old links: accounts are now managed on the Employees page
+    return { tab: 'employees', projectName: null, taskId: null };
+  }
+  if (path === 'leave-assignment') { // Old link: Leave Assignment is now a tab on the Leave page
+    return { tab: 'leaves', projectName: null, taskId: null };
+  }
+  if (path === 'calendar') {
+    return { tab: 'calendar', projectName: null, taskId: null };
+  }
+  if (path === 'attendance') {
+    return { tab: 'attendance', projectName: null, taskId: null };
+  }
+  if (path === 'leaves') {
+    return { tab: 'leaves', projectName: null, taskId: null };
+  }
   if (path === 'tasks-delivery') {
     return { tab: 'reports', projectName: null, taskId: null };
   }
@@ -47,11 +69,41 @@ const parseRoutePath = (pathname) => {
   return { tab: path || 'overview', projectName: null, taskId: null };
 };
 
+// Menu pages shown under each option of the header dropdown (role permissions still apply).
+// Pages not listed here (Dashboard, Archive, Bug Capture) always show.
+const DEPARTMENT_PAGES = {
+  operations: ['tasks', 'projects', 'track-team', 'estimations', 'wishlist', 'reports', 'clients'],
+  hr: ['employees', 'attendance', 'calendar', 'leaves', 'policy']
+};
+
+// Pages opened from within a menu page
+const PARENT_PAGE = {
+  'task-groups': 'tasks',
+  'reports-status-based': 'reports',
+  'timesheet-overall': 'reports',
+  'daily-load-all': 'reports',
+  'daily-load-individual': 'reports'
+};
+
+const getDepartment = (pageId) => {
+  const page = PARENT_PAGE[pageId] || pageId;
+  return Object.keys(DEPARTMENT_PAGES).find(key => DEPARTMENT_PAGES[key].includes(page)) || null;
+};
+
+const DEPARTMENT_OPTIONS = [
+  { value: 'operations', label: 'Operations' },
+  { value: 'hr', label: 'HR' },
+];
+const DEPARTMENT_STORAGE_KEY = 'crm_department';
+
 export default function DashboardLayout({ user, onLogout, renderOverview }) {
-  const [activeTab, setActiveTab] = useState(() => {
+  const showHr = canUseHr(user);
+  const [requestedTab, setActiveTab] = useState(() => {
     const parsed = parseRoutePath(window.location.pathname);
     return parsed.tab;
   });
+  // However an HR page is reached (link, Back button, search), people who can't use HR get the Dashboard
+  const activeTab = !showHr && getDepartment(requestedTab) === 'hr' ? 'overview' : requestedTab;
   // Deep-link state for projects and tasks
   const [initialProjectName, setInitialProjectName] = useState(() => {
     const parsed = parseRoutePath(window.location.pathname);
@@ -69,7 +121,6 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     const parsed = parseRoutePath(window.location.pathname);
     return parsed.taskId;
   });
-  const [userToEdit, setUserToEdit] = useState(null);
   const { can, canReport, loading, getLevel } = usePermissions();
   const [isTaskDetailOpen, setIsTaskDetailOpen] = useState(false);
   const [isProfileDropdownOpen, setIsProfileDropdownOpen] = useState(false);
@@ -77,6 +128,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   const profileDropdownRef = useRef(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [mobileReportsOpen, setMobileReportsOpen] = useState(false);
+  const [mobileAttendanceOpen, setMobileAttendanceOpen] = useState(false);
+  const [attendanceNavRequest, setAttendanceNavRequest] = useState({ subTab: 'punch', action: null, seq: 0 });
   const [projectsKey] = useState(0);
   const [projectsResetSignal, setProjectsResetSignal] = useState(0);
   const [tasksKey] = useState(0);
@@ -85,12 +138,13 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   const [estimationsKey] = useState(0);
   const [wishlistKey] = useState(0);
   const [clientsKey] = useState(0);
-  const [usersKey] = useState(0);
-  const [rolesKey] = useState(0);
   const [taskGroupsKey] = useState(0);
   const lastPathnameRef = useRef(window.location.pathname);
   const [visitedTabs, setVisitedTabs] = useState([activeTab]);
   const [dailyLoadUserId, setDailyLoadUserId] = useState(null);
+  const [employeeOpenRequest, setEmployeeOpenRequest] = useState(null); // Employee record opened from the Leave page
+  const [employeesResetSignal, setEmployeesResetSignal] = useState(0); // Menu clicks return the Employees page to its list
+  const [policiesResetSignal, setPoliciesResetSignal] = useState(0); // The same for the Policies page
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
 
   useEffect(() => {
@@ -98,6 +152,28 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       setVisitedTabs(prev => [...prev, activeTab]);
     }
   }, [activeTab, visitedTabs]);
+
+  const isAdminUser = user?.role?.toLowerCase() === 'admin';
+  // Admins manage everyone there; other people see their own record and their team
+  const employeesLabel = isAdminUser ? 'Employees' : 'My Profile';
+  const [department, setDepartment] = useState(() => (
+    showHr && localStorage.getItem(DEPARTMENT_STORAGE_KEY) === 'hr' ? 'hr' : 'operations'
+  ));
+
+  useEffect(() => {
+    localStorage.setItem(DEPARTMENT_STORAGE_KEY, department);
+  }, [department]);
+
+  // Opening a page another way (search, link, notification) switches the menu to that page's department
+  useEffect(() => {
+    const pageDepartment = getDepartment(activeTab);
+    if (pageDepartment) setDepartment(pageDepartment);
+  }, [activeTab]);
+
+  const isInDepartment = (pageId) => {
+    const pageDepartment = getDepartment(pageId);
+    return !pageDepartment || pageDepartment === department;
+  };
 
   const modulesConfig = [
     {
@@ -154,6 +230,100 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         </svg>
       ),
       drawerBg: '#10b981'
+    },
+    {
+      id: 'attendance',
+      label: 'Attendance',
+      module: 'attendance',
+      bottomNavIcon: (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <circle cx="12" cy="12" r="10"></circle>
+          <polyline points="12 6 12 12 16 14"></polyline>
+        </svg>
+      ),
+      drawerIcon: (
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <circle cx="12" cy="12" r="10"></circle>
+          <polyline points="12 6 12 12 16 14"></polyline>
+        </svg>
+      ),
+      drawerBg: '#0ea5e9'
+    },
+    {
+      id: 'calendar',
+      label: 'Holiday Calendar',
+      module: 'calendar',
+      bottomNavIcon: (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+        </svg>
+      ),
+      drawerIcon: (
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+        </svg>
+      ),
+      drawerBg: '#6366f1'
+    },
+    {
+      id: 'leaves',
+      label: 'Leave',
+      module: 'leaves',
+      bottomNavIcon: (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
+          <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>
+        </svg>
+      ),
+      drawerIcon: (
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
+          <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>
+        </svg>
+      ),
+      drawerBg: '#10b981'
+    },
+    {
+      id: 'policy',
+      label: 'Policies',
+      bottomNavIcon: (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+      ),
+      drawerIcon: (
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+      ),
+      drawerBg: '#6366f1'
+    },
+    {
+      id: 'employees',
+      label: employeesLabel,
+      bottomNavIcon: (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>
+        </svg>
+      ),
+      drawerIcon: (
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>
+        </svg>
+      ),
+      drawerBg: '#2563eb'
     },
     {
       id: 'estimations',
@@ -236,45 +406,6 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       drawerBg: '#10b981'
     },
     {
-      id: 'users',
-      label: 'Users',
-      module: 'users',
-      bottomNavIcon: (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M20 21v-2a4 4 0 0 0-3-3.87"></path>
-          <path d="M2 21v-2a4 4 0 0 1 3-3.87"></path>
-          <circle cx="12" cy="7" r="4"></circle>
-        </svg>
-      ),
-      drawerIcon: (
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-          <line x1="16" y1="2" x2="16" y2="6"></line>
-          <line x1="8" y1="2" x2="8" y2="6"></line>
-          <line x1="3" y1="10" x2="21" y2="10"></line>
-        </svg>
-      ),
-      drawerBg: '#ec4899'
-    },
-    {
-      id: 'roles',
-      label: 'Roles',
-      module: 'roles',
-      bottomNavIcon: (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-        </svg>
-      ),
-      drawerIcon: (
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <circle cx="12" cy="12" r="10"></circle>
-          <circle cx="12" cy="12" r="4"></circle>
-          <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
-        </svg>
-      ),
-      drawerBg: '#3b82f6'
-    },
-    {
       id: 'archive',
       label: 'Archive',
       module: 'archive',
@@ -296,12 +427,27 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     }
   ];
 
-  const permittedModules = modulesConfig.filter(m => {
+  // Whether this person may open a menu page, whichever department it is in
+  const mayOpen = (m) => {
+    if (m.id === 'employees') return true; // The API limits what each person sees
+    if (m.id === 'policy') return true; // Everyone can read the policies
     if (m.id === 'reports') return canReport('tasks-report') || canReport('reports-status-based') || canReport('timesheet-overall') || canReport('daily-load-all') || canReport('daily-load-individual');
     return can(m.module, 'view');
-  });
-  const showMoreButton = permittedModules.length > 3;
-  const bottomNavItems = showMoreButton ? permittedModules.slice(0, 2) : permittedModules;
+  };
+  const permittedModules = modulesConfig.filter(m => isInDepartment(m.id) && mayOpen(m));
+
+  // Switching department while on a page of the other one opens the first page this person may use in the new one
+  const changeDepartment = (next) => {
+    setDepartment(next);
+    const current = getDepartment(activeTab);
+    if (!current || current === next) return;
+    const first = DEPARTMENT_PAGES[next].map(id => modulesConfig.find(m => m.id === id)).find(m => m && mayOpen(m));
+    navigateToTab(first ? first.id : 'overview');
+  };
+  // Attendance always sits in the More drawer: the bottom bar only has room for Punch (employees), not its reports
+  const bottomNavCandidates = permittedModules.filter(m => m.id !== 'attendance');
+  const showMoreButton = permittedModules.length > 3 || bottomNavCandidates.length < permittedModules.length;
+  const bottomNavItems = showMoreButton ? bottomNavCandidates.slice(0, 2) : permittedModules;
   const drawerItems = showMoreButton ? permittedModules.filter(m => !bottomNavItems.some(b => b.id === m.id)) : [];
 
 
@@ -368,8 +514,6 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
     if (!loading) {
       if (activeTab === 'projects' && !can('projects', 'view') && user?.role?.toLowerCase() !== 'admin') {
         setActiveTab('overview');
-      } else if (activeTab === 'users' && !can('users', 'view') && user?.role?.toLowerCase() !== 'admin') {
-        setActiveTab('overview');
       } else if (activeTab === 'clients' && !can('clients', 'view') && user?.role?.toLowerCase() !== 'admin') {
         setActiveTab('overview');
       } else if (activeTab === 'track-team' && !can('teams', 'view') && user?.role?.toLowerCase() !== 'admin') {
@@ -399,11 +543,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       } else if (activeTab === 'timesheet-overall'    && !canReport('timesheet-overall'))    { setActiveTab('overview');
       } else if (activeTab === 'daily-load-all'       && !canReport('daily-load-all'))       { setActiveTab('overview');
       } else if (activeTab === 'daily-load-individual' && !canReport('daily-load-individual')) { setActiveTab('overview');
-      } else if (activeTab === 'roles' && !can('roles', 'view') && user?.role?.toLowerCase() !== 'admin') {
-        setActiveTab('overview');
-      } else if (activeTab === 'add-user' && !can('users', 'create') && user?.role?.toLowerCase() !== 'admin') {
-        setActiveTab('overview');
-      } else if (activeTab === 'edit-user' && !can('users', 'edit') && user?.role?.toLowerCase() !== 'admin') {
+      } else if (activeTab === 'roles') { // Old link: this page was removed
         setActiveTab('overview');
       } else if (activeTab === 'pending-approval' && user?.role?.toLowerCase() !== 'admin') {
         setActiveTab('overview');
@@ -422,7 +562,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       const id = user?.id;
       if (!id) return;
       const data = await api.get(`/notifications/${encodeURIComponent(id)}`);
-      setNotifications(data || []);
+      setNotifications((data || []).filter(n => showHr || n.title !== 'Leave expiring soon'));
     } catch (err) {
       console.error('Failed to fetch notifications:', err);
     }
@@ -442,7 +582,9 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
   };
 
   useEffect(() => {
-    fetchNotifications();
+    // Adds any leave expiry warnings to the notifications first; they still load if that fails
+    if (user?.id && showHr) api.get('/leaves/expiry-warnings').catch(() => {}).then(fetchNotifications);
+    else fetchNotifications();
     fetchPendingRequestsCount();
 
     const handleDataChanged = (e) => {
@@ -611,7 +753,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       })
     : [];
 
-  const filteredUsers = q
+  const filteredUsers = q && showHr // Results open the Employees page, which is part of HR
     ? allUsers.filter(u => {
         if (user?.role?.toLowerCase() !== 'admin') {
           if (!can('users', 'view')) return false;
@@ -678,7 +820,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       setSearchSelectedProject(item);
       setActiveTab('projects');
     } else if (type === 'user') {
-      setActiveTab('users');
+      setEmployeeOpenRequest(prev => ({ id: item.id, seq: (prev?.seq || 0) + 1 }));
+      setActiveTab('employees');
     } else if (type === 'task-group') {
       setActiveTab('task-groups');
     }
@@ -828,50 +971,6 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             }, isTabActive);
           }
           return <Archive user={user} isActive={isTabActive} />;
-        case 'users':
-          if (!can('users', 'view') && user?.role?.toLowerCase() !== 'admin') {
-            return renderOverview(setActiveTab, (taskData) => {
-              const displayId = getDisplayId(taskData);
-              setSelectedTaskId(displayId);
-              setSearchSelectedTask(taskData);
-              setIsTaskDetailOpen(true);
-              setActiveTab('tasks');
-            }, isTabActive);
-          }
-          return <Users key={usersKey} user={user} isActive={isTabActive} onAddUser={() => setActiveTab('add-user')} onEditUser={(u) => { setUserToEdit(u); setActiveTab('edit-user'); }} />;
-        case 'roles':
-          if (!can('roles', 'view') && user?.role?.toLowerCase() !== 'admin') {
-            return renderOverview(setActiveTab, (taskData) => {
-              const displayId = getDisplayId(taskData);
-              setSelectedTaskId(displayId);
-              setSearchSelectedTask(taskData);
-              setIsTaskDetailOpen(true);
-              setActiveTab('tasks');
-            }, isTabActive);
-          }
-          return <Roles key={rolesKey} user={user} isActive={isTabActive} />;
-        case 'add-user':
-          if (!can('users', 'create') && user?.role?.toLowerCase() !== 'admin') {
-            return renderOverview(setActiveTab, (taskData) => {
-              const displayId = getDisplayId(taskData);
-              setSelectedTaskId(displayId);
-              setSearchSelectedTask(taskData);
-              setIsTaskDetailOpen(true);
-              setActiveTab('tasks');
-            });
-          }
-          return <AddUser user={user} onBack={() => setActiveTab('users')} />;
-        case 'edit-user':
-          if (!can('users', 'edit') && user?.role?.toLowerCase() !== 'admin') {
-            return renderOverview(setActiveTab, (taskData) => {
-              const displayId = getDisplayId(taskData);
-              setSelectedTaskId(displayId);
-              setSearchSelectedTask(taskData);
-              setIsTaskDetailOpen(true);
-              setActiveTab('tasks');
-            });
-          }
-          return <EditUser key={userToEdit?.id || 'edit-user'} userToEdit={userToEdit} onBack={() => setActiveTab('users')} />;
         case 'timesheet-overall':
           if (!canReport('timesheet-overall')) return renderOverview(setActiveTab, (taskData) => { const displayId = getDisplayId(taskData); setSelectedTaskId(displayId); setSearchSelectedTask(taskData); setIsTaskDetailOpen(true); setActiveTab('tasks'); });
           return <TimesheetOverall isActive={isTabActive} onUserClick={(userId, initialFilter, initialDate) => { setTimesheetUserId(userId); setTimesheetInitialFilter(initialFilter); setTimesheetInitialDate(initialDate); setActiveTab('reports-status-based'); }} />;
@@ -899,6 +998,31 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             return renderOverview(setActiveTab, (taskData) => navigateToTaskDetail(taskData, 'reports'));
           }
           return <Reports isActive={isTabActive} user={user} onNavigateToTask={(taskData) => navigateToTaskDetail(taskData, 'reports')} />;
+        case 'attendance':
+          return <Attendance user={user} isActive={isTabActive} navRequest={attendanceNavRequest} />;
+        case 'calendar':
+          return (
+            <Calendar
+              user={user}
+              isActive={isTabActive}
+              onNavigateToTask={(taskData) => navigateToTaskDetail(taskData, 'calendar')}
+            />
+          );
+        case 'leaves':
+          return (
+            <Leaves
+              user={user}
+              isActive={isTabActive}
+              onOpenEmployee={(id) => {
+                setEmployeeOpenRequest(prev => ({ id, tab: 'leave', seq: (prev?.seq || 0) + 1, onBack: () => setActiveTab('leaves') }));
+                setActiveTab('employees');
+              }}
+            />
+          );
+        case 'policy':
+          return <Policies user={user} isActive={isTabActive} resetSignal={policiesResetSignal} />;
+        case 'employees':
+          return <Employees user={user} isActive={isTabActive} openRequest={employeeOpenRequest} resetSignal={employeesResetSignal} />;
         case 'bug-capture':
           return <BugCapture user={user} />;
         case 'pending-approval':
@@ -914,8 +1038,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
 
     // Render all visited tabs wrapper
     const allTabIds = [
-      'overview', 'projects', 'estimations', 'wishlist', 'clients', 'track-team', 'tasks', 'task-groups',
-      'archive', 'users', 'roles', 'add-user', 'edit-user', 'timesheet-overall', 'daily-load-all',
+      'overview', 'projects', 'estimations', 'wishlist', 'clients', 'track-team', 'attendance', 'calendar', 'leaves', 'policy', 'employees', 'tasks', 'task-groups',
+      'archive', 'timesheet-overall', 'daily-load-all',
       'daily-load-individual', 'reports-status-based', 'reports', 'bug-capture', 'pending-approval'
     ];
 
@@ -984,17 +1108,26 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       }
     } else if (targetTab === 'track-team') {
       setTeamMemberAssigneeFilter(null);
-    } else if (targetTab === 'users') {
-      setUserToEdit(null);
     } else if (targetTab === 'daily-load-individual') {
       setDailyLoadUserId(null);
+    } else if (targetTab === 'employees') {
+      setEmployeesResetSignal(s => s + 1);
+    } else if (targetTab === 'policy') {
+      setPoliciesResetSignal(s => s + 1);
     }
     setActiveTab(targetTab);
     setSidebarOpen(false);
     setMobileMoreOpen(false);
+    setMobileReportsOpen(false);
+    setMobileAttendanceOpen(false);
   };
 
-  const NavItem = ({ id, label, icon, className = '', badgeCount = 0 }) => (
+  const openAttendanceFromMobile = (subTab = 'punch', action = null) => {
+    setAttendanceNavRequest(prev => ({ subTab, action, seq: prev.seq + 1 }));
+    navigateToTab('attendance');
+  };
+
+  const NavItem = ({ id, label, icon, className = '', badgeCount = 0 }) => isInDepartment(id) && (
     <button 
       className={`nav-item ${activeTab === id ? 'active' : ''} ${className}`.trim()} 
       onClick={() => navigateToTab(id)}
@@ -1012,6 +1145,10 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         ? { title: selectedProjectName, back: 'Projects', id: 'ProjectDetail' }
         : { title: 'Projects', back: 'Operations', id: 'Projects' };
       case 'track-team': return { title: 'Track your Team', back: 'Operations', id: 'TrackTeam' };
+      case 'attendance': return { title: isAdminUser ? 'Attendance' : 'Attendance & Work Hours', mobileTitle: 'Attendance', back: 'Operations', id: 'Attendance' };
+      case 'calendar': return { title: 'Holiday Calendar', mobileTitle: 'Holiday Calendar', back: 'Operations', id: 'Calendar' };
+      case 'leaves': return { title: 'Leave Management & Balances', mobileTitle: 'Leave', back: 'Operations', id: 'Leaves' };
+      case 'policy': return { title: 'Policies', back: 'Operations', id: 'Policies' };
       case 'estimations': return { title: 'Estimations', back: 'Operations', id: 'Estimations' };
       case 'wishlist': return { title: 'Wishlist', back: 'Operations', id: 'Wishlist' };
       case 'clients': return { title: 'Clients', back: 'Operations', id: 'Clients' };
@@ -1019,10 +1156,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
         ? { title: 'Task Details', back: 'Tasks', id: 'TaskDetails' }
         : { title: 'Tasks', back: 'Operations', id: 'Tasks' };
       case 'task-groups': return { title: 'Task Groups', back: 'Tasks', id: 'TaskGroups' };
-      case 'users': return { title: 'User Management', back: 'Admin', id: 'Users' };
-      case 'roles': return { title: 'Role Permissions', back: 'Admin', id: 'Roles' };
-      case 'add-user': return { title: 'Create New User', back: 'Users', id: 'NewUser' };
-      case 'edit-user': return { title: 'Edit User Profile', back: 'Users', id: 'EditUser' };
+      case 'employees': return { title: employeesLabel, back: 'Operations', id: 'Employees' };
       case 'reports': return { title: 'Tasks - Delivery', back: 'Reports', id: 'Reports' };
       case 'reports-status-based': return { title: 'Timesheet - Detailed', back: 'Reports', id: 'ReportsStatusBased' };
       case 'timesheet-overall': return { title: 'Timesheet - Summary', back: 'Reports', id: 'TimesheetOverall' };
@@ -1074,6 +1208,11 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             {can('tasks', 'view') && <NavItem id="tasks" label="Tasks" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>} />}
             {can('projects', 'view') && <NavItem id="projects" label="Projects" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>} />}
             {can('teams', 'view') && <NavItem id="track-team" label="My Team" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>} />}
+            {can('attendance', 'view') && <NavItem id="attendance" label="Attendance" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>} />}
+            {can('calendar', 'view') && <NavItem id="calendar" label="Holiday Calendar" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>} />}
+            <NavItem id="employees" label={employeesLabel} icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path></svg>} />
+            {can('leaves', 'view') && <NavItem id="leaves" label="Leave" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>} />}
+            <NavItem id="policy" label="Policies" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>} />
             {can('estimations', 'view') && <NavItem id="estimations" label="Estimations" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>} />}
             {can('wishlist', 'view') && <NavItem id="wishlist" label="Wishlist" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path><rect x="9" y="3" width="6" height="4" rx="1"></rect><line x1="9" y1="12" x2="15" y2="12"></line><line x1="9" y1="16" x2="13" y2="16"></line></svg>} />}
             {(canReport('tasks-report') || canReport('reports-status-based') || canReport('timesheet-overall') || canReport('daily-load-all') || canReport('daily-load-individual')) && <NavItem id="reports" label="Reports" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>} />}
@@ -1109,10 +1248,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             {can('clients', 'view') && <NavItem id="clients" label="Clients" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>} />}
           </div>
 
-          {(can('users', 'view') || can('roles', 'view') || can('archive', 'view')) && (
+          {can('archive', 'view') && (
             <div className="saas-nav-group">
-              {can('users', 'view') && <NavItem id="users" label="Users" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-3-3.87"></path><path d="M2 21v-2a4 4 0 0 1 3-3.87"></path><circle cx="12" cy="7" r="4"></circle></svg>} />}
-              {can('roles', 'view') && <NavItem id="roles" label="Roles" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>} />}
               {can('archive', 'view') && <NavItem id="archive" label="Archive" icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="21 8 21 21 3 21 3 8"></polyline><rect x="1" y="3" width="22" height="5"></rect><line x1="10" y1="12" x2="14" y2="12"></line></svg>} />}
             </div>
           )}
@@ -1145,7 +1282,7 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
       {mobileMoreOpen && (
         <div 
           className="saas-mobile-more-backdrop" 
-          onClick={() => { setMobileMoreOpen(false); setMobileReportsOpen(false); }}
+          onClick={() => { setMobileMoreOpen(false); setMobileReportsOpen(false); setMobileAttendanceOpen(false); }}
           style={{
             position: 'fixed',
             top: 0,
@@ -1201,11 +1338,43 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
                   </button>
                 )}
                 {canReport('daily-load-individual') && (
-                  <button onClick={() => { navigateToTab('daily-load-individual'); setMobileReportsOpen(meta => false); }}
+                  <button onClick={() => { navigateToTab('daily-load-individual'); setMobileReportsOpen(false); }}
                     style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: activeTab === 'daily-load-individual' ? '#eff6ff' : 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: activeTab === 'daily-load-individual' ? '700' : '500', color: activeTab === 'daily-load-individual' ? '#2563eb' : '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
                     Daily Load - Individual
                   </button>
                 )}
+              </div>
+            </div>
+          ) : mobileAttendanceOpen ? (
+            /* Attendance sub-menu inside More drawer */
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1.25rem', borderBottom: '1px solid #e2e8f0' }}>
+                <button
+                  onClick={() => setMobileAttendanceOpen(false)}
+                  style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontWeight: '600', fontSize: '0.9rem', padding: 0 }}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                  Back
+                </button>
+                <span style={{ fontWeight: '700', color: '#0f172a', fontSize: '1rem' }}>Attendance</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <button onClick={() => openAttendanceFromMobile('punch')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: activeTab === 'attendance' ? '#eff6ff' : 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '600', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Punch Desk
+                </button>
+                <button onClick={() => openAttendanceFromMobile('weekly')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Weekly Report
+                </button>
+                <button onClick={() => openAttendanceFromMobile('monthly')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Monthly Report
+                </button>
+                <button onClick={() => openAttendanceFromMobile('manual')}
+                  style={{ padding: '0.9rem 1.5rem', textAlign: 'left', background: 'none', border: 'none', borderBottom: 'none', fontWeight: '500', color: '#0f172a', cursor: 'pointer', fontSize: '0.95rem' }}>
+                  Manual Entry
+                </button>
               </div>
             </div>
           ) : (
@@ -1213,7 +1382,8 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
             <div className="more-grid">
               {drawerItems.map(item => (
                 <div key={item.id} className="more-item" onClick={() => {
-                  if (item.id === 'reports') { setMobileReportsOpen(true); }
+                  if (item.id === 'reports') { setMobileReportsOpen(true); setMobileAttendanceOpen(false); }
+                  else if (item.id === 'attendance' && !isAdminUser) { setMobileAttendanceOpen(true); setMobileReportsOpen(false); }
                   else { navigateToTab(item.id); }
                 }}>
                   <div className="more-icon" style={{ background: item.drawerBg }}>
@@ -1233,6 +1403,18 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
           <span className="mobile-nav-label">Home</span>
         </button>
+        {!isAdminUser && showHr && (
+          <button
+            className={`mobile-nav-btn ${activeTab === 'attendance' && !mobileMoreOpen ? 'active' : ''}`}
+            onClick={() => openAttendanceFromMobile('punch')}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            <span className="mobile-nav-label">Punch</span>
+          </button>
+        )}
         {bottomNavItems.map(item => (
           <button key={item.id} className={`mobile-nav-btn ${activeTab === item.id && !mobileMoreOpen ? 'active' : ''}`} onClick={() => navigateToTab(item.id)}>
             {item.bottomNavIcon}
@@ -1255,7 +1437,16 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
             </button>
             <div className="saas-breadcrumbs">
-              <span className="saas-breadcrumb-item active">{header.title}</span>
+              <span className="saas-breadcrumb-item active">
+                {header.mobileTitle ? (
+                  <>
+                    <span className="saas-title-desktop">{header.title}</span>
+                    <span className="saas-title-mobile">{header.mobileTitle}</span>
+                  </>
+                ) : (
+                  header.title
+                )}
+              </span>
             </div>
           </div>
           <div style={{ display: 'none' }}>
@@ -1265,91 +1456,94 @@ export default function DashboardLayout({ user, onLogout, renderOverview }) {
               <h1 className="saas-header-title">{header.title}</h1>
               <button className="saas-star-btn">☆</button>
             </div></div>
-          <div className="saas-header-center-search" ref={searchContainerRef} style={{ position: 'relative' }}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-            <input
-              value={searchQuery}
-              onChange={e => { setSearchQuery(e.target.value); setShowSearchResults(true); }}
-              onFocus={handleSearchFocus}
-              placeholder="Search here..."
-            />
+          {!['leaves', 'policy', 'attendance', 'calendar', 'employees'].includes(activeTab) && (
+            <div className="saas-header-center-search" ref={searchContainerRef} style={{ position: 'relative' }}>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <input
+                value={searchQuery}
+                onChange={e => { setSearchQuery(e.target.value); setShowSearchResults(true); }}
+                onFocus={handleSearchFocus}
+                placeholder="Search here..."
+              />
 
-            {showSearchResults && searchQuery.trim() && (
-              <div className="saas-search-results-overlay">
-                {filteredTasks.length === 0 && filteredProjects.length === 0 && filteredUsers.length === 0 && filteredTaskGroups.length === 0 && (
-                  <div className="no-comments-placeholder" style={{ padding: '1rem', fontSize: '0.85rem' }}>No results found for "{searchQuery}"</div>
-                )}                {filteredTasks.length > 0 && (
-                  <div className="saas-search-category">
-                    <div className="saas-search-category-title">Tasks</div>
-                    {filteredTasks.map(t => (
-                      <div key={t.id} className="saas-search-item" onClick={() => handleItemClick('task', t)}>
-                        <div className="saas-search-item-icon">#</div>
-                        <div className="saas-search-item-content">
-                          <div className="saas-search-item-title">{t.title}</div>
-                          <div className="saas-search-item-subtitle">{getDisplayId(t)} • {t.status} • {t.priority}{t.projectName ? ` • ${t.projectName}` : ''}</div>
+              {showSearchResults && searchQuery.trim() && (
+                <div className="saas-search-results-overlay">
+                  {filteredTasks.length === 0 && filteredProjects.length === 0 && filteredUsers.length === 0 && filteredTaskGroups.length === 0 && (
+                    <div className="no-comments-placeholder" style={{ padding: '1rem', fontSize: '0.85rem' }}>No results found for "{searchQuery}"</div>
+                  )}                {filteredTasks.length > 0 && (
+                    <div className="saas-search-category">
+                      <div className="saas-search-category-title">Tasks</div>
+                      {filteredTasks.map(t => (
+                        <div key={t.id} className="saas-search-item" onClick={() => handleItemClick('task', t)}>
+                          <div className="saas-search-item-icon">#</div>
+                          <div className="saas-search-item-content">
+                            <div className="saas-search-item-title">{t.title}</div>
+                            <div className="saas-search-item-subtitle">{getDisplayId(t)} • {t.status} • {t.priority}{t.projectName ? ` • ${t.projectName}` : ''}</div>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
 
-                {filteredProjects.length > 0 && (
-                  <div className="saas-search-category">
-                    <div className="saas-search-category-title">Projects</div>
-                    {filteredProjects.map(p => (
-                      <div key={p.id} className="saas-search-item" onClick={() => handleItemClick('project', p)}>
-                        <div className="saas-search-item-icon project-icon">
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                  {filteredProjects.length > 0 && (
+                    <div className="saas-search-category">
+                      <div className="saas-search-category-title">Projects</div>
+                      {filteredProjects.map(p => (
+                        <div key={p.id} className="saas-search-item" onClick={() => handleItemClick('project', p)}>
+                          <div className="saas-search-item-icon project-icon">
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                          </div>
+                          <div className="saas-search-item-content">
+                            <div className="saas-search-item-title">{p.name}</div>
+                            <div className="saas-search-item-subtitle">{p.status}</div>
+                          </div>
                         </div>
-                        <div className="saas-search-item-content">
-                          <div className="saas-search-item-title">{p.name}</div>
-                          <div className="saas-search-item-subtitle">{p.status}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
 
-                {filteredUsers.length > 0 && (
-                  <div className="saas-search-category">
-                    <div className="saas-search-category-title">Users & Employees</div>
-                    {filteredUsers.map(u => (
-                      <div key={u.id} className="saas-search-item" onClick={() => handleItemClick('user', u)}>
-                        <div className="saas-search-item-icon user-icon">
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                  {filteredUsers.length > 0 && (
+                    <div className="saas-search-category">
+                      <div className="saas-search-category-title">Employees</div>
+                      {filteredUsers.map(u => (
+                        <div key={u.id} className="saas-search-item" onClick={() => handleItemClick('user', u)}>
+                          <div className="saas-search-item-icon user-icon">
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                          </div>
+                          <div className="saas-search-item-content">
+                            <div className="saas-search-item-title">{u.fullName || `${u.firstName || ''} ${u.lastName || ''}`}</div>
+                            <div className="saas-search-item-subtitle">{u.role || 'Member'}</div>
+                          </div>
                         </div>
-                        <div className="saas-search-item-content">
-                          <div className="saas-search-item-title">{u.fullName || `${u.firstName || ''} ${u.lastName || ''}`}</div>
-                          <div className="saas-search-item-subtitle">{u.role || 'Member'}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
 
-                {filteredTaskGroups.length > 0 && (
-                  <div className="saas-search-category">
-                    <div className="saas-search-category-title">Task Groups</div>
-                    {filteredTaskGroups.map(tg => (
-                      <div key={tg.id} className="saas-search-item" onClick={() => handleItemClick('task-group', tg)}>
-                        <div className="saas-search-item-icon project-icon" style={{ background: '#f1f5f9', color: '#64748b' }}>
-                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+                  {filteredTaskGroups.length > 0 && (
+                    <div className="saas-search-category">
+                      <div className="saas-search-category-title">Task Groups</div>
+                      {filteredTaskGroups.map(tg => (
+                        <div key={tg.id} className="saas-search-item" onClick={() => handleItemClick('task-group', tg)}>
+                          <div className="saas-search-item-icon project-icon" style={{ background: '#f1f5f9', color: '#64748b' }}>
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+                          </div>
+                          <div className="saas-search-item-content">
+                            <div className="saas-search-item-title">{tg.name}</div>
+                            <div className="saas-search-item-subtitle">{tg.project?.name ? `Project: ${tg.project.name}` : ''}</div>
+                          </div>
                         </div>
-                        <div className="saas-search-item-content">
-                          <div className="saas-search-item-title">{tg.name}</div>
-                          <div className="saas-search-item-subtitle">{tg.project?.name ? `Project: ${tg.project.name}` : ''}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="saas-header-right">
+            {showHr && <DepartmentSelect value={department} options={DEPARTMENT_OPTIONS} onChange={changeDepartment} />}
             {/* Action Icons Group */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               {/* Notification Bell Icon */}
               <div style={{ position: 'relative' }} ref={notificationDropdownRef}>
                 <button

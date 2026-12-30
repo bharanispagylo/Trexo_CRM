@@ -1,0 +1,24 @@
+[
+  {
+    "id": "hol_ovr_1795163555623_0srnx3",
+    "date": "2026-06-26",
+    "name": "Muharram",
+    "category": "Religious Holiday",
+    "icon": "🏢",
+    "isWorkingDay": true,
+    "isLeave": false,
+    "isOverride": true,
+    "description": "Marked as Company Working Day by Admin",
+    "createdAt": "2026-11-20T08:32:35.623Z"
+  },
+  {
+    "id": "hol_1794914770570_y88pln",
+    "date": "2026-11-20",
+    "name": "Spagylo Annual Day Celebration",
+    "category": "Company Holiday",
+    "icon": "🎉",
+    "description": "Annual corporate celebration and awards gala for all team members",
+    "isLeave": true,
+    "createdAt": "2026-11-17T11:26:10.570Z"
+  }
+]

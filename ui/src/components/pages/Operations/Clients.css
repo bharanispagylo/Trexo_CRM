@@ -223,7 +223,11 @@
 /* RESPONSIVE DESIGN */
 @media (max-width: 768px) {
   .clients-page-container {
-    padding: 1rem;
+    padding: 0.85rem 0.75rem 5.5rem 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
   }
 
   /* Keep header title + button on same row, button on right */
@@ -280,6 +284,8 @@
     border-bottom: 1px solid #f1f5f9;
     font-size: 0.875rem;
     text-align: left !important;
+    min-width: 0;
+    word-break: break-word;
   }
 
   .clients-table td:last-child { border-bottom: none; }

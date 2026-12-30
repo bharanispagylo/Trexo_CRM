@@ -6,6 +6,7 @@ import './Tasks.css';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { useAlert } from '../../../context/AlertContext';
 import { useAutoRefresh } from '../../../hooks/useAutoRefresh';
+import { canArchiveTask } from '../../../utils/taskOwnership';
 
 export const MAX_TASK_TITLE_LENGTH = 100;
 
@@ -727,7 +728,7 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
   const canEdit = !isEdit
     ? can('tasks', 'create')
     : (getLevel('tasks', 'edit') === 'All' || (getLevel('tasks', 'edit') === 'Self' && isAssigned()));
-  const canDelete = getLevel('tasks', 'delete') === 'All' || (getLevel('tasks', 'delete') === 'Self' && isAssigned());
+  const canDelete = !task?.id || canArchiveTask(getLevel('tasks', 'delete'), task, currentUser);
 
   const isTeamLeadOrAdmin = currentUser?.role?.toLowerCase() === 'team lead' || currentUser?.role?.toLowerCase() === 'admin';
 
@@ -2822,7 +2823,7 @@ export function TaskDetailView({ task, onSave, onDelete, onClose, currentUser, i
                         className="saas-grid-select" 
                         style={{ width: 'fit-content', padding: '0.4rem', border: '1px solid transparent', background: 'transparent', cursor: canEdit ? 'pointer' : 'default', color: '#64748b', fontSize: '12px', fontWeight: 400, flexShrink: 0 }}
                       >
-                        {STATUS_OPTIONS.map(col => <option key={col.id} value={col.id}>{col.label}</option>)}
+                        {STATUS_OPTIONS.filter(col => col.id !== 'Archived' || form.status === 'Archived' || canDelete).map(col => <option key={col.id} value={col.id}>{col.label}</option>)}
                       </select>
 
                       {/* Project and Task Group matching Due -> Delivery UI */}
@@ -4533,7 +4534,7 @@ function TaskCard({ task, onDragStart, onClick, onDelete, currentUser, listUsers
       <div className="card-clickup-header">
         <span className="card-clickup-title">{task.title || 'Untitled Task'}</span>
         
-        {(getLevel('tasks', 'delete') === 'All' || (getLevel('tasks', 'delete') === 'Self' && (assignees.map(a => a.toLowerCase()).includes(currentUser?.id?.toLowerCase()) || ((currentUser?.fullName || currentUser?.name) && assignees.map(a => a.toLowerCase()).includes((currentUser?.fullName || currentUser?.name).toLowerCase()))))) && (
+        {canArchiveTask(getLevel('tasks', 'delete'), task, currentUser) && (
           <button 
             className="card-clickup-delete-btn" 
             title="Delete Task" 
@@ -4763,7 +4764,7 @@ function TaskCardWithDates({ task, onDragStart, onClick, onDelete, currentUser, 
       <div className="card-clickup-header">
         <span className="card-clickup-title">{task.title || 'Untitled Task'}</span>
         
-        {(getLevel('tasks', 'delete') === 'All' || (getLevel('tasks', 'delete') === 'Self' && (assignees.map(a => a.toLowerCase()).includes(currentUser?.id?.toLowerCase()) || ((currentUser?.fullName || currentUser?.name) && assignees.map(a => a.toLowerCase()).includes((currentUser?.fullName || currentUser?.name).toLowerCase()))))) && (
+        {canArchiveTask(getLevel('tasks', 'delete'), task, currentUser) && (
           <button 
             className="card-clickup-delete-btn" 
             title="Delete Task" 
@@ -5861,7 +5862,7 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
                             </select>
                           )}
                         </div>
-                        {(getLevel('tasks', 'delete') === 'All' || (getLevel('tasks', 'delete') === 'Self' && ((user?.id && (task.assignees || '').toLowerCase().includes(user.id.toLowerCase())) || ((user?.fullName || user?.name) && (task.assignees || '').toLowerCase().includes((user?.fullName || user?.name).toLowerCase()))))) && (
+                        {canArchiveTask(getLevel('tasks', 'delete'), task, user) && (
                           <button className="cu-act-btn danger" onClick={(e) => { e.stopPropagation(); showConfirm('Delete this task?', () => handleDeleteTask(task.id), 'Delete Task'); }} title="Delete">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                           </button>
@@ -6685,7 +6686,7 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
                                   </td>
                                   <td className="cu-td cu-td-actions" onClick={e => e.stopPropagation()}>
                                     <div className="cu-row-actions">
-                                      {(getLevel('tasks', 'delete') === 'All' || (getLevel('tasks', 'delete') === 'Self' && ((user?.id && (task.assignees || '').toLowerCase().includes(user.id.toLowerCase())) || ((user?.fullName || user?.name) && (task.assignees || '').toLowerCase().includes((user?.fullName || user?.name).toLowerCase()))))) && (
+                                      {canArchiveTask(getLevel('tasks', 'delete'), task, user) && (
                                         <button className="cu-act-btn danger" onClick={(e) => { e.stopPropagation(); showConfirm('Delete this task?', () => handleDeleteTask(task.id), 'Delete Task'); }} title="Delete">
                                           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                                         </button>
@@ -7176,7 +7177,7 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
                                             <td className="cu-td cu-td-list" onClick={e => e.stopPropagation()}>
                                               <div className="cu-inline-field-wrapper" style={{ cursor: canEditTask(task) ? 'pointer' : 'default' }}>
                                                 <select className="cu-inline-dropdown" value={task.status || 'To Do'} disabled={!canEditTask(task)} onChange={(e) => { e.stopPropagation(); const newStatus = e.target.value; const updateData = { status: newStatus }; if (newStatus === 'Delivered' && !task.deliveredDate) { updateData.deliveredDate = new Date().toISOString(); } if (newStatus === 'Archived' || newStatus === 'Archive') { updateData.previousStatus = (task.status !== 'Archived' && task.status !== 'Archive') ? task.status : (task.previousStatus || 'To Do'); } setTasks(ts => ts.map(t => t.id === task.id ? { ...t, ...updateData } : t)); setDrawerTask(prev => (prev && prev.id === task.id ? { ...prev, ...updateData } : prev)); window.dispatchEvent(new CustomEvent('taskUpdated', { detail: { id: task.id, ...updateData } })); api.put(`/tasks/${task.id}`, updateData).catch(err => console.error(err)); }} style={{ color: meta.dotColor, fontSize: '12px', fontWeight: 600, padding: '0px', background: 'transparent', border: 'none', cursor: canEditTask(task) ? 'pointer' : 'default' }}>
-                                                  {STATUS_OPTIONS.map(col => <option key={col.id} value={col.id}>{col.label}</option>)}
+                                                  {STATUS_OPTIONS.filter(col => col.id !== 'Archived' || canArchiveTask(getLevel('tasks', 'delete'), task, user)).map(col => <option key={col.id} value={col.id}>{col.label}</option>)}
                                                 </select>
                                               </div>
                                             </td>
@@ -7307,7 +7308,7 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
                                                     </select>
                                                   )}
                                                 </div>
-                                                {(getLevel('tasks', 'delete') === 'All' || (getLevel('tasks', 'delete') === 'Self' && ((user?.id && (task.assignees || '').toLowerCase().includes(user.id.toLowerCase())) || ((user?.fullName || user?.name) && (task.assignees || '').toLowerCase().includes((user?.fullName || user?.name).toLowerCase()))))) && (
+                                                {canArchiveTask(getLevel('tasks', 'delete'), task, user) && (
                                                   <button className="cu-act-btn danger" onClick={(e) => { e.stopPropagation(); showConfirm('Delete this task?', () => handleDeleteTask(task.id), 'Delete Task'); }} title="Delete">
                                                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                                                   </button>
@@ -7654,7 +7655,7 @@ export default function Tasks({ user, isActive = true, resetSignal = 0, initialS
                                                     </select>
                                                   )}
                                                 </div>
-                                                {(getLevel('tasks', 'delete') === 'All' || (getLevel('tasks', 'delete') === 'Self' && ((user?.id && (task.assignees || '').toLowerCase().includes(user.id.toLowerCase())) || ((user?.fullName || user?.name) && (task.assignees || '').toLowerCase().includes((user?.fullName || user?.name).toLowerCase()))))) && (
+                                                {canArchiveTask(getLevel('tasks', 'delete'), task, user) && (
                                                   <button className="cu-act-btn danger" onClick={(e) => { e.stopPropagation(); showConfirm('Delete this task?', () => handleDeleteTask(task.id), 'Delete Task'); }} title="Delete">
                                                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                                                   </button>

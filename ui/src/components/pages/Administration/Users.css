@@ -412,7 +412,11 @@
 /* Responsive media queries for User Management / Users page */
 @media (max-width: 768px) {
   .users-page {
-    padding: 1rem 1.25rem;
+    padding: 0.85rem 0.75rem 5.5rem 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
   }
 
   /* Header: title on left, controls on right — same row */

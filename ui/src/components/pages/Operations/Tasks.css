@@ -5033,14 +5033,14 @@
   .cu-mobile-mytasks-flat {
     display: block;
     background: #ffffff;
-    padding: 0;
+    padding: 0 0 5.5rem 0;
   }
 
   /* All Tasks mobile view */
   .cu-mobile-alltasks-list {
     display: block;
     background: #f1f5f9;
-    padding: 0.75rem 0;
+    padding: 0.75rem 0 5.5rem 0;
   }
 
   /* Hide desktop All Tasks list on mobile */
@@ -5843,10 +5843,11 @@
     flex-direction: column;
   }
   .worklog-add-card {
-    max-width: 260px !important;
-    width: 260px !important;
+    max-width: 100% !important;
+    width: 100% !important;
     flex: none !important;
     padding: 0.75rem !important;
+    box-sizing: border-box !important;
   }
   .worklog-add-card input[type="number"] {
     max-width: 200px !important;
@@ -5933,10 +5934,11 @@
     flex-direction: column;
   }
   .worklog-add-card {
-    max-width: 260px !important;
-    width: 260px !important;
+    max-width: 100% !important;
+    width: 100% !important;
     flex: none !important;
     padding: 0.75rem !important;
+    box-sizing: border-box !important;
   }
   .worklog-add-card input[type="number"] {
     max-width: 200px !important;

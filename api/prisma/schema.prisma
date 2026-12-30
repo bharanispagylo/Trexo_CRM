@@ -7,6 +7,28 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// Attendance Model
+model Attendance {
+  id              String   @id @default(uuid())
+  name            String
+  empId           String?  @map("emp_id")
+  role            String?
+  destination     String?
+  date            DateTime @db.Date
+  checkIn         String?  @map("checkIn")
+  checkOut        String?  @map("checkOut")
+  breakTime       String?  @map("break_time")
+  totalWorkingHrs String?  @map("total_working_hrs")
+  outTimeHrs      String?  @map("out_time_hrs")
+  status          String?  @default("Present")
+  photoUrl        String?  @map("photo_url")
+  location        String?
+  outPhotoUrl     String?  @map("out_photo_url")
+  outLocation     String?  @map("out_location")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@map("attendance")
+}
 // Schema changes MUST go through Prisma Migrate:
 //   1. edit this file
 //   2. npx prisma migrate dev --name <short_description>   (against a dev DB)
@@ -225,10 +247,11 @@ model User {
   status        String?        @default("Active")
   fcmToken      String?        @map("fcm_token")
   createdAt     DateTime?      @default(now()) @map("created_at") @db.Timestamptz(6)
-  comments       Comment[]
-  notifications  Notification[]
-  workLogs       WorkLog[]
-  accessRequests ProjectAccessRequest[]
+  comments          Comment[]
+  notifications     Notification[]
+  employeeDocuments EmployeeDocument[]
+  workLogs          WorkLog[]
+  accessRequests    ProjectAccessRequest[]
 
   @@map("users")
 }
@@ -292,6 +315,400 @@ model Report {
   @@index([clientId], map: "idx_reports_client_id")
   @@index([projectId], map: "idx_reports_project_id")
   @@map("reports")
+}
+
+model Holiday {
+  id           String   @id @default(uuid())
+  date         String
+  name         String
+  category     String?  @default("Company Holiday")
+  icon         String?  @default("🏢")
+  description  String?  @default("")
+  isLeave      Boolean  @default(true) @map("is_leave")
+  isWorkingDay Boolean  @default(false) @map("is_working_day")
+  isOverride   Boolean  @default(false) @map("is_override")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("holidays")
+}
+
+model LeaveRequest {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  userName        String    @default("Employee") @map("user_name")
+  userEmail       String?   @default("") @map("user_email")
+  leaveType       String    @map("leave_type")
+  startDate       String    @map("start_date")
+  endDate         String    @map("end_date")
+  dayType         String?   @default("Full Day") @map("day_type")
+  totalDays       Float     @default(1) @map("total_days")
+  reason          String?   @default("")
+  status          String    @default("Pending")
+  appliedOn       DateTime  @default(now()) @map("applied_on")
+  actionBy        String?   @map("action_by")
+  actionDate      DateTime? @map("action_date")
+  rejectionReason String?   @map("rejection_reason")
+
+  @@map("leaves")
+}
+
+model LeaveBalance {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  userName        String   @default("Employee") @map("user_name")
+  userEmail       String?  @default("") @map("user_email")
+  role            String?  @default("Employee")
+  designation     String?  @default("")
+  joinDate        String?  @map("join_date")
+  year            Int      @default(2026)
+  casualTotal     Float    @default(6) @map("casual_total")
+  casualBf        Float    @default(0) @map("casual_bf")
+  casualEarn      Float    @default(0) @map("casual_earn")
+  casualBfManual  Boolean  @default(false) @map("casual_bf_manual")
+  casualUsed      Float    @default(0) @map("casual_used")
+  medicalTotal    Float    @default(6) @map("medical_total")
+  medicalBf       Float    @default(0) @map("medical_bf")
+  medicalEarn     Float    @default(0) @map("medical_earn")
+  medicalBfManual Boolean  @default(false) @map("medical_bf_manual")
+  medicalUsed     Float    @default(0) @map("medical_used")
+  compOffTotal    Float    @default(0) @map("comp_off_total")
+  compOffUsed     Float    @default(0) @map("comp_off_used")
+  paidTotal       Float    @default(0) @map("paid_total")
+  paidUsed        Float    @default(0) @map("paid_used")
+  lopDays         Float    @default(0) @map("lop_days")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([userId, year])
+  @@map("leave_balances")
+}
+
+model LeaveSettings {
+  id               String   @id @default("default")
+  casualPerMonth   Float    @default(0.5) @map("casual_per_month")
+  sickPerMonth     Float    @default(0.5) @map("sick_per_month")
+  accrualStartDate String?  @map("accrual_start_date")
+  accrualEndDate   String?  @map("accrual_end_date")
+  ledgerStartYear  Int?     @map("ledger_start_year") // First year tracked in leave_assignment_history
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("leave_settings")
+}
+
+model LeaveAccrualRule {
+  id             String                @id @default(uuid())
+  name           String
+  casualPerMonth Float                 @default(0) @map("casual_per_month")
+  sickPerMonth   Float                 @default(0) @map("sick_per_month")
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @default(now()) @updatedAt @map("updated_at")
+  assignments    LeaveRuleAssignment[]
+
+  @@map("leave_accrual_rules")
+}
+
+// One row per employee: which accrual rule applies and between which dates
+model LeaveRuleAssignment {
+  userId           String            @id @map("user_id")
+  ruleId           String?           @map("rule_id")
+  rule             LeaveAccrualRule? @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  accrualStartDate String?           @map("accrual_start_date")
+  accrualEndDate   String?           @map("accrual_end_date")
+  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at")
+
+  @@map("leave_rule_assignments")
+}
+
+// Most unused days an employee may carry into a year, all leave types together.
+// Applies to later years too, until another row replaces it. An empty maxDays means no limit.
+model LeaveCarryoverLimit {
+  year      Int      @id
+  maxDays   Float?   @map("max_days")
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("leave_carryover_limits")
+}
+
+// An employee's request to be credited for a day worked. Approving it adds the credit to the history below.
+model CompOffRequest {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  userName        String    @map("user_name")
+  workDate        String    @map("work_date") // YYYY-MM-DD
+  days            Float
+  reason          String
+  status          String    @default("Pending") // Pending | Approved | Rejected
+  rejectionReason String?   @map("rejection_reason")
+  actionBy        String?   @map("action_by")
+  actionDate      DateTime? @map("action_date")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("comp_off_requests")
+}
+
+// Append-only record of every automatic and manual leave assignment
+model LeaveAssignmentHistory {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  userName      String   @map("user_name")
+  source        String   // Auto | Manual
+  entryType     String   @map("entry_type") // Accrual | Reversal | Manual | Bring Forward | Rule Change
+  leaveType     String?  @map("leave_type")
+  days          Float    @default(0)
+  year          Int
+  period        String?  // YYYY-MM, automatic entries only
+  ruleId        String?  @map("rule_id")
+  ruleName      String?  @map("rule_name") // Name at the time of the entry
+  effectiveDate String   @map("effective_date")
+  remarks       String?
+  assignedById  String?  @map("assigned_by_id")
+  assignedBy    String   @map("assigned_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([userId, year])
+  @@map("leave_assignment_history")
+}
+
+// The standard documents every employee is asked for. Admins change them in Employees → Setup.
+model EmployeeDocumentType {
+  id            String   @id
+  name          String // Unique, case ignored
+  optionalRoles Json     @default("[]") @map("optional_roles") // Roles (lower case) that may skip it
+  position      Int      @default(0)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("employee_document_types")
+}
+
+model EmployeeDocument {
+  id              String   @id @default(uuid())
+  employeeId      String   @map("employee_id")
+  employee        User     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  documentName    String   @map("document_name")
+  isRequired      Boolean  @default(true) @map("is_required")
+  isCustom        Boolean  @default(false) @map("is_custom")
+  requiredOverride Boolean? @map("required_override") // An Admin made it mandatory (true) or not (false) for this employee; null: the usual
+  status          String   @default("Not Uploaded") // Not Uploaded | Pending Verification | Verified | Rejected
+  currentVersion  Int      @default(0) @map("current_version")
+  fileName        String?  @map("file_name")
+  mimeType        String?  @map("mime_type")
+  fileSize        Int?     @map("file_size")
+  storageProvider String?  @map("storage_provider")
+  storagePath     String?  @map("storage_path")
+  uploadedById    String?  @map("uploaded_by_id")
+  uploadedAt      DateTime? @map("uploaded_at")
+  reviewedById    String?  @map("reviewed_by_id")
+  reviewedByName  String?  @map("reviewed_by_name")
+  reviewedAt      DateTime? @map("reviewed_at")
+  rejectionReason String?  @map("rejection_reason") @db.Text
+  createdById     String?  @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  versions        EmployeeDocumentVersion[]
+
+  @@index([employeeId])
+  @@map("employee_documents")
+}
+
+model EmployeeDocumentVersion {
+  id              String   @id @default(uuid())
+  documentId      String   @map("document_id")
+  document        EmployeeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  employeeId      String   @map("employee_id")
+  versionNumber   Int      @map("version_number")
+  fileName        String   @map("file_name")
+  mimeType        String?  @map("mime_type")
+  fileSize        Int?     @map("file_size")
+  storageProvider String   @map("storage_provider")
+  storagePath     String   @map("storage_path")
+  status          String   @default("Pending Verification") // Pending Verification | Verified | Rejected | Superseded | Deleted
+  rejectionReason String?  @map("rejection_reason") @db.Text
+  uploadedById    String?  @map("uploaded_by_id")
+  uploadedAt      DateTime @default(now()) @map("uploaded_at")
+  reviewedById    String?  @map("reviewed_by_id")
+  reviewedByName  String?  @map("reviewed_by_name")
+  reviewedAt      DateTime? @map("reviewed_at")
+
+  @@index([documentId])
+  @@index([employeeId])
+  @@map("employee_document_versions")
+}
+
+
+
+
+// Personal and job details; the login itself stays in User
+// "Forgot password" codes, one row per email (see auth.js)
+model PasswordReset {
+  email       String   @id
+  codeHash    String?  @map("code_hash")
+  tokenHash   String?  @map("token_hash")
+  guesses     Int      @default(0)
+  codesSent   Int      @default(1) @map("codes_sent")
+  windowStart DateTime @default(now()) @map("window_start") @db.Timestamptz(6)
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@map("password_resets")
+}
+
+model EmployeeProfile {
+  userId            String    @id @map("user_id")
+  lifecycle         String    @default("Active") // Onboarding | Active | Exiting | Exited
+  departmentId      String?   @map("department_id")
+  managerId         String?   @map("manager_id")
+  joinDate          String?   @map("join_date")
+  employmentType    String?   @map("employment_type")
+  workLocation      String?   @map("work_location")
+  workMode          String?   @map("work_mode") // Office | Remote | Hybrid
+  officeDays        Json      @default("[]") @map("office_days") // Hybrid only: the weekdays they come to the office
+  probationEndDate  String?   @map("probation_end_date")
+  dateOfBirth       String?   @map("date_of_birth")
+  gender            String?
+  bloodGroup        String?   @map("blood_group")
+  personalEmail     String?   @map("personal_email")
+  street            String?
+  city              String?
+  state             String?
+  pincode           String?
+  country           String?
+  emergencyName     String?   @map("emergency_name")
+  emergencyRelation String?   @map("emergency_relation")
+  emergencyPhone    String?   @map("emergency_phone")
+  education         Json      @default("[]")
+  experience        Json      @default("[]")
+  training          Json      @default("[]") // The shape of these three is in employeeHistory.js
+  selfEdit          Boolean   @default(true) @map("self_edit") // Whether they may change their own personal details, education and documents
+  exitType          String?   @map("exit_type")
+  resignationDate   String?   @map("resignation_date")
+  lastWorkingDay    String?   @map("last_working_day")
+  exitReason        String?   @map("exit_reason")
+  exitedAt          DateTime? @map("exited_at")
+  exitedBy          String?   @map("exited_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([managerId])
+  @@map("employee_profiles")
+}
+
+// Departments, designations, and the onboarding / exit checklist templates
+model CompanyPolicy {
+  id        String   @id @default(uuid())
+  title     String
+  content       String // A plain-text copy of body
+  body          Json? // Rich text, see richText.js. Empty on policies saved before rich text.
+  systemKey     String?  @unique @map("system_key") // 'onboarding-terms': the policy new employees sign
+  isPlaceholder Boolean  @default(false) @map("is_placeholder") // No longer used: marked an unedited sample from an earlier version
+  updatedBy     String?  @map("updated_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @map("updated_at")
+  documents     PolicyDocument[]
+
+  @@map("company_policies")
+}
+
+// The files behind employee documents (see employeeDocuments.js)
+model EmployeeDocumentFile {
+  id        String   @id
+  mimeType  String   @map("mime_type")
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("employee_document_files")
+}
+
+// Photos of a company laptop, taken before it is handed over during onboarding
+model OnboardingPhoto {
+  id        String   @id
+  userId    String   @map("user_id")
+  fileName  String   @map("file_name")
+  mimeType  String   @map("mime_type")
+  fileSize  Int      @map("file_size")
+  data      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("onboarding_photos")
+}
+
+// An employee's signature on a policy, with a copy of the text they signed (see policies.js).
+// A new row each time they sign, so earlier signed copies are kept when a policy changes.
+model PolicySignature {
+  id              String   @id
+  userId          String   @map("user_id")
+  policyId        String   @map("policy_id")
+  policyUpdatedAt DateTime @map("policy_updated_at") // The version signed
+  signedName      String   @map("signed_name")
+  signedAt        DateTime @default(now()) @map("signed_at")
+  title           String
+  body            Json?
+  content         String
+  documents       Json? // Names of the files attached when signed
+
+  @@index([userId, policyId])
+  @@map("policy_signatures")
+}
+
+// A prospective employee's offer letter, and the copy they signed (see employees.js)
+model OfferLetter {
+  userId           String    @id @map("user_id")
+  offerName        String    @map("offer_name")
+  offerMime        String    @map("offer_mime")
+  offerSize        Int       @map("offer_size")
+  offerData        Bytes     @map("offer_data")
+  offerUploadedAt  DateTime  @default(now()) @map("offer_uploaded_at")
+  offerUploadedBy  String?   @map("offer_uploaded_by")
+  signedName       String?   @map("signed_name")
+  signedMime       String?   @map("signed_mime")
+  signedSize       Int?      @map("signed_size")
+  signedData       Bytes?    @map("signed_data")
+  signedUploadedAt DateTime? @map("signed_uploaded_at")
+
+  @@map("offer_letters")
+}
+
+model PolicyDocument {
+  id        String        @id @default(uuid())
+  policyId  String        @map("policy_id")
+  policy    CompanyPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  fileName  String        @map("file_name")
+  mimeType  String        @map("mime_type")
+  fileSize  Int           @map("file_size")
+  data      Bytes
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  @@index([policyId])
+  @@map("policy_documents")
+}
+
+model EmployeeListItem {
+  id        String   @id @default(uuid())
+  kind      String // department | designation | onboarding | exit
+  name      String
+  position  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("employee_list_items")
+}
+
+model EmployeeChecklistItem {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  process   String // onboarding | exit
+  title     String
+  position  Int       @default(0)
+  isDone    Boolean   @default(false) @map("is_done")
+  doneAt    DateTime? @map("done_at")
+  doneBy    String?   @map("done_by")
+  createdAt DateTime  @default(now()) @map("created_at")
+  stepKey   String?   @map("step_key") // A standard onboarding step (see onboardingSteps.js); empty for ordinary items
+  details   Json? // The laptop handover details, or the policy version agreed to
+
+  @@index([userId])
+  @@map("employee_checklist_items")
 }
 
 model Wishlist {
